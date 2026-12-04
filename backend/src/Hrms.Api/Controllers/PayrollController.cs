@@ -86,4 +86,35 @@ public sealed class PayrollController : ControllerBase
         var deleted = await _payroll.DeletePayrollRunAsync(runId, ct);
         return deleted ? NoContent() : NotFound();
     }
+
+    [HttpGet("groups")]
+    [ProducesResponseType(typeof(IReadOnlyList<PayrollGroupDto>), StatusCodes.Status200OK)]
+    public async Task<ActionResult<IReadOnlyList<PayrollGroupDto>>> Groups(CancellationToken ct) =>
+        Ok(await _payroll.GetGroupsAsync(ct));
+
+    [HttpPost("groups")]
+    [ProducesResponseType(typeof(PayrollGroupDto), StatusCodes.Status201Created)]
+    public async Task<ActionResult<PayrollGroupDto>> CreateGroup(
+        [FromBody] SavePayrollGroupRequest request,
+        CancellationToken ct)
+    {
+        var created = await _payroll.CreateGroupAsync(request, ct);
+        return CreatedAtAction(nameof(Groups), created);
+    }
+
+    [HttpPut("groups/{id:guid}")]
+    [ProducesResponseType(typeof(PayrollGroupDto), StatusCodes.Status200OK)]
+    public async Task<ActionResult<PayrollGroupDto>> UpdateGroup(
+        Guid id,
+        [FromBody] SavePayrollGroupRequest request,
+        CancellationToken ct) =>
+        Ok(await _payroll.UpdateGroupAsync(id, request, ct));
+
+    [HttpDelete("groups/{id:guid}")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    public async Task<IActionResult> DeleteGroup(Guid id, CancellationToken ct)
+    {
+        await _payroll.DeleteGroupAsync(id, ct);
+        return NoContent();
+    }
 }

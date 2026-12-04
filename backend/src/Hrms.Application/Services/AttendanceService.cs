@@ -682,6 +682,12 @@ public sealed class AttendanceService : IAttendanceService
                        ?? await _uow.Employees.GetByIdAsync(employeeId, ct)
                        ?? throw NotFoundException.For("Employee", employeeId);
 
+        bool isSelfPortalPunch = !request.EmployeeId.HasValue || request.EmployeeId.Value == Guid.Empty || request.EmployeeId.Value == _currentUser.EmployeeId;
+        if (isSelfPortalPunch && !employee.AllowMobilePunch)
+        {
+            throw new ForbiddenException("Mobile/web self-punching access is disabled for your account. Please contact HR.");
+        }
+
         if (!Enum.TryParse<PunchType>(request.PunchType, true, out var punchType))
         {
             punchType = PunchType.ClockIn;
@@ -2265,6 +2271,12 @@ public sealed class AttendanceService : IAttendanceService
         if (emp.Shift != null && !string.IsNullOrWhiteSpace(emp.Shift.WorkingDays))
         {
             var wd = emp.Shift.WorkingDays.Trim().ToLowerInvariant();
+            if (wd.Contains(','))
+            {
+                var dayToken = date.DayOfWeek.ToString()[..3].ToLowerInvariant();
+                var tokens = wd.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+                return !tokens.Any(t => t.StartsWith(dayToken, StringComparison.OrdinalIgnoreCase));
+            }
             if (wd.Contains("mon") && wd.Contains("sat"))
             {
                 // Mon - Sat -> only Sunday is week off

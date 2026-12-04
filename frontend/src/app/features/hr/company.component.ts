@@ -12,6 +12,8 @@ import {
   UpdateCompanyRequest,
   STANDARD_TIMEZONES,
   HolidayTemplateDto,
+  HolidayTemplateAssignmentDto,
+  EmployeeListItem,
 } from '../../core/api/api.models';
 import { IconDirective } from '../../core/icons/icon.directive';
 import { PermissionService } from '../../core/services/permission.service';
@@ -459,13 +461,13 @@ function emptyTenantForm(): CreateCompanyRequest {
                             <button
                               type="button"
                               class="btn-status-outline"
-                              [class.status-active]="c.status !== 'Suspended'"
+                              [class.status-active]="c.status === 'Active'"
                               [class.status-suspended]="c.status === 'Suspended'"
                               (click)="toggleTenantStatus(c)"
-                              [attr.data-tooltip]="c.status === 'Suspended' ? 'Click to Activate tenant' : 'Click to Suspend tenant'"
-                              [disabled]="busyTenantId() === c.id"
+                              [attr.data-tooltip]="c.status === 'Suspended' ? 'Click to Activate tenant' : c.status === 'Active' ? 'Click to Suspend tenant' : c.status"
+                              [disabled]="busyTenantId() === c.id || (c.status !== 'Active' && c.status !== 'Suspended')"
                             >
-                              {{ c.status === 'Suspended' ? 'Suspended' : 'Active' }}
+                              {{ c.status }}
                             </button>
                           }
                           <button class="tbl-btn" data-tooltip="Company Details & Employees" (click)="viewTenant(c)" [disabled]="busyTenantId() === c.id">
@@ -550,12 +552,12 @@ function emptyTenantForm(): CreateCompanyRequest {
                       <button
                         type="button"
                         class="btn-status-outline"
-                        [class.status-active]="c.status !== 'Suspended'"
+                        [class.status-active]="c.status === 'Active'"
                         [class.status-suspended]="c.status === 'Suspended'"
                         (click)="toggleTenantStatus(c)"
-                        [disabled]="busyTenantId() === c.id"
+                        [disabled]="busyTenantId() === c.id || (c.status !== 'Active' && c.status !== 'Suspended')"
                       >
-                        {{ c.status === 'Suspended' ? 'Suspended' : 'Active' }}
+                        {{ c.status }}
                       </button>
                     }
                     <button class="btn btn-outline btn-sm" (click)="viewTenant(c)" [disabled]="busyTenantId() === c.id" style="display: inline-flex; align-items: center; gap: 4px;">
@@ -775,6 +777,41 @@ function emptyTenantForm(): CreateCompanyRequest {
 
         <!-- TAB 4: HOLIDAY -->
         @if (activeTab() === 'holiday') {
+          <div style="padding: 14px 20px; background: var(--bg); border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
+            <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+              <span style="font-size: 13px; font-weight: 600; color: var(--text);">Holiday Templates:</span>
+              @for (t of holidayTemplates(); track t.id) {
+                <span class="badge" style="background: rgba(37, 99, 235, 0.1); color: #2563eb; padding: 4px 10px; border-radius: 6px; font-size: 12px;">
+                  {{ t.name }} {{ t.isDefault ? '(Default)' : '' }}
+                </span>
+              }
+            </div>
+            @if (perms.canCreate('Company')) {
+              <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+                <button type="button" class="btn btn-outline btn-sm" (click)="openHolidayTemplateModal()">
+                  <span [appIcon]="'plus'"></span> New Template
+                </button>
+                <button type="button" class="btn btn-primary btn-sm" (click)="openAssignTemplateModal()">
+                  <span [appIcon]="'users'"></span> Assign Holiday Template
+                </button>
+              </div>
+            }
+          </div>
+
+          @if (holidayAssignments().length > 0) {
+            <div style="padding: 10px 20px; background: #f8fafc; border-bottom: 1px solid var(--border); display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+              <span style="font-size: 12px; font-weight: 700; color: var(--muted); text-transform: uppercase;">Assigned Templates:</span>
+              @for (a of holidayAssignments(); track a.id) {
+                <span style="display: inline-flex; align-items: center; gap: 6px; background: var(--surface); border: 1px solid var(--border); border-radius: 999px; padding: 3px 10px; font-size: 12px;">
+                  <strong>{{ a.templateName }}</strong> → {{ a.employeeName ? ('Employee: ' + a.employeeName) : a.departmentName ? ('Dept: ' + a.departmentName) : a.branchName ? ('Branch: ' + a.branchName) : 'All Employees' }}
+                  @if (perms.canDelete('Company')) {
+                    <button type="button" (click)="removeHolidayAssignment(a.id)" style="background: none; border: none; color: #dc2626; cursor: pointer; font-weight: 700; padding: 0 2px;" title="Remove assignment">×</button>
+                  }
+                </span>
+              }
+            </div>
+          }
+
           <div class="table-wrap" style="overflow-x: auto;">
             <table style="width: 100%; border-collapse: collapse;">
               <thead>
@@ -1016,7 +1053,7 @@ function emptyTenantForm(): CreateCompanyRequest {
 
     <!-- MODAL: SUPER ADMIN EDIT TENANT COMPANY -->
     @if (showEditTenant()) {
-      <div class="modal-overlay open" (click)="closeEditTenant()">
+      <div class="modal-overlay open" (click)="closeEditTenant(true)">
         <div class="modal" style="max-width: 560px;" (click)="$event.stopPropagation()">
           <div class="modal-header">
             <div style="font-size: 1.1rem; font-weight: 700;">Edit Company Details</div>
@@ -1332,7 +1369,7 @@ function emptyTenantForm(): CreateCompanyRequest {
 
     <!-- MODAL: ADD / EDIT COMPANY (NON-SUPERADMIN DIRECTORY) -->
     @if (showCompanyModal()) {
-      <div class="modal-overlay open" (click)="showCompanyModal.set(false)">
+      <div class="modal-overlay open" (click)="closeCompanyModal(true)">
         <div class="modal" style="max-width: 600px;" (click)="$event.stopPropagation()">
           <div class="modal-header">
             <div style="font-weight: 700; font-size: 1.1rem;">{{ editingCompanyId() ? 'Edit Company' : 'Add Company' }}</div>
@@ -1402,7 +1439,7 @@ function emptyTenantForm(): CreateCompanyRequest {
 
     <!-- MODAL: ADD / EDIT DEPARTMENT -->
     @if (showDeptModal()) {
-      <div class="modal-overlay open" (click)="showDeptModal.set(false)">
+      <div class="modal-overlay open" (click)="closeDeptModal(true)">
         <div class="modal" style="max-width: 440px;" (click)="$event.stopPropagation()">
           <div class="modal-header">
             <div style="font-weight: 700; font-size: 1.1rem;">{{ editingDeptId() ? 'Edit Department' : 'Add Department' }}</div>
@@ -1432,7 +1469,7 @@ function emptyTenantForm(): CreateCompanyRequest {
 
     <!-- MODAL: ADD / EDIT DESIGNATION -->
     @if (showDesigModal()) {
-      <div class="modal-overlay open" (click)="showDesigModal.set(false)">
+      <div class="modal-overlay open" (click)="closeDesigModal(true)">
         <div class="modal" style="max-width: 440px;" (click)="$event.stopPropagation()">
           <div class="modal-header">
             <div style="font-weight: 700; font-size: 1.1rem;">{{ editingDesigId() ? 'Edit Designation' : 'Add Designation' }}</div>
@@ -1467,7 +1504,7 @@ function emptyTenantForm(): CreateCompanyRequest {
 
     <!-- MODAL: ADD / EDIT HOLIDAY -->
     @if (showHolidayModal()) {
-      <div class="modal-overlay open" (click)="showHolidayModal.set(false)">
+      <div class="modal-overlay open" (click)="closeHolidayModal(true)">
         <div class="modal" style="max-width: 440px;" (click)="$event.stopPropagation()">
           <div class="modal-header">
             <div style="font-weight: 700; font-size: 1.1rem;">{{ editingHolidayId() ? 'Edit Holiday' : 'Add Holiday' }}</div>
@@ -1505,8 +1542,94 @@ function emptyTenantForm(): CreateCompanyRequest {
             </div>
           </div>
           <div class="modal-footer">
-            <button class="btn btn-outline" (click)="showHolidayModal.set(false)">Cancel</button>
+            <button class="btn btn-outline" (click)="closeHolidayModal()">Cancel</button>
             <button class="btn btn-primary" (click)="saveHoliday()">Save</button>
+          </div>
+        </div>
+      </div>
+    }
+
+    <!-- MODAL: NEW HOLIDAY TEMPLATE -->
+    @if (showHolidayTemplateModal()) {
+      <div class="modal-overlay open" (click)="showHolidayTemplateModal.set(false)">
+        <div class="modal" style="max-width: 440px;" (click)="$event.stopPropagation()">
+          <div class="modal-header">
+            <div style="font-weight: 700; font-size: 1.1rem;">Create Holiday Template</div>
+            <button class="btn btn-ghost btn-sm" (click)="showHolidayTemplateModal.set(false)"><span [appIcon]="'x'"></span></button>
+          </div>
+          <div class="modal-body">
+            <div class="form-group" style="margin-bottom: 12px;">
+              <label class="form-label">Template Name *</label>
+              <input class="form-control" [(ngModel)]="newTemplateForm.name" placeholder="e.g. India IT Holidays 2026" />
+            </div>
+            <div class="form-group" style="margin-bottom: 12px;">
+              <label class="form-label">Description</label>
+              <input class="form-control" [(ngModel)]="newTemplateForm.description" placeholder="Optional description" />
+            </div>
+            <label style="display: flex; align-items: center; gap: 8px; font-size: 13px; cursor: pointer;">
+              <input type="checkbox" [(ngModel)]="newTemplateForm.isDefault" />
+              <span>Set as Default Template</span>
+            </label>
+          </div>
+          <div class="modal-footer">
+            <button class="btn btn-outline" (click)="showHolidayTemplateModal.set(false)">Cancel</button>
+            <button class="btn btn-primary" (click)="saveHolidayTemplate()">Create Template</button>
+          </div>
+        </div>
+      </div>
+    }
+
+    <!-- MODAL: ASSIGN HOLIDAY TEMPLATE -->
+    @if (showAssignTemplateModal()) {
+      <div class="modal-overlay open" (click)="showAssignTemplateModal.set(false)">
+        <div class="modal" style="max-width: 460px;" (click)="$event.stopPropagation()">
+          <div class="modal-header">
+            <div style="font-weight: 700; font-size: 1.1rem;">Assign Holiday Template</div>
+            <button class="btn btn-ghost btn-sm" (click)="showAssignTemplateModal.set(false)"><span [appIcon]="'x'"></span></button>
+          </div>
+          <div class="modal-body">
+            <div class="form-group" style="margin-bottom: 12px;">
+              <label class="form-label">Holiday Template *</label>
+              <select class="form-control" [(ngModel)]="assignTemplateForm.holidayTemplateId">
+                <option value="">Select Template</option>
+                @for (t of holidayTemplates(); track t.id) {
+                  <option [value]="t.id">{{ t.name }} {{ t.isDefault ? '(Default)' : '' }}</option>
+                }
+              </select>
+            </div>
+            <div class="form-group" style="margin-bottom: 12px;">
+              <label class="form-label">Assign To *</label>
+              <select class="form-control" [(ngModel)]="assignTemplateForm.targetType" (ngModelChange)="assignTemplateForm.targetId = ''">
+                <option value="Employee">Specific Employee</option>
+                <option value="Department">Department</option>
+                <option value="All">All Employees</option>
+              </select>
+            </div>
+            @if (assignTemplateForm.targetType === 'Employee') {
+              <div class="form-group">
+                <label class="form-label">Employee *</label>
+                <select class="form-control" [(ngModel)]="assignTemplateForm.targetId">
+                  <option value="">Select Employee</option>
+                  @for (emp of allEmployees(); track emp.id) {
+                    <option [value]="emp.id">{{ emp.fullName }} ({{ emp.employeeCode }})</option>
+                  }
+                </select>
+              </div>
+            } @else if (assignTemplateForm.targetType === 'Department') {
+              <div class="form-group">
+                <label class="form-label">Department *</label>
+                <select class="form-control" [(ngModel)]="assignTemplateForm.targetId">
+                  <option value="">Select Department</option>
+                  @for (d of departments(); track d.id) {
+                    <option [value]="d.id">{{ d.name }}</option>
+                  }
+                </select>
+              </div>
+            }
+          </div>
+          <div class="modal-footer">
+            <button class="btn btn-outline" (click)="showAssignTemplateModal.set(false)">Cancel</button>
+            <button class="btn btn-primary" (click)="saveHolidayTemplateAssignment()">Assign</button>
           </div>
         </div>
       </div>
@@ -2061,8 +2184,20 @@ export class CompanyComponent implements OnInit, OnDestroy {
   protected readonly showHolidayModal = signal(false);
   protected readonly editingHolidayId = signal<string | null>(null);
   protected readonly holidayTemplates = signal<HolidayTemplateDto[]>([]);
+  protected readonly holidayAssignments = signal<HolidayTemplateAssignmentDto[]>([]);
+  protected readonly allEmployees = signal<EmployeeListItem[]>([]);
+  protected readonly showHolidayTemplateModal = signal(false);
+  protected readonly showAssignTemplateModal = signal(false);
+  protected newTemplateForm = { name: '', description: '', isDefault: false };
+  protected assignTemplateForm = { holidayTemplateId: '', targetType: 'Employee', targetId: '' };
   protected readonly selectedHolidayTemplateFilter = signal<string>('all');
   protected holidayForm = { name: '', date: '', type: 'National', holidayTemplateId: '', description: '' };
+
+  private companyFormSnapshot = '';
+  private editTenantSnapshot = '';
+  private deptFormSnapshot = '';
+  private desigFormSnapshot = '';
+  private holidayFormSnapshot = '';
 
   ngOnInit(): void {
     if (this.isSuperAdmin()) {
@@ -2450,6 +2585,7 @@ export class CompanyComponent implements OnInit, OnDestroy {
       timeZone: '',
       logoUrl: company.logoUrl ?? '',
     };
+    this.editTenantSnapshot = JSON.stringify(this.tenantEditForm);
     this.showEditTenant.set(true);
 
     this.api.tenantCompany(company.id).subscribe({
@@ -2462,12 +2598,18 @@ export class CompanyComponent implements OnInit, OnDestroy {
           timeZone: d.timeZone ?? '',
           logoUrl: d.logoUrl ?? company.logoUrl ?? '',
         };
+        this.editTenantSnapshot = JSON.stringify(this.tenantEditForm);
       },
       error: () => { },
     });
   }
 
-  protected closeEditTenant(): void {
+  protected closeEditTenant(fromBackdrop = false): void {
+    if (fromBackdrop && JSON.stringify(this.tenantEditForm) !== this.editTenantSnapshot) {
+      if (!confirm('You have unsaved changes. Are you sure you want to discard them and close?')) {
+        return;
+      }
+    }
     this.showEditTenant.set(false);
     this.editingTenant.set(null);
   }
@@ -2619,7 +2761,17 @@ export class CompanyComponent implements OnInit, OnDestroy {
       return;
     }
 
-    const reactivating = (company.status || '').toLowerCase() === 'suspended';
+    const statusLower = (company.status || '').toLowerCase();
+    if (statusLower !== 'active' && statusLower !== 'suspended') {
+      this.toast.show(`Company is currently "${company.status}". Retry provisioning first before changing status.`, 'warning');
+      return;
+    }
+
+    const reactivating = statusLower === 'suspended';
+    if (!reactivating && !confirm(`Are you sure you want to suspend "${company.name}"? All users in this company will be blocked from signing in.`)) {
+      return;
+    }
+
     this.busyTenantId.set(company.id);
     const request = reactivating
       ? this.api.activateTenantCompany(company.id)
@@ -2892,17 +3044,20 @@ export class CompanyComponent implements OnInit, OnDestroy {
             timeZone: 'Asia/Dubai',
             registrationNumber: '',
           };
+          this.companyFormSnapshot = JSON.stringify(this.companyForm);
           this.showCompanyModal.set(true);
         }
         break;
       case 'departments':
         this.editingDeptId.set(null);
         this.deptForm = { name: '', code: '', description: '' };
+        this.deptFormSnapshot = JSON.stringify(this.deptForm);
         this.showDeptModal.set(true);
         break;
       case 'designations':
         this.editingDesigId.set(null);
         this.desigForm = { name: '', department: '', description: '' };
+        this.desigFormSnapshot = JSON.stringify(this.desigForm);
         this.showDesigModal.set(true);
         break;
       case 'holiday':
@@ -2914,6 +3069,7 @@ export class CompanyComponent implements OnInit, OnDestroy {
           holidayTemplateId: this.holidayTemplates().find((t) => t.isDefault)?.id || '',
           description: '',
         };
+        this.holidayFormSnapshot = JSON.stringify(this.holidayForm);
         this.showHolidayModal.set(true);
         break;
     }
@@ -2934,7 +3090,44 @@ export class CompanyComponent implements OnInit, OnDestroy {
       timeZone: c.timeZone || 'Asia/Dubai',
       registrationNumber: c.registrationNumber || '',
     };
+    this.companyFormSnapshot = JSON.stringify(this.companyForm);
     this.showCompanyModal.set(true);
+  }
+
+  protected closeCompanyModal(fromBackdrop = false): void {
+    if (fromBackdrop && JSON.stringify(this.companyForm) !== this.companyFormSnapshot) {
+      if (!confirm('You have unsaved changes. Are you sure you want to discard them and close?')) {
+        return;
+      }
+    }
+    this.showCompanyModal.set(false);
+  }
+
+  protected closeDeptModal(fromBackdrop = false): void {
+    if (fromBackdrop && JSON.stringify(this.deptForm) !== this.deptFormSnapshot) {
+      if (!confirm('You have unsaved changes. Are you sure you want to discard them and close?')) {
+        return;
+      }
+    }
+    this.showDeptModal.set(false);
+  }
+
+  protected closeDesigModal(fromBackdrop = false): void {
+    if (fromBackdrop && JSON.stringify(this.desigForm) !== this.desigFormSnapshot) {
+      if (!confirm('You have unsaved changes. Are you sure you want to discard them and close?')) {
+        return;
+      }
+    }
+    this.showDesigModal.set(false);
+  }
+
+  protected closeHolidayModal(fromBackdrop = false): void {
+    if (fromBackdrop && JSON.stringify(this.holidayForm) !== this.holidayFormSnapshot) {
+      if (!confirm('You have unsaved changes. Are you sure you want to discard them and close?')) {
+        return;
+      }
+    }
+    this.showHolidayModal.set(false);
   }
 
   protected saveCompany(): void {
@@ -3054,15 +3247,16 @@ export class CompanyComponent implements OnInit, OnDestroy {
       department: ds.department || '',
       description: ds.description || '',
     };
+    this.desigFormSnapshot = JSON.stringify(this.desigForm);
     this.showDesigModal.set(true);
   }
 
   protected saveDesignation(): void {
-    if (!this.desigForm.name) {
+    const name = (this.desigForm.name || '').trim();
+    if (!name) {
       this.toast.show('Please enter designation name', 'danger');
       return;
     }
-    const name = this.desigForm.name.trim();
     const grade = '';
     const dept = this.departments().find((d) => d.name === this.desigForm.department);
     const departmentId = dept?.id && !dept.id.startsWith('d-') ? dept.id : null;
@@ -3080,7 +3274,7 @@ export class CompanyComponent implements OnInit, OnDestroy {
         this.showDesigModal.set(false);
       },
       error: (err) => {
-        this.toast.show(err?.error?.title ?? 'Failed to save designation', 'danger');
+        this.toast.show(err?.error?.detail ?? err?.error?.message ?? err?.error?.title ?? 'Failed to save designation', 'danger');
       },
     });
   }
@@ -3115,7 +3309,83 @@ export class CompanyComponent implements OnInit, OnDestroy {
       holidayTemplateId: h.holidayTemplateId || '',
       description: h.description || '',
     };
+    this.holidayFormSnapshot = JSON.stringify(this.holidayForm);
     this.showHolidayModal.set(true);
+  }
+
+  protected openHolidayTemplateModal(): void {
+    this.newTemplateForm = { name: '', description: '', isDefault: false };
+    this.showHolidayTemplateModal.set(true);
+  }
+
+  protected saveHolidayTemplate(): void {
+    const name = (this.newTemplateForm.name || '').trim();
+    if (!name) {
+      this.toast.show('Please enter template name', 'danger');
+      return;
+    }
+    this.api.createHolidayTemplate({
+      name,
+      description: this.newTemplateForm.description?.trim() || null,
+      isDefault: this.newTemplateForm.isDefault,
+    }).subscribe({
+      next: () => {
+        this.toast.show('Holiday template created successfully', 'success');
+        this.showHolidayTemplateModal.set(false);
+        this.loadBackendData();
+      },
+      error: (err) => {
+        this.toast.show(err?.error?.detail ?? err?.error?.title ?? 'Failed to create holiday template', 'danger');
+      },
+    });
+  }
+
+  protected openAssignTemplateModal(): void {
+    const defaultId = this.holidayTemplates().find((t) => t.isDefault)?.id || this.holidayTemplates()[0]?.id || '';
+    this.assignTemplateForm = { holidayTemplateId: defaultId, targetType: 'Employee', targetId: '' };
+    if (this.allEmployees().length === 0) {
+      this.api.employees({ page: 1, pageSize: 500 }).subscribe({
+        next: (res) => this.allEmployees.set(res.items || []),
+        error: () => { },
+      });
+    }
+    this.showAssignTemplateModal.set(true);
+  }
+
+  protected saveHolidayTemplateAssignment(): void {
+    if (!this.assignTemplateForm.holidayTemplateId) {
+      this.toast.show('Please select a holiday template', 'danger');
+      return;
+    }
+    if (this.assignTemplateForm.targetType !== 'All' && !this.assignTemplateForm.targetId) {
+      this.toast.show(`Please select a ${this.assignTemplateForm.targetType}`, 'danger');
+      return;
+    }
+    this.api.createHolidayTemplateAssignment({
+      holidayTemplateId: this.assignTemplateForm.holidayTemplateId,
+      departmentId: this.assignTemplateForm.targetType === 'Department' ? this.assignTemplateForm.targetId : null,
+      branchId: null,
+      employeeId: this.assignTemplateForm.targetType === 'Employee' ? this.assignTemplateForm.targetId : null,
+    }).subscribe({
+      next: () => {
+        this.toast.show('Holiday template assigned successfully', 'success');
+        this.showAssignTemplateModal.set(false);
+        this.loadBackendData();
+      },
+      error: (err) => {
+        this.toast.show(err?.error?.detail ?? err?.error?.title ?? 'Failed to assign holiday template', 'danger');
+      },
+    });
+  }
+
+  protected removeHolidayAssignment(id: string): void {
+    this.api.deleteHolidayTemplateAssignment(id).subscribe({
+      next: () => {
+        this.toast.show('Template assignment removed', 'success');
+        this.loadBackendData();
+      },
+      error: () => this.toast.show('Failed to remove assignment', 'danger'),
+    });
   }
 
   protected saveHoliday(): void {
@@ -3235,6 +3505,13 @@ export class CompanyComponent implements OnInit, OnDestroy {
     this.api.holidayTemplates().subscribe({
       next: (list) => {
         this.holidayTemplates.set(list || []);
+      },
+      error: () => { },
+    });
+
+    this.api.holidayTemplateAssignments().subscribe({
+      next: (list) => {
+        this.holidayAssignments.set(list || []);
       },
       error: () => { },
     });

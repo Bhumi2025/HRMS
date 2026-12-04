@@ -205,6 +205,8 @@ public sealed class AuthService : IAuthService
             throw new ValidationException("The new password must be different from the current password.");
         }
 
+        PasswordValidator.ValidateOrThrow(request.NewPassword);
+
         user.PasswordHash = _passwordHasher.Hash(request.NewPassword);
         _uow.Users.Update(user);
 

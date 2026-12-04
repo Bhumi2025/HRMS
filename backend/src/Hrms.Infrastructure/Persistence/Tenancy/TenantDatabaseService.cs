@@ -148,6 +148,39 @@ BEGIN
     );
 END
 
+-- 11b. Ensure PayrollGroups, Employee.AllowMobilePunch, Employee.PayrollGroupId, LeaveBalanceAdjustments
+IF OBJECT_ID('PayrollGroups', 'U') IS NULL
+BEGIN
+    CREATE TABLE PayrollGroups (
+        Id UNIQUEIDENTIFIER NOT NULL PRIMARY KEY DEFAULT NEWID(),
+        Name NVARCHAR(80) NOT NULL,
+        PayFrequency NVARCHAR(40) NOT NULL DEFAULT 'Monthly',
+        Description NVARCHAR(250) NULL,
+        IsActive BIT NOT NULL DEFAULT 1,
+        CreatedAtUtc DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME(),
+        UpdatedAtUtc DATETIME2 NULL
+    );
+END
+IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'Employees' AND COLUMN_NAME = 'AllowMobilePunch')
+    ALTER TABLE Employees ADD AllowMobilePunch BIT NOT NULL CONSTRAINT DF_Employees_AllowMobilePunch DEFAULT 1;
+IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'Employees' AND COLUMN_NAME = 'PayrollGroupId')
+    ALTER TABLE Employees ADD PayrollGroupId UNIQUEIDENTIFIER NULL;
+IF OBJECT_ID('LeaveBalanceAdjustments', 'U') IS NULL
+BEGIN
+    CREATE TABLE LeaveBalanceAdjustments (
+        Id UNIQUEIDENTIFIER NOT NULL PRIMARY KEY DEFAULT NEWID(),
+        EmployeeId UNIQUEIDENTIFIER NOT NULL,
+        LeaveTypeId UNIQUEIDENTIFIER NOT NULL,
+        [Year] INT NOT NULL,
+        AdjustedDays INT NOT NULL,
+        Reason NVARCHAR(250) NULL,
+        CreatedAtUtc DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME(),
+        UpdatedAtUtc DATETIME2 NULL,
+        CONSTRAINT FK_LeaveBalanceAdjustments_Employees FOREIGN KEY (EmployeeId) REFERENCES Employees(Id) ON DELETE CASCADE,
+        CONSTRAINT FK_LeaveBalanceAdjustments_LeaveTypes FOREIGN KEY (LeaveTypeId) REFERENCES LeaveTypes(Id) ON DELETE CASCADE
+    );
+END
+
 -- 12. Clean up legacy ApprovalRequests with Type = 'Leave' so LeaveRequests is the single source of truth
 IF OBJECT_ID('ApprovalRequests', 'U') IS NOT NULL
     DELETE FROM ApprovalRequests WHERE [Type] = 'Leave' OR [Type] = '1';

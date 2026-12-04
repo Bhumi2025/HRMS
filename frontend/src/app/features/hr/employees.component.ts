@@ -28,6 +28,7 @@ interface Employee {
   designationId?: string | null;
   isFaceEnrolled?: boolean;
   facePhotoUrl?: string | null;
+  allowMobilePunch?: boolean;
 }
 
 /**
@@ -117,6 +118,7 @@ interface Employee {
               <th class="emp-col-salary">Salary</th>
               <th>Status</th>
               <th>Face ID</th>
+              <th>Mobile Punch</th>
               <th>Actions</th>
             </tr>
           </thead>
@@ -150,6 +152,24 @@ interface Employee {
                   <span style="color: var(--text); font-weight: 600; white-space: nowrap">{{ e.dept }}</span>
                 </td>
                 <td>
+                  @if (canEditEmployee(e)) {
+                    <button
+                      type="button"
+                      class="btn btn-sm"
+                      [style.background]="e.allowMobilePunch !== false ? 'rgba(16, 185, 129, 0.12)' : 'rgba(239, 68, 68, 0.1)'"
+                      [style.color]="e.allowMobilePunch !== false ? '#059669' : '#dc2626'"
+                      [style.border]="e.allowMobilePunch !== false ? '1px solid rgba(16, 185, 129, 0.3)' : '1px solid rgba(239, 68, 68, 0.3)'"
+                      style="font-size: 11px; padding: 3px 9px; border-radius: 999px; font-weight: 600;"
+                      (click)="toggleMobilePunch(e)"
+                      [attr.data-tooltip]="e.allowMobilePunch !== false ? 'Click to revoke mobile punching' : 'Click to grant mobile punching'"
+                    >
+                      {{ e.allowMobilePunch !== false ? 'Allowed' : 'Disabled' }}
+                    </button>
+                  } @else {
+                    <span class="badge" style="font-size: 11px;">{{ e.allowMobilePunch !== false ? 'Allowed' : 'Disabled' }}</span>
+                  }
+                </td>
+                <td>
                   <span class="badge" [class]="roleBadgeClass(e)" style="white-space: nowrap; font-weight: 600;">
                     {{ displayRole(e) }}
                   </span>
@@ -170,6 +190,24 @@ interface Employee {
                     </button>
                   } @else {
                     <span class="badge" style="background: var(--bg); color: var(--muted); font-size: 11px;">Not Enrolled</span>
+                  }
+                </td>
+                <td>
+                  @if (canEditEmployee(e)) {
+                    <button
+                      type="button"
+                      class="btn btn-sm"
+                      [style.background]="e.allowMobilePunch !== false ? 'rgba(16, 185, 129, 0.12)' : 'rgba(239, 68, 68, 0.1)'"
+                      [style.color]="e.allowMobilePunch !== false ? '#059669' : '#dc2626'"
+                      [style.border]="e.allowMobilePunch !== false ? '1px solid rgba(16, 185, 129, 0.3)' : '1px solid rgba(239, 68, 68, 0.3)'"
+                      style="font-size: 11px; padding: 3px 9px; border-radius: 999px; font-weight: 600;"
+                      (click)="toggleMobilePunch(e)"
+                      [attr.data-tooltip]="e.allowMobilePunch !== false ? 'Click to revoke mobile punching' : 'Click to grant mobile punching'"
+                    >
+                      {{ e.allowMobilePunch !== false ? 'Allowed' : 'Disabled' }}
+                    </button>
+                  } @else {
+                    <span class="badge" style="font-size: 11px;">{{ e.allowMobilePunch !== false ? 'Allowed' : 'Disabled' }}</span>
                   }
                 </td>
                 <td>
@@ -794,7 +832,27 @@ export class EmployeesComponent implements OnInit, AfterViewInit {
       roleName: e.roleName ?? undefined,
       isFaceEnrolled: e.isFaceEnrolled ?? false,
       facePhotoUrl: e.facePhotoUrl ?? null,
+      allowMobilePunch: e.allowMobilePunch ?? true,
     };
+  }
+
+  protected toggleMobilePunch(e: Employee): void {
+    const id = e.apiId || e.id;
+    const next = !(e.allowMobilePunch !== false);
+    this.api.setMobilePunchAccess(id, next).subscribe({
+      next: () => {
+        this.employees.update((list) =>
+          list.map((row) => (row.id === e.id ? { ...row, allowMobilePunch: next } : row))
+        );
+        this.toast.show(
+          next ? `Mobile punching enabled for ${e.name}.` : `Mobile punching disabled for ${e.name}.`,
+          'success'
+        );
+      },
+      error: (err) => {
+        this.toast.show(err?.error?.detail ?? err?.error?.title ?? 'Failed to update mobile punch access.', 'danger');
+      },
+    });
   }
 
   protected isHrManager(e: Employee): boolean {

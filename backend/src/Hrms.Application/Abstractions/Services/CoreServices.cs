@@ -40,6 +40,8 @@ public interface IEmployeeService
 
     Task UpdatePhotoAsync(Guid id, string photoUrl, CancellationToken ct = default);
 
+    Task<EmployeeDetailDto> SetMobilePunchAccessAsync(Guid id, bool allowMobilePunch, CancellationToken ct = default);
+
     Task<bool> IsEmailAvailableAsync(string email, Guid? excludeEmployeeId = null, CancellationToken ct = default);
 
     /// <summary>Resolves the employee record linked to the current user (or the first employee).</summary>
@@ -89,6 +91,8 @@ public interface ILeaveService
     Task<LeaveRequestDto> DecideAsync(Guid id, bool approved, LeaveDecisionRequest? request, CancellationToken ct = default);
 
     Task<IReadOnlyList<LeaveBalanceDto>> GetBalancesAsync(Guid employeeId, CancellationToken ct = default);
+    Task<IReadOnlyList<EmployeeLeaveBalanceRowDto>> GetAllBalancesAsync(CancellationToken ct = default);
+    Task<IReadOnlyList<LeaveBalanceDto>> AdjustBalanceAsync(AdjustLeaveBalanceRequest request, CancellationToken ct = default);
     Task<LeaveSummaryDto> GetSummaryAsync(CancellationToken ct = default);
 }
 
@@ -148,4 +152,9 @@ public interface IPayrollService
     Task<SendPayslipsResultDto> SendPayslipsAsync(SendPayslipsRequest request, CancellationToken ct = default);
 
     Task<bool> DeletePayrollRunAsync(Guid runId, CancellationToken ct = default);
+
+    Task<IReadOnlyList<PayrollGroupDto>> GetGroupsAsync(CancellationToken ct = default);
+    Task<PayrollGroupDto> CreateGroupAsync(SavePayrollGroupRequest request, CancellationToken ct = default);
+    Task<PayrollGroupDto> UpdateGroupAsync(Guid id, SavePayrollGroupRequest request, CancellationToken ct = default);
+    Task DeleteGroupAsync(Guid id, CancellationToken ct = default);
 }

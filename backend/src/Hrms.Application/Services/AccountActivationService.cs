@@ -81,6 +81,8 @@ public sealed class AccountActivationService : IAccountActivationService
             throw new ForbiddenException("This company has been suspended.");
         }
 
+        PasswordValidator.ValidateOrThrow(request.NewPassword);
+
         var email = invitation.Email.Trim().ToLowerInvariant();
         await _tenantDb.SetUserPasswordAsync(company.DatabaseName, email, _passwordHasher.Hash(request.NewPassword), ct);
 
@@ -174,6 +176,8 @@ public sealed class AccountActivationService : IAccountActivationService
         {
             throw new ForbiddenException("This company has been suspended.");
         }
+
+        PasswordValidator.ValidateOrThrow(request.NewPassword);
 
         var dbName = company.DatabaseName ?? string.Empty;
         var email = payload.Email.Trim().ToLowerInvariant();

@@ -119,6 +119,12 @@ public class Employee : BaseEntity
     public string? EmiratesId { get; set; }
 
     // ── Biometric & Face Recognition ──
+    public bool AllowMobilePunch { get; set; } = true;
+
+    public Guid? PayrollGroupId { get; set; }
+
+    public PayrollGroup? PayrollGroup { get; set; }
+
     public string? FaceDescriptor { get; set; }
 
     public string? FacePhotoUrl { get; set; }

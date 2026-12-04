@@ -3,7 +3,7 @@ import { AfterViewInit, Component, ElementRef, OnInit, ViewChild, computed, inje
 import { ActivatedRoute } from '@angular/router';
 import { FormsModule } from '@angular/forms';
 import { ApiService } from '../../core/api/api.service';
-import { EmployeeListItem } from '../../core/api/api.models';
+import { EmployeeLeaveBalanceRow, EmployeeListItem } from '../../core/api/api.models';
 import { IconDirective } from '../../core/icons/icon.directive';
 import { PermissionService } from '../../core/services/permission.service';
 import { SessionService } from '../../core/services/session.service';
@@ -224,6 +224,113 @@ interface LeaveType {
         </table>
       </div>
       <app-table-pagination [total]="filtered().length" [page]="requestsPage()" (pageChange)="requestsPage.set($event)" />
+    </div>
+
+    @if (isAdmin()) {
+      <div class="card" style="margin-top: 16px;">
+        <div class="card-header" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
+          <div>
+            <div class="card-title">Employee Leave Balances</div>
+            <div class="card-subtitle">View remaining leave balances and adjust allocations per employee</div>
+          </div>
+          <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+            <input
+              type="text"
+              class="form-control"
+              placeholder="Filter employee..."
+              style="width: 210px; height: 34px; font-size: 13px;"
+              [ngModel]="balanceSearch()"
+              (ngModelChange)="balanceSearch.set($event)"
+            />
+            @if (perms.canEdit('Leave')) {
+              <button class="btn btn-primary btn-sm" (click)="openAdjustBalanceModal()">+ Adjust Leave Balance</button>
+            }
+          </div>
+        </div>
+        <div class="table-wrap" style="overflow-x: auto;">
+          <table>
+            <thead>
+              <tr>
+                <th>Employee</th>
+                <th>Department</th>
+                <th>Leave Balances (Remaining / Total)</th>
+                @if (perms.canEdit('Leave')) {
+                  <th style="text-align: right;">Action</th>
+                }
+              </tr>
+            </thead>
+            <tbody>
+              @for (row of filteredBalanceRows(); track row.employeeId) {
+                <tr>
+                  <td>
+                    <div style="font-weight: 600;">{{ row.employeeName }}</div>
+                    <div style="font-size: 11px; color: var(--muted);">{{ row.employeeCode }}</div>
+                  </td>
+                  <td>{{ row.department }}</td>
+                  <td>
+                    <div style="display: flex; flex-wrap: wrap; gap: 6px;">
+                      @for (b of row.balances; track b.type) {
+                        <span class="badge" style="background: var(--bg); border: 1px solid var(--border); color: var(--text); font-size: 11.5px; padding: 4px 8px;">
+                          <strong [style.color]="b.color">{{ b.type }}:</strong> {{ b.balance }} / {{ b.total }}d (used {{ b.used }})
+                        </span>
+                      }
+                    </div>
+                  </td>
+                  @if (perms.canEdit('Leave')) {
+                    <td style="text-align: right;">
+                      <button class="btn btn-outline btn-sm" (click)="openAdjustBalanceModal(row.employeeId)">Adjust</button>
+                    </td>
+                  }
+                </tr>
+              } @empty {
+                <tr>
+                  <td colspan="4" style="text-align: center; padding: 24px; color: var(--muted);">No employee leave balances found.</td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      </div>
+    }
+
+    <!-- Adjust Leave Balance Modal -->
+    <div class="modal-overlay" [class.open]="ui.isOpen('adjustBalanceModal')" (click)="ui.onOverlayClick($event, 'adjustBalanceModal')">
+      <div class="modal" style="max-width: 440px; width: 100%">
+        <div class="modal-header">
+          <div class="card-title" style="font-size: 14px">Adjust Leave Balance</div>
+          <button class="btn btn-ghost btn-sm" (click)="ui.close('adjustBalanceModal')"><span [appIcon]="'x'"></span></button>
+        </div>
+        <div class="modal-body">
+          <div class="form-group" style="margin-bottom: 12px;">
+            <label class="form-label">Employee *</label>
+            <select class="form-control" [(ngModel)]="adjustForm.employeeId">
+              @for (emp of employees(); track emp.id) {
+                <option [value]="emp.id">{{ emp.fullName }} ({{ emp.employeeCode }})</option>
+              }
+            </select>
+          </div>
+          <div class="form-group" style="margin-bottom: 12px;">
+            <label class="form-label">Leave Type *</label>
+            <select class="form-control" [(ngModel)]="adjustForm.leaveTypeId">
+              @for (lt of leaveTypes(); track lt.id) {
+                <option [value]="lt.id">{{ lt.name }} ({{ lt.days }}d/yr)</option>
+              }
+            </select>
+          </div>
+          <div class="form-group" style="margin-bottom: 12px;">
+            <label class="form-label">Adjustment Days (use negative to deduct, e.g. 2 or -1) *</label>
+            <input class="form-control" type="number" [(ngModel)]="adjustForm.adjustedDays" />
+          </div>
+          <div class="form-group">
+            <label class="form-label">Reason</label>
+            <input class="form-control" type="text" [(ngModel)]="adjustForm.reason" placeholder="e.g. Carry forward / Manual balance" />
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button class="btn btn-outline" (click)="ui.close('adjustBalanceModal')">Cancel</button>
+          <button class="btn btn-primary" (click)="saveBalanceAdjustment()">Save Adjustment</button>
+        </div>
+      </div>
     </div>
 
     <!-- View Modal -->
@@ -640,6 +747,9 @@ export class LeaveComponent implements OnInit, AfterViewInit {
   }
 
   private loadTypes(): void {
+    if (this.isAdmin()) {
+      this.loadAllBalances();
+    }
     this.api.leaveTypes().subscribe({
       next: (types) => {
         this.leaveTypes.set(
@@ -932,5 +1042,60 @@ export class LeaveComponent implements OnInit, AfterViewInit {
         },
         error: (error) => this.toast.show(error?.error?.detail || error?.error?.message || error?.error?.title || 'Could not submit the leave request.', 'danger'),
       });
+  }
+
+  protected readonly balanceRows = signal<EmployeeLeaveBalanceRow[]>([]);
+  protected readonly balanceSearch = signal('');
+  protected readonly filteredBalanceRows = computed(() => {
+    const q = this.balanceSearch().trim().toLowerCase();
+    if (!q) return this.balanceRows();
+    return this.balanceRows().filter(
+      (r) =>
+        r.employeeName.toLowerCase().includes(q) ||
+        r.employeeCode.toLowerCase().includes(q) ||
+        r.department.toLowerCase().includes(q)
+    );
+  });
+  protected adjustForm = { employeeId: '', leaveTypeId: '', adjustedDays: 1, reason: '' };
+
+  protected loadAllBalances(): void {
+    this.api.leaveBalancesAll().subscribe({
+      next: (rows) => this.balanceRows.set(rows || []),
+      error: () => { },
+    });
+  }
+
+  protected openAdjustBalanceModal(employeeId?: string): void {
+    this.adjustForm = {
+      employeeId: employeeId || this.employees()[0]?.id || '',
+      leaveTypeId: this.leaveTypes()[0]?.id || '',
+      adjustedDays: 1,
+      reason: '',
+    };
+    this.ui.open('adjustBalanceModal');
+  }
+
+  protected saveBalanceAdjustment(): void {
+    if (!this.adjustForm.employeeId || !this.adjustForm.leaveTypeId) {
+      this.toast.show('Please select an employee and leave type.', 'danger');
+      return;
+    }
+    if (!this.adjustForm.adjustedDays || this.adjustForm.adjustedDays === 0) {
+      this.toast.show('Adjustment days must be non-zero.', 'danger');
+      return;
+    }
+    this.api.adjustLeaveBalance({
+      employeeId: this.adjustForm.employeeId,
+      leaveTypeId: this.adjustForm.leaveTypeId,
+      adjustedDays: Number(this.adjustForm.adjustedDays),
+      reason: this.adjustForm.reason?.trim() || undefined,
+    }).subscribe({
+      next: () => {
+        this.toast.show('Leave balance updated successfully.', 'success');
+        this.ui.close('adjustBalanceModal');
+        this.loadAllBalances();
+      },
+      error: (err) => this.toast.show(err?.error?.detail ?? err?.error?.title ?? 'Failed to adjust leave balance.', 'danger'),
+    });
   }
 }

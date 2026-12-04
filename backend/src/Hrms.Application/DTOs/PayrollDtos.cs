@@ -47,7 +47,24 @@ public sealed record RunPayrollRequest(
     [Range(2000, 2100)] int Year,
     DateOnly PayDate,
     PaymentMode PaymentMethod,
-    decimal? ReductionPercent = 0);
+    decimal? ReductionPercent = 0,
+    Guid? PayrollGroupId = null);
+
+public sealed record PayrollGroupDto(
+    Guid Id,
+    string Name,
+    string PayFrequency,
+    string? Description,
+    bool IsActive,
+    int EmployeeCount,
+    IReadOnlyList<Guid> EmployeeIds);
+
+public sealed record SavePayrollGroupRequest(
+    [Required, MaxLength(80)] string Name,
+    [MaxLength(40)] string? PayFrequency,
+    [MaxLength(250)] string? Description,
+    bool IsActive = true,
+    IReadOnlyList<Guid>? EmployeeIds = null);
 
 public sealed record PayrollSummaryDto(
     decimal GrossPayroll,

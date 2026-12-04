@@ -1,6 +1,8 @@
 import { CommonModule } from '@angular/common';
 import { Component, OnInit, computed, inject, signal } from '@angular/core';
+import { FormsModule } from '@angular/forms';
 import { ApiService } from '../../core/api/api.service';
+import { AttendanceRecord, EmployeeListItem, LeaveRequest as ApiLeaveRequest, MonthlyMusterDay } from '../../core/api/api.models';
 import { IconDirective } from '../../core/icons/icon.directive';
 import { ToastService } from '../../core/services/toast.service';
 import { SelectComponent, SelectOption } from '../../shared/select.component';
@@ -46,7 +48,7 @@ interface OtReport {
 /** Reports — ported from pages/reports.html. */
 @Component({
   selector: 'app-reports',
-  imports: [CommonModule, IconDirective, SelectComponent, TablePaginationComponent],
+  imports: [CommonModule, FormsModule, IconDirective, SelectComponent, TablePaginationComponent],
   template: `
     <div class="flex justify-between items-center" style="margin-bottom: 15px">
       <div>
@@ -169,45 +171,223 @@ interface OtReport {
 
       @if (tab() === 'leave') {
         <div class="card">
-          <div class="card-header">
-            <div class="card-title">Leave Report · {{ reportPeriod() }}</div>
+          <div class="card-header" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
+            <div class="card-title">Leave Taken Report · {{ reportPeriod() }}</div>
+            <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+              <select
+                class="form-control"
+                style="width: 230px; height: 34px; font-size: 13px;"
+                [ngModel]="selectedLeaveEmpId()"
+                (ngModelChange)="onLeaveEmployeeChange($event)"
+              >
+                <option value="">All Employees (Summary)</option>
+                @for (emp of employees(); track emp.id) {
+                  <option [value]="emp.id">{{ emp.fullName }} ({{ emp.employeeCode }})</option>
+                }
+              </select>
+            </div>
           </div>
-          <div class="mobile-scroll-hint">
-            <span [appIcon]="'chevron-right'"></span> Swipe horizontally to view full report
+          @if (!selectedLeaveEmpId()) {
+            <div class="mobile-scroll-hint">
+              <span [appIcon]="'chevron-right'"></span> Swipe horizontally to view full report
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Employee</th>
+                    <th class="rpt-col-hide">Annual Used</th>
+                    <th class="rpt-col-hide">Sick Used</th>
+                    <th class="rpt-col-hide">Emergency</th>
+                    <th class="rpt-col-hide">Unpaid</th>
+                    <th>Balance</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  @for (r of paginatedLeaveRows(); track r.n) {
+                    <tr>
+                      <td style="font-weight: 600">{{ r.n }}</td>
+                      <td class="rpt-col-hide">{{ r.annual }}</td>
+                      <td class="rpt-col-hide">{{ r.sick }}</td>
+                      <td class="rpt-col-hide">{{ r.emergency }}</td>
+                      <td class="rpt-col-hide">{{ r.unpaid }}</td>
+                      <td style="font-weight: 700; color: var(--p)">{{ r.balance }}</td>
+                    </tr>
+                  } @empty {
+                    <tr>
+                      <td colspan="6" style="text-align: center; padding: 24px; color: var(--muted);">
+                        No leave records found.
+                      </td>
+                    </tr>
+                  }
+                </tbody>
+              </table>
+            </div>
+            <app-table-pagination [total]="leaveRows().length" [page]="leavePage()" (pageChange)="leavePage.set($event)" />
+          } @else {
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Leave Type</th>
+                    <th>From</th>
+                    <th>To</th>
+                    <th>Days</th>
+                    <th>Reason</th>
+                    <th>Status</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  @for (lr of singleEmpLeaves(); track lr.id) {
+                    <tr>
+                      <td style="font-weight: 600">{{ lr.leaveType }}</td>
+                      <td>{{ lr.fromDate }}</td>
+                      <td>{{ lr.toDate }}</td>
+                      <td style="font-weight: 700">{{ lr.days }}</td>
+                      <td>{{ lr.reason }}</td>
+                      <td><span class="badge" [class.badge-success]="lr.status === 'Approved'" [class.badge-warning]="lr.status === 'Pending'" [class.badge-danger]="lr.status === 'Rejected'">{{ lr.status }}</span></td>
+                    </tr>
+                  } @empty {
+                    <tr>
+                      <td colspan="6" style="text-align: center; padding: 24px; color: var(--muted);">
+                        No leave taken by this employee.
+                      </td>
+                    </tr>
+                  }
+                </tbody>
+              </table>
+            </div>
+          }
+        </div>
+      }
+
+      @if (tab() === 'muster') {
+        <div class="card">
+          <div class="card-header" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
+            <div class="card-title">Monthly Muster Report</div>
+            <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+              <select class="form-control" style="width: 220px; height: 34px; font-size: 13px;" [ngModel]="musterEmpId()" (ngModelChange)="musterEmpId.set($event); loadMusterReport()">
+                @for (emp of employees(); track emp.id) {
+                  <option [value]="emp.id">{{ emp.fullName }} ({{ emp.employeeCode }})</option>
+                }
+              </select>
+              <select class="form-control" style="width: 130px; height: 34px; font-size: 13px;" [ngModel]="musterMonth()" (ngModelChange)="musterMonth.set(+$event); loadMusterReport()">
+                @for (m of monthOptions; track m.v) {
+                  <option [value]="m.v">{{ m.l }}</option>
+                }
+              </select>
+              <input type="number" class="form-control" style="width: 90px; height: 34px; font-size: 13px;" [ngModel]="musterYear()" (ngModelChange)="musterYear.set(+$event); loadMusterReport()" />
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Date</th>
+                  <th>Day</th>
+                  <th>Status</th>
+                  <th>Check In</th>
+                  <th>Check Out</th>
+                  <th>Work Hours</th>
+                </tr>
+              </thead>
+              <tbody>
+                @for (d of musterDays(); track d.date) {
+                  <tr>
+                    <td style="font-weight: 600">{{ d.date }}</td>
+                    <td>{{ d.dayLabel }}</td>
+                    <td><span class="badge" [class.badge-success]="d.status === 'Present'" [class.badge-warning]="d.status === 'Late' || d.status === 'HalfDay'" [class.badge-danger]="d.status === 'Absent'">{{ d.status }}</span></td>
+                    <td>{{ d.checkIn || '—' }}</td>
+                    <td>{{ d.checkOut || '—' }}</td>
+                    <td style="font-weight: 600">{{ d.workHours ? d.workHours.toFixed(1) + 'h' : '—' }}</td>
+                  </tr>
+                } @empty {
+                  <tr>
+                    <td colspan="6" style="text-align: center; padding: 24px; color: var(--muted);">Select an employee to view their monthly muster report.</td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+        </div>
+      }
+
+      @if (tab() === 'workingHours') {
+        <div class="card">
+          <div class="card-header">
+            <div class="card-title">Working Hour Report · {{ reportPeriod() }}</div>
           </div>
           <div class="table-wrap">
             <table>
               <thead>
                 <tr>
                   <th>Employee</th>
-                  <th class="rpt-col-hide">Annual Used</th>
-                  <th class="rpt-col-hide">Sick Used</th>
-                  <th class="rpt-col-hide">Emergency</th>
-                  <th class="rpt-col-hide">Unpaid</th>
-                  <th>Balance</th>
+                  <th>Department</th>
+                  <th>Present Days</th>
+                  <th>Avg Hours / Day</th>
+                  <th>Total Working Hours</th>
+                  <th>Overtime Hours</th>
                 </tr>
               </thead>
               <tbody>
-                @for (r of paginatedLeaveRows(); track r.n) {
+                @for (r of workingHourRows(); track r.name) {
                   <tr>
-                    <td style="font-weight: 600">{{ r.n }}</td>
-                    <td class="rpt-col-hide">{{ r.annual }}</td>
-                    <td class="rpt-col-hide">{{ r.sick }}</td>
-                    <td class="rpt-col-hide">{{ r.emergency }}</td>
-                    <td class="rpt-col-hide">{{ r.unpaid }}</td>
-                    <td style="font-weight: 700; color: var(--p)">{{ r.balance }}</td>
+                    <td style="font-weight: 600">{{ r.name }}</td>
+                    <td>{{ r.dept }}</td>
+                    <td>{{ r.present }}</td>
+                    <td>{{ r.avgHours }}</td>
+                    <td style="font-weight: 700; color: var(--p)">{{ r.totalHours }}</td>
+                    <td>{{ r.otHours }}h</td>
                   </tr>
                 } @empty {
                   <tr>
-                    <td colspan="6" style="text-align: center; padding: 24px; color: var(--muted);">
-                      No leave records found.
-                    </td>
+                    <td colspan="6" style="text-align: center; padding: 24px; color: var(--muted);">No working hour records found.</td>
                   </tr>
                 }
               </tbody>
             </table>
           </div>
-          <app-table-pagination [total]="leaveRows().length" [page]="leavePage()" (pageChange)="leavePage.set($event)" />
+        </div>
+      }
+
+      @if (tab() === 'dailyPunch') {
+        <div class="card">
+          <div class="card-header" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
+            <div class="card-title">Daily Punch Report</div>
+            <div style="display: flex; gap: 8px; align-items: center;">
+              <input type="date" class="form-control" style="height: 34px; font-size: 13px;" [ngModel]="dailyPunchDate()" (ngModelChange)="dailyPunchDate.set($event); loadDailyPunchReport()" />
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Employee</th>
+                  <th>Date</th>
+                  <th>Check In</th>
+                  <th>Check Out</th>
+                  <th>Work Hours</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                @for (p of dailyPunchRows(); track p.id) {
+                  <tr>
+                    <td style="font-weight: 600">{{ p.employeeName }}</td>
+                    <td>{{ p.date }}</td>
+                    <td>{{ p.checkIn || '—' }}</td>
+                    <td>{{ p.checkOut || '—' }}</td>
+                    <td style="font-weight: 600">{{ p.workHours ? p.workHours.toFixed(1) + 'h' : '—' }}</td>
+                    <td><span class="badge" [class.badge-success]="p.status === 'Present'" [class.badge-warning]="p.status === 'Late'" [class.badge-danger]="p.status === 'Absent'">{{ p.status }}</span></td>
+                  </tr>
+                } @empty {
+                  <tr>
+                    <td colspan="6" style="text-align: center; padding: 24px; color: var(--muted);">No punch records found for {{ dailyPunchDate() }}.</td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
         </div>
       }
 
@@ -310,11 +490,48 @@ export class ReportsComponent implements OnInit {
   protected readonly tabs = [
     { id: 'payroll', label: 'Payroll', icon: 'money' },
     { id: 'attendance', label: 'Attendance', icon: 'clock' },
+    { id: 'muster', label: 'Muster Report', icon: 'calendar' },
+    { id: 'workingHours', label: 'Working Hours', icon: 'clock' },
+    { id: 'dailyPunch', label: 'Daily Punch', icon: 'check' },
     { id: 'leave', label: 'Leave', icon: 'leave' },
     { id: 'overtime', label: 'Overtime', icon: 'clock' },
   ] as const;
 
-  protected readonly tab = signal<'payroll' | 'attendance' | 'leave' | 'overtime'>('payroll');
+  protected readonly tab = signal<'payroll' | 'attendance' | 'muster' | 'workingHours' | 'dailyPunch' | 'leave' | 'overtime'>('payroll');
+
+  protected readonly employees = signal<EmployeeListItem[]>([]);
+  protected readonly musterEmpId = signal('');
+  protected readonly musterMonth = signal(new Date().getMonth() + 1);
+  protected readonly musterYear = signal(new Date().getFullYear());
+  protected readonly musterDays = signal<MonthlyMusterDay[]>([]);
+  protected readonly dailyPunchDate = signal(new Date().toISOString().slice(0, 10));
+  protected readonly dailyPunchRows = signal<AttendanceRecord[]>([]);
+  protected readonly selectedLeaveEmpId = signal('');
+  protected readonly singleEmpLeaves = signal<ApiLeaveRequest[]>([]);
+
+  protected readonly monthOptions = [
+    { v: 1, l: 'January' }, { v: 2, l: 'February' }, { v: 3, l: 'March' },
+    { v: 4, l: 'April' }, { v: 5, l: 'May' }, { v: 6, l: 'June' },
+    { v: 7, l: 'July' }, { v: 8, l: 'August' }, { v: 9, l: 'September' },
+    { v: 10, l: 'October' }, { v: 11, l: 'November' }, { v: 12, l: 'December' },
+  ];
+
+  protected readonly workingHourRows = computed(() => {
+    const otMap = new Map(this.otRows().map((o) => [o.n.toLowerCase(), o.hours]));
+    return this.attendRows().map((a) => {
+      const avgNum = parseFloat(a.avg) || 0;
+      const total = (avgNum * a.present).toFixed(1);
+      const ot = otMap.get(a.n.toLowerCase()) ?? 0;
+      return {
+        name: a.n,
+        dept: a.dept,
+        present: a.present,
+        avgHours: a.avg,
+        totalHours: `${total}h`,
+        otHours: ot,
+      };
+    });
+  });
 
   protected readonly activeTabLabel = computed(() => {
     const current = this.tabs.find((t) => t.id === this.tab());
@@ -453,6 +670,74 @@ export class ReportsComponent implements OnInit {
         /* API offline — keep demo report rows. */
       },
     });
+
+    this.api.employees({ page: 1, pageSize: 500 }).subscribe({
+      next: (res) => {
+        const items = res.items || [];
+        this.employees.set(items);
+        if (items.length > 0 && !this.musterEmpId()) {
+          this.musterEmpId.set(items[0].id);
+          this.loadMusterReport();
+        }
+      },
+      error: () => { },
+    });
+
+    this.loadDailyPunchReport();
+  }
+
+  protected loadMusterReport(): void {
+    const empId = this.musterEmpId();
+    if (!empId) return;
+    this.api.muster(empId, this.musterYear(), this.musterMonth()).subscribe({
+      next: (days) => this.musterDays.set(days || []),
+      error: () => this.musterDays.set([]),
+    });
+  }
+
+  protected loadDailyPunchReport(): void {
+    this.api.todayAttendanceOverview(this.dailyPunchDate()).subscribe({
+      next: (overview) => {
+        const allPeople = [
+          ...(overview?.present || []),
+          ...(overview?.late || []),
+          ...(overview?.absent || []),
+          ...(overview?.onLeave || []),
+        ];
+        const seen = new Set<string>();
+        const mapped: AttendanceRecord[] = [];
+        for (const r of allPeople) {
+          if (seen.has(r.employeeId)) continue;
+          seen.add(r.employeeId);
+          mapped.push({
+            id: r.employeeId,
+            employeeId: r.employeeId,
+            employeeName: r.employeeName,
+            employeeInitials: r.employeeName.split(' ').map((w) => w[0]).join('').slice(0, 2).toUpperCase(),
+            date: this.dailyPunchDate(),
+            checkIn: r.checkInTime ?? null,
+            checkOut: r.checkOutTime ?? null,
+            breakMinutes: 0,
+            workHours: r.workHours ?? 0,
+            status: r.status || 'Present',
+          });
+        }
+        this.dailyPunchRows.set(mapped);
+      },
+      error: () => this.dailyPunchRows.set([]),
+    });
+  }
+
+  protected onLeaveEmployeeChange(empId: string): void {
+    this.selectedLeaveEmpId.set(empId);
+    if (!empId) {
+      this.singleEmpLeaves.set([]);
+      return;
+    }
+    this.api.leaveRequestsForEmployee(empId).subscribe({
+      next: (list) => this.singleEmpLeaves.set(list || []),
+      error: () => this.singleEmpLeaves.set([]),
+    });
   }
 
   protected exportActiveTab(): void {
@@ -506,6 +791,54 @@ export class ReportsComponent implements OnInit {
           },
         ],
         `HRMS_Leave_Report_${period}`
+      );
+    } else if (current === 'muster') {
+      const rows = this.musterDays();
+      if (rows.length === 0) {
+        this.toast.show('No muster records to export', 'warning');
+        return;
+      }
+      this.downloadExcelWorkbook(
+        [
+          {
+            name: 'Muster Report',
+            headers: ['Date', 'Day', 'Status', 'Check In', 'Check Out', 'Work Hours'],
+            rows: rows.map((d) => [d.date, d.dayLabel, d.status, d.checkIn || '—', d.checkOut || '—', d.workHours ? `${d.workHours.toFixed(1)}h` : '—']),
+          },
+        ],
+        `HRMS_Muster_Report_${this.musterYear()}_${this.musterMonth()}`
+      );
+    } else if (current === 'workingHours') {
+      const rows = this.workingHourRows();
+      if (rows.length === 0) {
+        this.toast.show('No working hour records to export', 'warning');
+        return;
+      }
+      this.downloadExcelWorkbook(
+        [
+          {
+            name: 'Working Hour Report',
+            headers: ['Employee', 'Department', 'Present Days', 'Avg Hours/Day', 'Total Working Hours', 'Overtime Hours'],
+            rows: rows.map((r) => [r.name, r.dept, r.present, r.avgHours, r.totalHours, r.otHours]),
+          },
+        ],
+        `HRMS_Working_Hour_Report_${period}`
+      );
+    } else if (current === 'dailyPunch') {
+      const rows = this.dailyPunchRows();
+      if (rows.length === 0) {
+        this.toast.show('No daily punch records to export', 'warning');
+        return;
+      }
+      this.downloadExcelWorkbook(
+        [
+          {
+            name: 'Daily Punch Report',
+            headers: ['Employee', 'Date', 'Check In', 'Check Out', 'Work Hours', 'Status'],
+            rows: rows.map((p) => [p.employeeName, p.date, p.checkIn || '—', p.checkOut || '—', p.workHours ? `${p.workHours.toFixed(1)}h` : '—', p.status]),
+          },
+        ],
+        `HRMS_Daily_Punch_Report_${this.dailyPunchDate()}`
       );
     } else if (current === 'overtime') {
       const rows = this.otRows();

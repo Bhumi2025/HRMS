@@ -105,7 +105,7 @@ export interface ShiftTemplateItem {
 
     <!-- Modal: Add / Edit Shift Template -->
     @if (showShiftModal()) {
-      <div class="modal-overlay open" (click)="closeShiftModal()">
+      <div class="modal-overlay open" (click)="closeShiftModal(true)">
         <div class="modal" style="max-width: 500px;" (click)="$event.stopPropagation()">
           <div class="modal-header">
             <div style="font-size: 1.1rem; font-weight: 700;">{{ editingShiftId() ? 'Edit Shift' : 'Add Shift' }}</div>
@@ -145,8 +145,35 @@ export interface ShiftTemplateItem {
               <input class="form-control" type="number" step="0.5" [(ngModel)]="shiftForm.halfDayHours" />
             </div>
             <div class="form-group">
-              <label class="form-label">Working Days</label>
-              <input class="form-control" type="text" [(ngModel)]="shiftForm.workingDays" placeholder="e.g. Mon - Fri" />
+              <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
+                <label class="form-label" style="margin: 0;">Working Days &amp; Week Off</label>
+                <div style="display: flex; gap: 6px;">
+                  <button type="button" class="btn btn-outline btn-sm" style="font-size: 11px; padding: 2px 8px;" (click)="applyWorkingDaysPreset('Mon - Sat')">
+                    Mon–Sat (Sun Off)
+                  </button>
+                  <button type="button" class="btn btn-outline btn-sm" style="font-size: 11px; padding: 2px 8px;" (click)="applyWorkingDaysPreset('Mon - Fri')">
+                    Mon–Fri (Sat &amp; Sun Off)
+                  </button>
+                </div>
+              </div>
+              <div style="display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px;">
+                @for (day of allWeekDays; track day) {
+                  <button
+                    type="button"
+                    (click)="toggleWorkingDay(day)"
+                    [style.background]="isDayWorking(day) ? 'var(--p)' : 'var(--bg)'"
+                    [style.color]="isDayWorking(day) ? '#fff' : 'var(--muted)'"
+                    [style.border-color]="isDayWorking(day) ? 'var(--p)' : 'var(--border)'"
+                    style="padding: 5px 10px; border-radius: 6px; border: 1px solid; font-size: 12px; font-weight: 600; cursor: pointer;"
+                  >
+                    {{ day }}
+                  </button>
+                }
+              </div>
+              <input class="form-control" type="text" [(ngModel)]="shiftForm.workingDays" placeholder="e.g. Mon - Sat" />
+              <div style="font-size: 11.5px; color: var(--muted); margin-top: 4px;">
+                Week Off: <strong style="color: var(--text);">{{ weekOffSummary() }}</strong>
+              </div>
             </div>
           </div>
           <div class="modal-footer">
@@ -168,6 +195,8 @@ export class ShiftComponent implements OnInit {
   protected readonly templates = signal<ShiftTemplateItem[]>([]);
   protected readonly page = signal(1);
   protected readonly paginatedTemplates = computed(() => paginateSlice(this.templates(), this.page()));
+  protected readonly allWeekDays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] as const;
+  private shiftFormSnapshot = '';
 
   protected shiftForm = {
     name: '',
@@ -241,6 +270,7 @@ export class ShiftComponent implements OnInit {
       fullDayHours: 9.0,
       workingDays: 'Mon - Fri',
     };
+    this.shiftFormSnapshot = JSON.stringify(this.shiftForm);
     this.showShiftModal.set(true);
   }
 
@@ -256,12 +286,67 @@ export class ShiftComponent implements OnInit {
       fullDayHours: s.fullDayHours,
       workingDays: s.workingDays,
     };
+    this.shiftFormSnapshot = JSON.stringify(this.shiftForm);
     this.showShiftModal.set(true);
   }
 
-  protected closeShiftModal(): void {
+  protected closeShiftModal(fromBackdrop = false): void {
+    if (fromBackdrop && JSON.stringify(this.shiftForm) !== this.shiftFormSnapshot) {
+      if (!confirm('You have unsaved changes. Are you sure you want to discard them and close?')) {
+        return;
+      }
+    }
     this.showShiftModal.set(false);
     this.editingShiftId.set(null);
+  }
+
+  protected applyWorkingDaysPreset(preset: string): void {
+    this.shiftForm.workingDays = preset;
+  }
+
+  private selectedWorkingDaysSet(): Set<string> {
+    const raw = (this.shiftForm.workingDays || '').trim().toLowerCase();
+    if (!raw || (raw.includes('mon') && raw.includes('fri') && !raw.includes(','))) {
+      return new Set(['Mon', 'Tue', 'Wed', 'Thu', 'Fri']);
+    }
+    if (raw.includes('mon') && raw.includes('sat') && !raw.includes(',')) {
+      return new Set(['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']);
+    }
+    if (raw.includes('sun') && raw.includes('thu') && !raw.includes(',')) {
+      return new Set(['Sun', 'Mon', 'Tue', 'Wed', 'Thu']);
+    }
+    const set = new Set<string>();
+    for (const d of this.allWeekDays) {
+      if (raw.includes(d.toLowerCase())) set.add(d);
+    }
+    return set;
+  }
+
+  protected isDayWorking(day: string): boolean {
+    return this.selectedWorkingDaysSet().has(day);
+  }
+
+  protected toggleWorkingDay(day: string): void {
+    const set = this.selectedWorkingDaysSet();
+    if (set.has(day)) {
+      set.delete(day);
+    } else {
+      set.add(day);
+    }
+    const ordered = this.allWeekDays.filter((d) => set.has(d));
+    if (ordered.length === 5 && !set.has('Sat') && !set.has('Sun')) {
+      this.shiftForm.workingDays = 'Mon - Fri';
+    } else if (ordered.length === 6 && !set.has('Sun')) {
+      this.shiftForm.workingDays = 'Mon - Sat';
+    } else {
+      this.shiftForm.workingDays = ordered.join(', ');
+    }
+  }
+
+  protected weekOffSummary(): string {
+    const working = this.selectedWorkingDaysSet();
+    const off = this.allWeekDays.filter((d) => !working.has(d));
+    return off.length > 0 ? off.join(', ') : 'None (7 working days)';
   }
 
   protected saveShiftTemplate(): void {

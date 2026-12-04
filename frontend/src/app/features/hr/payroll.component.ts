@@ -6,7 +6,7 @@ import { forkJoin, of } from 'rxjs';
 import { catchError } from 'rxjs/operators';
 import jsPDF from 'jspdf';
 import { ApiService } from '../../core/api/api.service';
-import { CompanySettings, Payslip, PayrollRun } from '../../core/api/api.models';
+import { CompanySettings, EmployeeListItem, PayrollGroupDto, Payslip, PayrollRun } from '../../core/api/api.models';
 import { IconDirective } from '../../core/icons/icon.directive';
 import { PermissionService } from '../../core/services/permission.service';
 import { ToastService } from '../../core/services/toast.service';
@@ -52,7 +52,7 @@ export interface ComprehensivePayrollRow {
         </button>
         @if (perms.canCreate('Payroll')) {
           <button class="btn btn-primary btn-sm" style="display: flex; align-items: center; gap: 6px;" (click)="openRunModal()">
-            <span [appIcon]="'arrow_right'"></span> Run Payroll
+            <span [appIcon]="'arrow_right'"></span> Finalize / Run Payroll
           </button>
         }
       </div>
@@ -91,8 +91,17 @@ export interface ComprehensivePayrollRow {
         style="padding: 10px 18px; font-size: 13px; border: none; background: transparent; cursor: pointer; display: inline-flex; align-items: center; gap: 6px;"
         (click)="activeTab.set('history')"
       >
-        <span>Payroll History</span>
-       
+        <span>Finalized Payroll History</span>
+      </button>
+      <button 
+        class="tab-btn" 
+        [style.border-bottom]="activeTab() === 'groups' ? '2.5px solid var(--p)' : 'none'"
+        [style.color]="activeTab() === 'groups' ? 'var(--p)' : 'var(--muted)'"
+        [style.font-weight]="activeTab() === 'groups' ? '700' : '500'"
+        style="padding: 10px 18px; font-size: 13px; border: none; background: transparent; cursor: pointer; display: inline-flex; align-items: center; gap: 6px;"
+        (click)="activeTab.set('groups'); loadPayrollGroups()"
+      >
+        <span>Payroll Groups</span>
       </button>
     </div>
 
@@ -331,6 +340,105 @@ export interface ComprehensivePayrollRow {
       </div>
     }
 
+    @if (activeTab() === 'groups') {
+      <div class="card">
+        <div class="card-header" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
+          <div>
+            <div class="card-title">Payroll Groups</div>
+            <div class="card-subtitle">Group employees by pay schedule or category (e.g. Salaried, Contractors, Management)</div>
+          </div>
+          @if (perms.canCreate('Payroll')) {
+            <button class="btn btn-primary btn-sm" (click)="openGroupModal()">+ Add Payroll Group</button>
+          }
+        </div>
+        <div class="table-wrap" style="overflow-x: auto;">
+          <table class="table" style="width: 100%;">
+            <thead>
+              <tr>
+                <th>Group Name</th>
+                <th>Pay Frequency</th>
+                <th>Description</th>
+                <th>Employees</th>
+                <th>Status</th>
+                <th style="text-align: right;">Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (g of payrollGroups(); track g.id) {
+                <tr>
+                  <td style="font-weight: 700;">{{ g.name }}</td>
+                  <td>{{ g.payFrequency }}</td>
+                  <td style="color: var(--muted);">{{ g.description || '—' }}</td>
+                  <td><span class="badge badge-info">{{ g.employeeCount }} employee(s)</span></td>
+                  <td><span class="badge" [class.badge-success]="g.isActive" [class.badge-danger]="!g.isActive">{{ g.isActive ? 'Active' : 'Inactive' }}</span></td>
+                  <td style="text-align: right;">
+                    <div style="display: inline-flex; gap: 6px;">
+                      @if (perms.canEdit('Payroll')) {
+                        <button class="btn btn-outline btn-sm" (click)="openGroupModal(g)">Edit</button>
+                      }
+                      @if (perms.canDelete('Payroll')) {
+                        <button class="btn btn-outline-danger btn-sm" (click)="deleteGroup(g)">Delete</button>
+                      }
+                    </div>
+                  </td>
+                </tr>
+              } @empty {
+                <tr>
+                  <td colspan="6" style="text-align: center; padding: 28px; color: var(--muted);">
+                    No payroll groups created yet. Click "+ Add Payroll Group" to create one.
+                  </td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      </div>
+    }
+
+    @if (showGroupModal()) {
+      <div class="modal-overlay open" (click)="showGroupModal.set(false)">
+        <div class="modal" style="max-width: 500px;" (click)="$event.stopPropagation()">
+          <div class="modal-header">
+            <div style="font-size: 1.1rem; font-weight: 700;">{{ editingGroupId() ? 'Edit Payroll Group' : 'Add Payroll Group' }}</div>
+            <button class="btn btn-ghost btn-sm" (click)="showGroupModal.set(false)"><span [appIcon]="'x'"></span></button>
+          </div>
+          <div class="modal-body" style="max-height: 70vh; overflow-y: auto;">
+            <div class="form-group" style="margin-bottom: 12px;">
+              <label class="form-label">Group Name *</label>
+              <input class="form-control" [(ngModel)]="groupForm.name" placeholder="e.g. Full-Time Salaried" />
+            </div>
+            <div class="form-group" style="margin-bottom: 12px;">
+              <label class="form-label">Pay Frequency</label>
+              <select class="form-control" [(ngModel)]="groupForm.payFrequency">
+                <option value="Monthly">Monthly</option>
+                <option value="Bi-Weekly">Bi-Weekly</option>
+                <option value="Weekly">Weekly</option>
+              </select>
+            </div>
+            <div class="form-group" style="margin-bottom: 12px;">
+              <label class="form-label">Description</label>
+              <input class="form-control" [(ngModel)]="groupForm.description" placeholder="Optional description" />
+            </div>
+            <div class="form-group">
+              <label class="form-label">Assign Employees ({{ groupForm.employeeIds.length }} selected)</label>
+              <div style="max-height: 180px; overflow-y: auto; border: 1px solid var(--border); border-radius: 8px; padding: 8px;">
+                @for (emp of allEmployeesList(); track emp.id) {
+                  <label style="display: flex; align-items: center; gap: 8px; padding: 4px 6px; font-size: 13px; cursor: pointer;">
+                    <input type="checkbox" [checked]="groupForm.employeeIds.includes(emp.id)" (change)="toggleGroupEmployee(emp.id)" />
+                    <span>{{ emp.fullName }} ({{ emp.employeeCode }}) — {{ emp.department }}</span>
+                  </label>
+                }
+              </div>
+            </div>
+          </div>
+          <div class="modal-footer">
+            <button class="btn btn-outline" (click)="showGroupModal.set(false)">Cancel</button>
+            <button class="btn btn-primary" (click)="saveGroup()">Save Group</button>
+          </div>
+        </div>
+      </div>
+    }
+
     <!-- Modal: Delete Payroll Run Confirmation -->
     @if (runToDelete()) {
       <div class="modal-overlay open" (click)="runToDelete.set(null)">
@@ -382,6 +490,16 @@ export interface ComprehensivePayrollRow {
                 <label class="form-label"> Pay Date</label>
                 <input class="form-control" type="date" [(ngModel)]="runForm.payDate" />
               </div>
+            </div>
+
+            <div class="form-group" style="margin-bottom: 12px;">
+              <label class="form-label">Payroll Group</label>
+              <select class="form-control" [(ngModel)]="runForm.payrollGroupId">
+                <option value="">All Active Employees</option>
+                @for (g of payrollGroups(); track g.id) {
+                  <option [value]="g.id">{{ g.name }} ({{ g.employeeCount }} employees)</option>
+                }
+              </select>
             </div>
 
             <div class="form-group">
@@ -796,8 +914,13 @@ export class PayrollComponent implements OnInit, AfterViewInit {
   private readonly router = inject(Router);
 
   protected readonly tab = signal<'monthly'>('monthly');
-  protected readonly activeTab = signal<'monthly' | 'history'>('monthly');
+  protected readonly activeTab = signal<'monthly' | 'history' | 'groups'>('monthly');
   protected readonly payrollRuns = signal<PayrollRun[]>([]);
+  protected readonly payrollGroups = signal<PayrollGroupDto[]>([]);
+  protected readonly allEmployeesList = signal<EmployeeListItem[]>([]);
+  protected readonly showGroupModal = signal(false);
+  protected readonly editingGroupId = signal<string | null>(null);
+  protected groupForm = { name: '', payFrequency: 'Monthly', description: '', isActive: true, employeeIds: [] as string[] };
   protected readonly runToDelete = signal<PayrollRun | null>(null);
   protected readonly deletingRun = signal(false);
   protected readonly showRunModal = signal(false);
@@ -834,6 +957,7 @@ export class PayrollComponent implements OnInit, AfterViewInit {
     payDate: new Date().toISOString().slice(0, 10),
     method: 'wps',
     reductionPercent: 0,
+    payrollGroupId: '',
   };
 
   protected readonly company = signal<CompanySettings | null>(null);
@@ -1136,6 +1260,7 @@ export class PayrollComponent implements OnInit, AfterViewInit {
     }).subscribe({
       next: ({ empRes, leavesRes, typesRes, holidaysRes, companyRes }) => {
         if (empRes?.items && empRes.items.length > 0) {
+          this.allEmployeesList.set(empRes.items);
           const wpw = companyRes?.workingDaysPerWeek ?? 5.0;
 
           // Calculate monthly working days minus holidays
@@ -1257,8 +1382,73 @@ export class PayrollComponent implements OnInit, AfterViewInit {
   }
 
   protected openRunModal(): void {
+    this.loadPayrollGroups();
     this.showRunModal.set(true);
     this.checkPreflight();
+  }
+
+  protected loadPayrollGroups(): void {
+    this.api.payrollGroups().subscribe({
+      next: (groups) => this.payrollGroups.set(groups || []),
+      error: () => { },
+    });
+  }
+
+  protected openGroupModal(g?: PayrollGroupDto): void {
+    this.editingGroupId.set(g?.id ?? null);
+    this.groupForm = {
+      name: g?.name ?? '',
+      payFrequency: g?.payFrequency ?? 'Monthly',
+      description: g?.description ?? '',
+      isActive: g?.isActive ?? true,
+      employeeIds: g?.employeeIds ? [...g.employeeIds] : [],
+    };
+    this.showGroupModal.set(true);
+  }
+
+  protected toggleGroupEmployee(empId: string): void {
+    const idx = this.groupForm.employeeIds.indexOf(empId);
+    if (idx >= 0) {
+      this.groupForm.employeeIds = this.groupForm.employeeIds.filter((id) => id !== empId);
+    } else {
+      this.groupForm.employeeIds = [...this.groupForm.employeeIds, empId];
+    }
+  }
+
+  protected saveGroup(): void {
+    const name = (this.groupForm.name || '').trim();
+    if (!name) {
+      this.toast.show('Please enter a payroll group name.', 'danger');
+      return;
+    }
+    const payload = {
+      name,
+      payFrequency: this.groupForm.payFrequency || 'Monthly',
+      description: this.groupForm.description?.trim() || null,
+      isActive: this.groupForm.isActive,
+      employeeIds: this.groupForm.employeeIds,
+    };
+    const editId = this.editingGroupId();
+    const req$ = editId ? this.api.updatePayrollGroup(editId, payload) : this.api.createPayrollGroup(payload);
+    req$.subscribe({
+      next: () => {
+        this.toast.show(editId ? 'Payroll group updated.' : 'Payroll group created.', 'success');
+        this.showGroupModal.set(false);
+        this.loadPayrollGroups();
+      },
+      error: (err) => this.toast.show(err?.error?.detail ?? err?.error?.title ?? 'Failed to save payroll group.', 'danger'),
+    });
+  }
+
+  protected deleteGroup(g: PayrollGroupDto): void {
+    if (!confirm(`Delete payroll group "${g.name}"?`)) return;
+    this.api.deletePayrollGroup(g.id).subscribe({
+      next: () => {
+        this.toast.show('Payroll group deleted.', 'success');
+        this.loadPayrollGroups();
+      },
+      error: () => this.toast.show('Failed to delete payroll group.', 'danger'),
+    });
   }
 
   protected checkPreflight(): void {
@@ -1475,6 +1665,7 @@ export class PayrollComponent implements OnInit, AfterViewInit {
       payDate: this.runForm.payDate,
       paymentMethod,
       reductionPercent: Number(this.runForm.reductionPercent) || 0,
+      payrollGroupId: this.runForm.payrollGroupId || null,
     }).subscribe({
       next: (run) => {
         this.runningPayroll.set(false);

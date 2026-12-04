@@ -18,7 +18,10 @@ public sealed record EmployeeListItemDto(
     bool IsFaceEnrolled = false,
     string? FacePhotoUrl = null,
     string? RoleCode = null,
-    string? RoleName = null);
+    string? RoleName = null,
+    bool AllowMobilePunch = true,
+    Guid? PayrollGroupId = null,
+    string? PayrollGroupName = null);
 
 public sealed record EmployeeDetailDto(
     Guid Id,
@@ -79,7 +82,10 @@ public sealed record EmployeeDetailDto(
     string? EmergencyContactName = null,
     string? EmergencyContactPhone = null,
     string? Password = null,
-    bool HasPassword = false);
+    bool HasPassword = false,
+    bool AllowMobilePunch = true,
+    Guid? PayrollGroupId = null,
+    string? PayrollGroupName = null);
 
 public sealed record CreateEmployeeRequest(
     string? Salutation,
@@ -121,7 +127,9 @@ public sealed record CreateEmployeeRequest(
     string? RoleCode = null,
     string? EmergencyContactName = null,
     string? EmergencyContactPhone = null,
-    bool SendWelcomeEmail = false);
+    bool SendWelcomeEmail = false,
+    bool AllowMobilePunch = true,
+    Guid? PayrollGroupId = null);
 
 public sealed record UpdateEmployeeRequest(
     string? Salutation,
@@ -174,4 +182,8 @@ public sealed record UpdateEmployeeRequest(
     string? Country = null,
     string? EmergencyContactName = null,
     string? EmergencyContactPhone = null,
-    string? Password = null);
+    string? Password = null,
+    bool? AllowMobilePunch = null,
+    Guid? PayrollGroupId = null);
+
+public sealed record SetMobilePunchAccessRequest(bool AllowMobilePunch);

@@ -182,6 +182,10 @@ public sealed class PayrollService : IPayrollService
 
         var employees = await _uow.Employees.ListWithDepartmentAsync(ct);
         var active = employees.Where(e => e.Status != EmploymentStatus.Terminated).ToList();
+        if (request.PayrollGroupId.HasValue && request.PayrollGroupId.Value != Guid.Empty)
+        {
+            active = active.Where(e => e.PayrollGroupId == request.PayrollGroupId.Value).ToList();
+        }
 
         if (active.Count == 0)
         {
@@ -598,5 +602,106 @@ public sealed class PayrollService : IPayrollService
         _uow.PayrollRuns.Remove(run);
         await _uow.SaveChangesAsync(ct);
         return true;
+    }
+
+    public async Task<IReadOnlyList<PayrollGroupDto>> GetGroupsAsync(CancellationToken ct = default)
+    {
+        var groups = await _uow.PayrollGroups.ToListAsync(
+            _uow.PayrollGroups.Query().OrderBy(g => g.Name),
+            ct);
+        var employees = await _uow.Employees.ListAsync(ct);
+        var byGroup = employees
+            .Where(e => e.PayrollGroupId.HasValue)
+            .GroupBy(e => e.PayrollGroupId!.Value)
+            .ToDictionary(g => g.Key, g => g.Select(e => e.Id).ToList());
+
+        return groups.Select(g =>
+        {
+            var ids = byGroup.TryGetValue(g.Id, out var list) ? list : new List<Guid>();
+            return new PayrollGroupDto(g.Id, g.Name, g.PayFrequency, g.Description, g.IsActive, ids.Count, ids);
+        }).ToList();
+    }
+
+    public async Task<PayrollGroupDto> CreateGroupAsync(SavePayrollGroupRequest request, CancellationToken ct = default)
+    {
+        var group = new PayrollGroup
+        {
+            Name = request.Name.Trim(),
+            PayFrequency = string.IsNullOrWhiteSpace(request.PayFrequency) ? "Monthly" : request.PayFrequency.Trim(),
+            Description = string.IsNullOrWhiteSpace(request.Description) ? null : request.Description.Trim(),
+            IsActive = request.IsActive,
+        };
+
+        await _uow.PayrollGroups.AddAsync(group, ct);
+        await _uow.SaveChangesAsync(ct);
+
+        if (request.EmployeeIds is { Count: > 0 })
+        {
+            await AssignEmployeesToGroupAsync(group.Id, request.EmployeeIds, ct);
+        }
+
+        var ids = (await _uow.Employees.ToListAsync(_uow.Employees.Query().Where(e => e.PayrollGroupId == group.Id), ct))
+            .Select(e => e.Id)
+            .ToList();
+        return new PayrollGroupDto(group.Id, group.Name, group.PayFrequency, group.Description, group.IsActive, ids.Count, ids);
+    }
+
+    public async Task<PayrollGroupDto> UpdateGroupAsync(Guid id, SavePayrollGroupRequest request, CancellationToken ct = default)
+    {
+        var group = await _uow.PayrollGroups.GetByIdAsync(id, ct)
+                    ?? throw NotFoundException.For("Payroll group", id);
+
+        group.Name = request.Name.Trim();
+        group.PayFrequency = string.IsNullOrWhiteSpace(request.PayFrequency) ? "Monthly" : request.PayFrequency.Trim();
+        group.Description = string.IsNullOrWhiteSpace(request.Description) ? null : request.Description.Trim();
+        group.IsActive = request.IsActive;
+
+        _uow.PayrollGroups.Update(group);
+        await _uow.SaveChangesAsync(ct);
+
+        if (request.EmployeeIds is not null)
+        {
+            await AssignEmployeesToGroupAsync(group.Id, request.EmployeeIds, ct);
+        }
+
+        var ids = (await _uow.Employees.ToListAsync(_uow.Employees.Query().Where(e => e.PayrollGroupId == group.Id), ct))
+            .Select(e => e.Id)
+            .ToList();
+        return new PayrollGroupDto(group.Id, group.Name, group.PayFrequency, group.Description, group.IsActive, ids.Count, ids);
+    }
+
+    public async Task DeleteGroupAsync(Guid id, CancellationToken ct = default)
+    {
+        var group = await _uow.PayrollGroups.GetByIdAsync(id, ct)
+                    ?? throw NotFoundException.For("Payroll group", id);
+
+        var members = await _uow.Employees.ToListAsync(
+            _uow.Employees.Query().Where(e => e.PayrollGroupId == id), ct);
+        foreach (var emp in members)
+        {
+            emp.PayrollGroupId = null;
+            _uow.Employees.Update(emp);
+        }
+
+        _uow.PayrollGroups.Remove(group);
+        await _uow.SaveChangesAsync(ct);
+    }
+
+    private async Task AssignEmployeesToGroupAsync(Guid groupId, IReadOnlyList<Guid> employeeIds, CancellationToken ct)
+    {
+        var targetSet = employeeIds.ToHashSet();
+        var affected = await _uow.Employees.ToListAsync(
+            _uow.Employees.Query().Where(e => e.PayrollGroupId == groupId || targetSet.Contains(e.Id)), ct);
+
+        foreach (var emp in affected)
+        {
+            var nextGroupId = targetSet.Contains(emp.Id) ? (Guid?)groupId : null;
+            if (emp.PayrollGroupId != nextGroupId)
+            {
+                emp.PayrollGroupId = nextGroupId;
+                _uow.Employees.Update(emp);
+            }
+        }
+        await _uow.SaveChangesAsync(ct);
     }
 }

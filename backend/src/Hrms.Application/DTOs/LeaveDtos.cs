@@ -43,7 +43,21 @@ public sealed record CreateLeaveRequest(
 
 public sealed record LeaveDecisionRequest(string? Note);
 
-public sealed record LeaveBalanceDto(string Type, int Balance, int Total, int Used, string Color);
+public sealed record LeaveBalanceDto(string Type, int Balance, int Total, int Used, string Color, Guid? LeaveTypeId = null, int AdjustedDays = 0);
+
+public sealed record EmployeeLeaveBalanceRowDto(
+    Guid EmployeeId,
+    string EmployeeCode,
+    string EmployeeName,
+    string Department,
+    IReadOnlyList<LeaveBalanceDto> Balances);
+
+public sealed record AdjustLeaveBalanceRequest(
+    [Required] Guid EmployeeId,
+    [Required] Guid LeaveTypeId,
+    [Range(-365, 365)] int AdjustedDays,
+    [MaxLength(250)] string? Reason,
+    int? Year = null);
 
 public sealed record LeaveSummaryDto(
     int TotalRequests,

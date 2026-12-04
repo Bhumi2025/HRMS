@@ -19,6 +19,7 @@ import {
   DocumentDto,
   DocumentSummary,
   EmployeeDetail,
+  EmployeeLeaveBalanceRow,
   EmployeeListItem,
   ExpoAlert,
   LeaveBalance,
@@ -30,6 +31,7 @@ import {
   MonthlyMusterDay,
   NotificationItem,
   Paged,
+  PayrollGroupDto,
   PayrollRun,
   PayrollSummary,
   Payslip,
@@ -234,6 +236,10 @@ export class ApiService {
     });
   }
 
+  setMobilePunchAccess(id: string, allowMobilePunch: boolean): Observable<EmployeeDetail> {
+    return this.http.patch<EmployeeDetail>(this.url(`/employees/${id}/mobile-punch`), { allowMobilePunch });
+  }
+
   // ── Leave ──
   leaveTypes(): Observable<LeaveType[]> {
     return this.http.get<LeaveType[]>(this.url('/leave/types'));
@@ -273,6 +279,14 @@ export class ApiService {
 
   leaveBalances(employeeId: string): Observable<LeaveBalance[]> {
     return this.http.get<LeaveBalance[]>(this.url(`/leave/balances/${employeeId}`));
+  }
+
+  leaveBalancesAll(): Observable<EmployeeLeaveBalanceRow[]> {
+    return this.http.get<EmployeeLeaveBalanceRow[]>(this.url('/leave/balances'));
+  }
+
+  adjustLeaveBalance(body: { employeeId: string; leaveTypeId: string; adjustedDays: number; reason?: string; year?: number }): Observable<LeaveBalance[]> {
+    return this.http.post<LeaveBalance[]>(this.url('/leave/balances/adjust'), body);
   }
 
   // ── Attendance ──
@@ -339,6 +353,22 @@ export class ApiService {
 
   deletePayrollRun(runId: string): Observable<void> {
     return this.http.delete<void>(this.url(`/payroll/runs/${runId}`));
+  }
+
+  payrollGroups(): Observable<PayrollGroupDto[]> {
+    return this.http.get<PayrollGroupDto[]>(this.url('/payroll/groups'));
+  }
+
+  createPayrollGroup(body: { name: string; payFrequency?: string; description?: string | null; isActive?: boolean; employeeIds?: string[] }): Observable<PayrollGroupDto> {
+    return this.http.post<PayrollGroupDto>(this.url('/payroll/groups'), body);
+  }
+
+  updatePayrollGroup(id: string, body: { name: string; payFrequency?: string; description?: string | null; isActive?: boolean; employeeIds?: string[] }): Observable<PayrollGroupDto> {
+    return this.http.put<PayrollGroupDto>(this.url(`/payroll/groups/${id}`), body);
+  }
+
+  deletePayrollGroup(id: string): Observable<void> {
+    return this.http.delete<void>(this.url(`/payroll/groups/${id}`));
   }
 
   payrollPreflightCheck(month: number, year: number): Observable<{ canRun: boolean; pendingLeavesCount: number; message: string; pendingEmployeeNames: string[] }> {

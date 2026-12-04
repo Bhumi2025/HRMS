@@ -54,6 +54,9 @@ export interface EmployeeListItem {
   facePhotoUrl?: string | null;
   roleCode?: string | null;
   roleName?: string | null;
+  allowMobilePunch?: boolean;
+  payrollGroupId?: string | null;
+  payrollGroupName?: string | null;
 }
 
 export interface EmployeeDetail {
@@ -117,6 +120,9 @@ export interface EmployeeDetail {
   emergencyContactPhone?: string | null;
   password?: string | null;
   hasPassword?: boolean;
+  allowMobilePunch?: boolean;
+  payrollGroupId?: string | null;
+  payrollGroupName?: string | null;
 }
 
 export interface LeaveType {
@@ -151,6 +157,16 @@ export interface LeaveBalance {
   total: number;
   used: number;
   color: string;
+  leaveTypeId?: string | null;
+  adjustedDays?: number;
+}
+
+export interface EmployeeLeaveBalanceRow {
+  employeeId: string;
+  employeeCode: string;
+  employeeName: string;
+  department: string;
+  balances: LeaveBalance[];
 }
 
 export interface AttendanceRecord {
@@ -210,6 +226,16 @@ export interface PayrollRun {
   reductionPercent?: number;
 }
 
+export interface PayrollGroupDto {
+  id: string;
+  name: string;
+  payFrequency: string;
+  description?: string | null;
+  isActive: boolean;
+  employeeCount: number;
+  employeeIds: string[];
+}
+
 export interface Payslip {
   id: string;
   employeeId: string;
@@ -234,6 +260,16 @@ export interface Payslip {
   accountNumber?: string;
   ifscCode?: string;
   reductionPercent?: number;
+}
+
+export interface PayrollGroupDto {
+  id: string;
+  name: string;
+  payFrequency: string;
+  description?: string | null;
+  isActive: boolean;
+  employeeCount: number;
+  employeeIds: string[];
 }
 
 export interface PayrollSummary {

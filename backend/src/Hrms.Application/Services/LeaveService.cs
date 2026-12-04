@@ -197,14 +197,85 @@ public sealed class LeaveService : ILeaveService
         var requests = await _uow.LeaveRequests.ListForEmployeeAsync(employeeId, ct);
         var year = DateTime.UtcNow.Year;
 
+        var adjustments = await _uow.LeaveBalanceAdjustments.ToListAsync(
+            _uow.LeaveBalanceAdjustments.Query().Where(a => a.EmployeeId == employeeId && a.Year == year),
+            ct);
+
         return types.Select(type =>
         {
             var used = requests
                 .Where(r => r.LeaveTypeId == type.Id && r.Status == LeaveStatus.Approved && r.FromDate.Year == year)
                 .Sum(r => r.Days);
+            var adjusted = adjustments.Where(a => a.LeaveTypeId == type.Id).Sum(a => a.AdjustedDays);
+            var total = Math.Max(0, type.MaxDaysPerYear + adjusted);
 
-            return new LeaveBalanceDto(type.Name, Math.Max(0, type.MaxDaysPerYear - used), type.MaxDaysPerYear, used, type.Color);
+            return new LeaveBalanceDto(type.Name, Math.Max(0, total - used), total, used, type.Color, type.Id, adjusted);
         }).ToList();
+    }
+
+    public async Task<IReadOnlyList<EmployeeLeaveBalanceRowDto>> GetAllBalancesAsync(CancellationToken ct = default)
+    {
+        var year = DateTime.UtcNow.Year;
+        var types = await _uow.LeaveTypes.ToListAsync(
+            _uow.LeaveTypes.Query().Where(t => t.IsActive).OrderBy(t => t.Name),
+            ct);
+
+        var employees = (await _uow.Employees.ListWithDepartmentAsync(ct))
+            .Where(e => e.Status != EmploymentStatus.Terminated && e.Status != EmploymentStatus.Resigned)
+            .OrderBy(e => e.EmployeeCode)
+            .ToList();
+
+        var allRequests = await _uow.LeaveRequests.ToListAsync(
+            _uow.LeaveRequests.Query().Where(r => r.Status == LeaveStatus.Approved && r.FromDate.Year == year),
+            ct);
+
+        var allAdjustments = await _uow.LeaveBalanceAdjustments.ToListAsync(
+            _uow.LeaveBalanceAdjustments.Query().Where(a => a.Year == year),
+            ct);
+
+        return employees.Select(emp =>
+        {
+            var empReqs = allRequests.Where(r => r.EmployeeId == emp.Id).ToList();
+            var empAdjs = allAdjustments.Where(a => a.EmployeeId == emp.Id).ToList();
+
+            var balances = types.Select(type =>
+            {
+                var used = empReqs.Where(r => r.LeaveTypeId == type.Id).Sum(r => r.Days);
+                var adjusted = empAdjs.Where(a => a.LeaveTypeId == type.Id).Sum(a => a.AdjustedDays);
+                var total = Math.Max(0, type.MaxDaysPerYear + adjusted);
+                return new LeaveBalanceDto(type.Name, Math.Max(0, total - used), total, used, type.Color, type.Id, adjusted);
+            }).ToList();
+
+            return new EmployeeLeaveBalanceRowDto(
+                emp.Id,
+                emp.EmployeeCode,
+                $"{emp.FirstName} {emp.LastName}".Trim(),
+                emp.Department?.Name ?? "—",
+                balances);
+        }).ToList();
+    }
+
+    public async Task<IReadOnlyList<LeaveBalanceDto>> AdjustBalanceAsync(AdjustLeaveBalanceRequest request, CancellationToken ct = default)
+    {
+        var employee = await _uow.Employees.GetByIdAsync(request.EmployeeId, ct)
+                       ?? throw NotFoundException.For("Employee", request.EmployeeId);
+        var leaveType = await _uow.LeaveTypes.GetByIdAsync(request.LeaveTypeId, ct)
+                        ?? throw NotFoundException.For("Leave type", request.LeaveTypeId);
+
+        var year = request.Year ?? DateTime.UtcNow.Year;
+        var adjustment = new LeaveBalanceAdjustment
+        {
+            EmployeeId = employee.Id,
+            LeaveTypeId = leaveType.Id,
+            Year = year,
+            AdjustedDays = request.AdjustedDays,
+            Reason = string.IsNullOrWhiteSpace(request.Reason) ? "Manual HR balance adjustment" : request.Reason.Trim(),
+        };
+
+        await _uow.LeaveBalanceAdjustments.AddAsync(adjustment, ct);
+        await _uow.SaveChangesAsync(ct);
+
+        return await GetBalancesAsync(employee.Id, ct);
     }
 
     private async Task<Guid> ResolveEmployeeIdAsync(Guid? explicitId, CancellationToken ct)

@@ -7,6 +7,7 @@ import { SetPasswordInfo } from '../../core/api/api.models';
 import { IconDirective } from '../../core/icons/icon.directive';
 import { SessionService } from '../../core/services/session.service';
 import { ToastService } from '../../core/services/toast.service';
+import { validatePasswordStrength } from '../../core/utils/password-validation';
 
 /**
  * Employee Set Password screen. Reached via the Set Password button in the
@@ -112,7 +113,7 @@ import { ToastService } from '../../core/services/toast.service';
               <span [appIcon]="'lock'"></span>
               <input
                 [type]="showNew() ? 'text' : 'password'"
-                placeholder="At least 6 characters"
+                placeholder="Min 8 chars, upper, lower, number & symbol"
                 [(ngModel)]="newPassword"
               />
               <button
@@ -124,6 +125,15 @@ import { ToastService } from '../../core/services/toast.service';
                 <span [appIcon]="showNew() ? 'eye' : 'lock'" style="position: static; transform: none"></span>
               </button>
             </div>
+            @if (newPassword) {
+              <div style="font-size: 11.5px; margin: -6px 0 12px; display: flex; flex-wrap: wrap; gap: 6px 12px;">
+                <span [style.color]="pwCheck().minLength ? '#059669' : '#dc2626'">{{ pwCheck().minLength ? '✓' : '✗' }} 8+ chars</span>
+                <span [style.color]="pwCheck().hasUpper ? '#059669' : '#dc2626'">{{ pwCheck().hasUpper ? '✓' : '✗' }} Uppercase</span>
+                <span [style.color]="pwCheck().hasLower ? '#059669' : '#dc2626'">{{ pwCheck().hasLower ? '✓' : '✗' }} Lowercase</span>
+                <span [style.color]="pwCheck().hasDigit ? '#059669' : '#dc2626'">{{ pwCheck().hasDigit ? '✓' : '✗' }} Number</span>
+                <span [style.color]="pwCheck().hasSpecial ? '#059669' : '#dc2626'">{{ pwCheck().hasSpecial ? '✓' : '✗' }} Symbol</span>
+              </div>
+            }
 
             <label>Confirm Password</label>
             <div class="iw sp-iw">
@@ -194,11 +204,16 @@ export class SetPasswordComponent implements OnInit {
     });
   }
 
+  protected pwCheck() {
+    return validatePasswordStrength(this.newPassword);
+  }
+
   protected submit(): void {
     if (this.submitting()) return;
 
-    if (this.newPassword.length < 6) {
-      this.toast.show('Password must be at least 6 characters.', 'warning');
+    const check = validatePasswordStrength(this.newPassword);
+    if (!check.valid) {
+      this.toast.show(check.error || 'Password does not meet security requirements.', 'warning');
       return;
     }
 

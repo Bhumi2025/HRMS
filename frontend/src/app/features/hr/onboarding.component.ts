@@ -103,7 +103,16 @@ interface AccountItem {
             </div>
             <div class="form-group">
               <label class="form-label">Middle Name</label>
-              <input class="form-control" placeholder="Optional" [value]="personal().middleName" (input)="patchP('middleName', $any($event.target).value)" />
+              <input
+                class="form-control"
+                [class.is-invalid]="!!fieldError('middleName')"
+                placeholder="Optional"
+                [value]="personal().middleName"
+                (input)="patchP('middleName', $any($event.target).value); clearError('middleName')"
+              />
+              @if (fieldError('middleName')) {
+                <div class="field-error-msg">{{ fieldError('middleName') }}</div>
+              }
             </div>
             <div class="form-group">
               <label class="form-label">Last Name<span class="req">*</span></label>
@@ -1616,7 +1625,8 @@ export class OnboardingComponent implements OnInit, OnDestroy {
   protected readonly phoneTouched = signal(false);
   protected readonly isEmailValid = computed(() => {
     const email = this.personal().email.trim();
-    return /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/.test(email);
+    if (!email || email.includes('..')) return false;
+    return /^[a-zA-Z0-9](?:[a-zA-Z0-9._%+-]*[a-zA-Z0-9])?@[a-zA-Z0-9](?:[a-zA-Z0-9.-]*[a-zA-Z0-9])?\.[a-zA-Z]{2,}$/.test(email);
   });
   protected readonly isPhoneValid = computed(() => {
     const phone = this.personal().phone.trim().replace(/[\s\-]/g, '');
@@ -1728,16 +1738,34 @@ export class OnboardingComponent implements OnInit, OnDestroy {
       }
 
       const p = this.personal();
-      if (!p.firstName.trim()) {
+      const nameRegex = /^[A-Za-z][A-Za-z\s'\-.]*$/;
+      const first = p.firstName.trim();
+      const middle = p.middleName.trim();
+      const last = p.lastName.trim();
+
+      delete errs['middleName'];
+
+      if (!first) {
         errs['firstName'] = 'First name is required.';
-      } else if (p.firstName.trim().length < 2) {
+      } else if (first.length < 2) {
         errs['firstName'] = 'First name must be at least 2 characters.';
+      } else if (!nameRegex.test(first)) {
+        errs['firstName'] = 'First name may only contain letters, spaces, hyphens, or apostrophes.';
       }
 
-      if (!p.lastName.trim()) {
+      if (middle && !nameRegex.test(middle)) {
+        errs['middleName'] = 'Middle name may only contain letters, spaces, hyphens, or apostrophes.';
+      }
+
+      if (!last) {
         errs['lastName'] = 'Last name is required.';
+      } else if (last.length < 2) {
+        errs['lastName'] = 'Last name must be at least 2 characters.';
+      } else if (!nameRegex.test(last)) {
+        errs['lastName'] = 'Last name may only contain letters, spaces, hyphens, or apostrophes.';
       }
 
+      this.emailTouched.set(true);
       if (!p.email.trim()) {
         errs['email'] = 'Email address is required.';
       } else if (!this.isEmailValid()) {
@@ -1756,7 +1784,7 @@ export class OnboardingComponent implements OnInit, OnDestroy {
       }
 
       this.errors.set(errs);
-      const isValid = !errs['facePhoto'] && !errs['firstName'] && !errs['lastName'] && !errs['email'] && !errs['phone'] && !errs['dob'];
+      const isValid = !errs['facePhoto'] && !errs['firstName'] && !errs['middleName'] && !errs['lastName'] && !errs['email'] && !errs['phone'] && !errs['dob'];
       if (!isValid) {
         this.toast.show(
           errs['facePhoto'] && !errs['firstName'] && !errs['lastName'] && !errs['email'] && !errs['phone'] && !errs['dob']

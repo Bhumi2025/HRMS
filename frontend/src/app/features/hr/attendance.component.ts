@@ -141,6 +141,16 @@ interface MusterDay {
         >
           Daily Punch Log
         </button>
+        <button 
+          class="tab-btn" 
+          [class.active]="tab() === 'muster'" 
+          (click)="openMusterTab()"
+          style="padding: 10px 18px; font-weight: 700; font-size: 13px; border: none; background: transparent; cursor: pointer; border-bottom: 2.5px solid transparent;"
+          [style.border-bottom-color]="tab() === 'muster' ? 'var(--p)' : 'transparent'"
+          [style.color]="tab() === 'muster' ? 'var(--p)' : 'var(--muted)'"
+        >
+          Monthly Muster (1 Employee)
+        </button>
         @if (canReg()) {
           <button 
             class="tab-btn" 
@@ -2945,6 +2955,15 @@ export class AttendanceComponent implements OnInit, AfterViewInit, OnDestroy {
     }
     this.dailyPage.set(1);
     this.loadDailyAttendance();
+  }
+
+  protected openMusterTab(): void {
+    const id = this.selectedMusterEmpId() || this.employees()[0]?.id || this.dailyRows()[0]?.id || '';
+    if (id) {
+      this.viewEmployeeMuster(id);
+    } else {
+      this.tab.set('muster');
+    }
   }
 
   protected viewEmployeeMuster(employeeId: string): void {

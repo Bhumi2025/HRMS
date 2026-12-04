@@ -119,6 +119,15 @@ public sealed class EmployeesController : ControllerBase
         return Ok(new { message = "Photo updated successfully." });
     }
 
+    [HttpPatch("{id:guid}/mobile-punch")]
+    [Authorize(Policy = "HrAdmin")]
+    [ProducesResponseType(typeof(EmployeeDetailDto), StatusCodes.Status200OK)]
+    public async Task<ActionResult<EmployeeDetailDto>> SetMobilePunchAccess(
+        Guid id,
+        [FromBody] SetMobilePunchAccessRequest request,
+        CancellationToken ct) =>
+        Ok(await _employees.SetMobilePunchAccessAsync(id, request.AllowMobilePunch, ct));
+
     [HttpPut("{id:guid}/photo")]
     [Authorize]
     [ProducesResponseType(StatusCodes.Status200OK)]

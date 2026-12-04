@@ -315,7 +315,17 @@ export class CompaniesComponent implements OnInit, OnDestroy {
       return;
     }
 
-    const reactivating = (company.status || '').toLowerCase() === 'suspended';
+    const statusLower = (company.status || '').toLowerCase();
+    if (statusLower !== 'active' && statusLower !== 'suspended') {
+      this.toast.show(`Company is currently "${company.status}". Retry provisioning first before changing status.`, 'warning');
+      return;
+    }
+
+    const reactivating = statusLower === 'suspended';
+    if (!reactivating && !confirm(`Are you sure you want to suspend "${company.name}"? All users in this company will be blocked from signing in.`)) {
+      return;
+    }
+
     this.busyId.set(company.id);
     const request = reactivating
       ? this.api.activateTenantCompany(company.id)

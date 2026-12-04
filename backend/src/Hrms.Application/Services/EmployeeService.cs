@@ -159,15 +159,9 @@ public sealed class EmployeeService : IEmployeeService
 
     public async Task<EmployeeDetailDto> CreateAsync(CreateEmployeeRequest request, CancellationToken ct = default)
     {
-        if (string.IsNullOrWhiteSpace(request.FirstName) || request.FirstName.Trim().Length < 2)
-        {
-            throw new ValidationException("First name is required and must be at least 2 characters.");
-        }
-
-        if (string.IsNullOrWhiteSpace(request.LastName))
-        {
-            throw new ValidationException("Last name is required.");
-        }
+        ValidatePersonName(request.FirstName, "First name", required: true);
+        ValidatePersonName(request.MiddleName, "Middle name", required: false);
+        ValidatePersonName(request.LastName, "Last name", required: true);
 
         if (string.IsNullOrWhiteSpace(request.JobTitle))
         {
@@ -179,13 +173,13 @@ public sealed class EmployeeService : IEmployeeService
             throw new ValidationException("Basic salary must be non-negative.");
         }
 
-        if (!string.IsNullOrWhiteSpace(request.Password) && request.Password.Trim().Length < 6)
+        if (!string.IsNullOrWhiteSpace(request.Password))
         {
-            throw new ValidationException("Account password must be at least 6 characters.");
+            PasswordValidator.ValidateOrThrow(request.Password.Trim());
         }
 
         var email = request.Email.Trim().ToLowerInvariant();
-        if (!System.Text.RegularExpressions.Regex.IsMatch(email, @"^[^@\s]+@[^@\s]+\.[^@\s]+$"))
+        if (!IsValidEmail(email))
         {
             throw new ValidationException("Please provide a valid email address.");
         }
@@ -263,6 +257,8 @@ public sealed class EmployeeService : IEmployeeService
             IfscCode = string.IsNullOrWhiteSpace(request.IfscCode) ? request.Iban?.Trim() : request.IfscCode.Trim(),
             PaymentMode = request.PaymentMode ?? PaymentMode.BankTransfer,
             Password = string.IsNullOrWhiteSpace(request.Password) ? null : request.Password.Trim(),
+            AllowMobilePunch = request.AllowMobilePunch,
+            PayrollGroupId = request.PayrollGroupId,
         };
 
         await _uow.Employees.AddAsync(employee, ct);
@@ -315,8 +311,12 @@ public sealed class EmployeeService : IEmployeeService
 
             await EnsureCallerCanEditEmployeeAsync(employee, ct);
 
+            ValidatePersonName(request.FirstName, "First name", required: true);
+            ValidatePersonName(request.MiddleName, "Middle name", required: false);
+            ValidatePersonName(request.LastName, "Last name", required: true);
+
             var email = request.Email.Trim().ToLowerInvariant();
-            if (!System.Text.RegularExpressions.Regex.IsMatch(email, @"^[^@\s]+@[^@\s]+\.[^@\s]+$"))
+            if (!IsValidEmail(email))
             {
                 throw new ValidationException("Please provide a valid email address.");
             }
@@ -398,8 +398,11 @@ public sealed class EmployeeService : IEmployeeService
         if (request.Country != null) employee.Country = string.IsNullOrWhiteSpace(request.Country) ? null : request.Country.Trim();
         if (request.EmergencyContactName != null) employee.EmergencyContactName = string.IsNullOrWhiteSpace(request.EmergencyContactName) ? null : request.EmergencyContactName.Trim();
         if (request.EmergencyContactPhone != null) employee.EmergencyContactPhone = string.IsNullOrWhiteSpace(request.EmergencyContactPhone) ? null : request.EmergencyContactPhone.Trim();
+        if (request.AllowMobilePunch.HasValue) employee.AllowMobilePunch = request.AllowMobilePunch.Value;
+        if (request.PayrollGroupId.HasValue) employee.PayrollGroupId = request.PayrollGroupId.Value == Guid.Empty ? null : request.PayrollGroupId.Value;
         if (!string.IsNullOrWhiteSpace(request.Password))
         {
+            PasswordValidator.ValidateOrThrow(request.Password.Trim());
             employee.Password = request.Password.Trim();
             var userToUpdate = await _uow.Users.FirstOrDefaultAsync(
                 _uow.Users.Query().Where(u => u.EmployeeId == employee.Id || u.Email == employee.Email), ct);
@@ -606,6 +609,18 @@ public sealed class EmployeeService : IEmployeeService
         return first ?? throw new NotFoundException("No employees exist yet.");
     }
 
+    public async Task<EmployeeDetailDto> SetMobilePunchAccessAsync(Guid id, bool allowMobilePunch, CancellationToken ct = default)
+    {
+        var employee = await _uow.Employees.GetWithDetailsAsync(id, ct)
+                       ?? throw NotFoundException.For("Employee", id);
+
+        employee.AllowMobilePunch = allowMobilePunch;
+        _uow.Employees.Update(employee);
+        await _uow.SaveChangesAsync(ct);
+
+        return await GetAsync(id, ct);
+    }
+
     private static EmployeeListItemDto ToListDto(Employee e, string? roleCode = null, string? roleName = null) => new(
         e.Id,
         e.EmployeeCode,
@@ -621,7 +636,10 @@ public sealed class EmployeeService : IEmployeeService
         e.IsFaceEnrolled,
         e.FacePhotoUrl,
         roleCode,
-        roleName);
+        roleName,
+        e.AllowMobilePunch,
+        e.PayrollGroupId,
+        e.PayrollGroup?.Name);
 
     private static EmployeeDetailDto ToDetailDto(Employee e, string? roleCode = null, string? roleName = null, bool hasPassword = false) => new(
         e.Id,
@@ -682,7 +700,10 @@ public sealed class EmployeeService : IEmployeeService
         e.EmergencyContactName,
         e.EmergencyContactPhone,
         e.Password,
-        hasPassword || !string.IsNullOrWhiteSpace(e.Password));
+        hasPassword || !string.IsNullOrWhiteSpace(e.Password),
+        e.AllowMobilePunch,
+        e.PayrollGroupId,
+        e.PayrollGroup?.Name);
 
     private static decimal Gross(Employee e) =>
         e.BasicSalary + e.HousingAllowance + e.TransportAllowance + e.MobileAllowance + e.OtherAllowances;
@@ -872,5 +893,39 @@ public sealed class EmployeeService : IEmployeeService
         {
             _logger?.LogWarning(ex, "Unexpected error sending onboarding email for {EmployeeCode}.", employee.EmployeeCode);
         }
+    }
+
+    private static void ValidatePersonName(string? value, string fieldLabel, bool required)
+    {
+        var trimmed = value?.Trim() ?? string.Empty;
+        if (string.IsNullOrEmpty(trimmed))
+        {
+            if (required)
+            {
+                throw new ValidationException($"{fieldLabel} is required.");
+            }
+            return;
+        }
+
+        if (required && trimmed.Length < 2)
+        {
+            throw new ValidationException($"{fieldLabel} must be at least 2 characters.");
+        }
+
+        if (!System.Text.RegularExpressions.Regex.IsMatch(trimmed, @"^[A-Za-z][A-Za-z\s'\-\.]*$"))
+        {
+            throw new ValidationException($"{fieldLabel} may only contain letters, spaces, hyphens, apostrophes, or periods.");
+        }
+    }
+
+    private static bool IsValidEmail(string email)
+    {
+        if (string.IsNullOrWhiteSpace(email) || email.Contains(".."))
+        {
+            return false;
+        }
+        return System.Text.RegularExpressions.Regex.IsMatch(
+            email,
+            @"^[a-zA-Z0-9](?:[a-zA-Z0-9._%+-]*[a-zA-Z0-9])?@[a-zA-Z0-9](?:[a-zA-Z0-9.-]*[a-zA-Z0-9])?\.[a-zA-Z]{2,}$");
     }
 }
