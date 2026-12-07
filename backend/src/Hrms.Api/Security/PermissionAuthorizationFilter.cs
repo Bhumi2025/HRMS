@@ -216,6 +216,7 @@ public sealed class PermissionAuthorizationFilter : IAsyncActionFilter
             path.StartsWith("/api/profile", StringComparison.OrdinalIgnoreCase) ||
             path.StartsWith("/api/face-recognition", StringComparison.OrdinalIgnoreCase) ||
             (context.HttpContext.Request.Method == "GET" && (
+                path.StartsWith("/api/employees/email-available", StringComparison.OrdinalIgnoreCase) ||
                 path.StartsWith("/api/organization/company", StringComparison.OrdinalIgnoreCase) ||
                 path.StartsWith("/api/organization/departments", StringComparison.OrdinalIgnoreCase) ||
                 path.StartsWith("/api/organization/designations", StringComparison.OrdinalIgnoreCase) ||

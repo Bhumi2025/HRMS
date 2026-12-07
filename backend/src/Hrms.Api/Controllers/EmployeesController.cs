@@ -42,17 +42,16 @@ public sealed class EmployeesController : ControllerBase
     [HttpGet("email-available")]
     [ProducesResponseType(StatusCodes.Status200OK)]
     public async Task<IActionResult> IsEmailAvailable(
-        [FromQuery] string email,
+        [FromQuery] string? email = null,
         [FromQuery] Guid? excludeEmployeeId = null,
         CancellationToken ct = default)
     {
-        var available = await _employees.IsEmailAvailableAsync(email, excludeEmployeeId, ct);
+        var (available, valid, message) = await _employees.CheckEmailAvailabilityAsync(email, excludeEmployeeId, ct);
         return Ok(new
         {
             available,
-            message = available
-                ? null
-                : $"A user with email '{email.Trim().ToLowerInvariant()}' already exists in this company. Email ID must be unique."
+            valid,
+            message
         });
     }
 

@@ -56,15 +56,15 @@ export interface KeyOptionItem {
         [attr.aria-expanded]="open()"
       >
         <span class="csel-label" [class.muted-label]="!selectedOption()">
-          @if (loading()) {
-            <span style="display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px;">
-              <span class="spinner-sm"></span> Loading...
-            </span>
-          } @else if (selectedOption()) {
+          @if (selectedOption()) {
             {{ selectedOption()!.value }}
             @if (selectedOption()!.isLegacy) {
               <span class="badge" style="font-size: 10px; margin-left: 6px; background: rgba(239,68,68,0.12); color: #dc2626;">Inactive</span>
             }
+          } @else if (loading()) {
+            <span style="display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px;">
+              <span class="spinner-sm"></span> Loading...
+            </span>
           } @else {
             {{ placeholder }}
           }
@@ -85,7 +85,7 @@ export interface KeyOptionItem {
         [style.max-height.px]="menuMaxHeight()"
       >
         @if (allowClear && innerValue()) {
-          <div class="csel-opt text-muted" (click)="pickClear()" style="font-size: 12px; border-bottom: 1px solid var(--border);">
+          <div class="csel-opt text-muted" (mousedown)="pickClear(); $event.preventDefault(); $event.stopPropagation()" (click)="$event.stopPropagation()" style="font-size: 12px; border-bottom: 1px solid var(--border);">
             <em>Clear selection</em>
           </div>
         }
@@ -103,7 +103,8 @@ export interface KeyOptionItem {
             <div
               class="csel-opt"
               [class.csel-active]="opt.value === innerValue() || opt.key === innerValue()"
-              (click)="pick(opt)"
+              (mousedown)="pick(opt); $event.preventDefault(); $event.stopPropagation()"
+              (click)="$event.stopPropagation()"
               style="display: flex; justify-content: space-between; align-items: center;"
             >
               <span>{{ opt.value }}</span>
@@ -201,7 +202,7 @@ export class KeyGroupSelectComponent implements OnInit, OnChanges, OnDestroy, Co
   private onTouched: () => void = () => { };
 
   private norm(s: string | null | undefined): string {
-    return (s || '').trim().toLowerCase().replace(/[\s_-]+/g, '');
+    return (s || '').trim().toLowerCase().replace(/[\s_]+/g, '');
   }
 
   /** Builds the displayed option list, including the current value even if inactive/legacy */

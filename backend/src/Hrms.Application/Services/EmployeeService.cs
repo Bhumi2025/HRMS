@@ -110,12 +110,26 @@ public sealed class EmployeeService : IEmployeeService
 
     public async Task<bool> IsEmailAvailableAsync(string email, Guid? excludeEmployeeId = null, CancellationToken ct = default)
     {
+        var (available, _, _) = await CheckEmailAvailabilityAsync(email, excludeEmployeeId, ct);
+        return available;
+    }
+
+    public async Task<(bool Available, bool Valid, string? Message)> CheckEmailAvailabilityAsync(
+        string? email,
+        Guid? excludeEmployeeId = null,
+        CancellationToken ct = default)
+    {
         if (string.IsNullOrWhiteSpace(email))
         {
-            return false;
+            return (false, false, "Email address is required.");
         }
 
         var lowerEmail = email.Trim().ToLowerInvariant();
+        if (!IsValidEmail(lowerEmail))
+        {
+            return (false, false, "Please provide a valid email address (e.g. name@company.com).");
+        }
+
         var normEmail = lowerEmail.ToUpperInvariant();
 
         var userExists = await _uow.Users.AnyAsync(
@@ -123,13 +137,18 @@ public sealed class EmployeeService : IEmployeeService
             ct);
         if (userExists)
         {
-            return false;
+            return (false, true, $"A user with email '{lowerEmail}' already exists in this company. Email ID must be unique.");
         }
 
         var empExists = await _uow.Employees.AnyAsync(
             _uow.Employees.Query().Where(e => e.Email.ToLower() == lowerEmail && (!excludeEmployeeId.HasValue || e.Id != excludeEmployeeId.Value)),
             ct);
-        return !empExists;
+        if (empExists)
+        {
+            return (false, true, $"An employee with email '{lowerEmail}' already exists in this company. Email ID must be unique.");
+        }
+
+        return (true, true, null);
     }
 
     public async Task<EmployeeDetailDto> GetAsync(Guid id, CancellationToken ct = default)
@@ -182,6 +201,11 @@ public sealed class EmployeeService : IEmployeeService
         if (!IsValidEmail(email))
         {
             throw new ValidationException("Please provide a valid email address.");
+        }
+
+        if (!string.IsNullOrWhiteSpace(request.BloodGroup))
+        {
+            await ValidateBloodGroupAsync(request.BloodGroup, ct);
         }
 
         if (!string.IsNullOrWhiteSpace(request.Phone))
@@ -319,6 +343,11 @@ public sealed class EmployeeService : IEmployeeService
             if (!IsValidEmail(email))
             {
                 throw new ValidationException("Please provide a valid email address.");
+            }
+
+            if (!string.IsNullOrWhiteSpace(request.BloodGroup))
+            {
+                await ValidateBloodGroupAsync(request.BloodGroup, ct);
             }
 
             if (!string.IsNullOrWhiteSpace(request.Phone))
@@ -915,6 +944,34 @@ public sealed class EmployeeService : IEmployeeService
         if (!System.Text.RegularExpressions.Regex.IsMatch(trimmed, @"^[A-Za-z][A-Za-z\s'\-\.]*$"))
         {
             throw new ValidationException($"{fieldLabel} may only contain letters, spaces, hyphens, apostrophes, or periods.");
+        }
+    }
+
+    private async Task ValidateBloodGroupAsync(string bloodGroup, CancellationToken ct)
+    {
+        var trimmed = bloodGroup.Trim();
+        var group = await _uow.KeyGroups.FirstOrDefaultAsync(
+            _uow.KeyGroups.Query().Where(g => g.Code.ToUpper() == "BLOOD_GROUP"), ct);
+        if (group is not null)
+        {
+            var valid = await _uow.KeyStores.AnyAsync(
+                _uow.KeyStores.Query().Where(k =>
+                    k.KeyGroupId == group.Id &&
+                    k.IsActive &&
+                    (k.Value.ToLower() == trimmed.ToLower() || k.Key.ToLower() == trimmed.ToLower())),
+                ct);
+            if (!valid)
+            {
+                throw new ValidationException($"Invalid blood group '{trimmed}'. Please select a valid blood group.");
+            }
+            return;
+        }
+
+        var fallback = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            { "O+", "O-", "A+", "A-", "B+", "B-", "AB+", "AB-" };
+        if (!fallback.Contains(trimmed))
+        {
+            throw new ValidationException($"Invalid blood group '{trimmed}'. Please select a valid blood group.");
         }
     }
 
