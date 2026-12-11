@@ -79,31 +79,6 @@ export interface ComprehensivePayrollRow {
     <div class="tabs-nav-bar" style="display: flex; gap: 8px; border-bottom: 1px solid var(--border); margin-bottom: 20px; flex-wrap: wrap;">
       <button 
         class="tab-btn" 
-        [style.border-bottom]="activeTab() === 'monthly' ? '2.5px solid var(--p)' : 'none'"
-        [style.color]="activeTab() === 'monthly' ? 'var(--p)' : 'var(--muted)'"
-        [style.font-weight]="activeTab() === 'monthly' ? '700' : '500'"
-        style="padding: 10px 18px; font-size: 13px; border: none; background: transparent; cursor: pointer;"
-        (click)="activeTab.set('monthly')"
-      >
-        Monthly Payroll
-      </button>
-      <button 
-        class="tab-btn" 
-        [style.border-bottom]="activeTab() === 'history' ? '2.5px solid var(--p)' : 'none'"
-        [style.color]="activeTab() === 'history' ? 'var(--p)' : 'var(--muted)'"
-        [style.font-weight]="activeTab() === 'history' ? '700' : '500'"
-        style="padding: 10px 18px; font-size: 13px; border: none; background: transparent; cursor: pointer; display: inline-flex; align-items: center; gap: 6px;"
-        (click)="activeTab.set('history')"
-      >
-        <span>Finalized Payroll History</span>
-        @if (payrollRuns().length > 0) {
-          <span style="background: var(--p-soft); color: var(--p); font-size: 11px; font-weight: 700; padding: 1px 7px; border-radius: 999px;">
-            {{ payrollRuns().length }}
-          </span>
-        }
-      </button>
-      <button 
-        class="tab-btn" 
         [style.border-bottom]="activeTab() === 'groups' ? '2.5px solid var(--p)' : 'none'"
         [style.color]="activeTab() === 'groups' ? 'var(--p)' : 'var(--muted)'"
         [style.font-weight]="activeTab() === 'groups' ? '700' : '500'"
@@ -114,6 +89,31 @@ export interface ComprehensivePayrollRow {
         <span style="background: var(--bg); border: 1px solid var(--border); color: var(--muted); font-size: 11px; font-weight: 700; padding: 1px 7px; border-radius: 999px;">
           {{ payrollGroups().length }}
         </span>
+      </button>
+      <button 
+        class="tab-btn" 
+        [style.border-bottom]="activeTab() === 'monthly' ? '2.5px solid var(--p)' : 'none'"
+        [style.color]="activeTab() === 'monthly' ? 'var(--p)' : 'var(--muted)'"
+        [style.font-weight]="activeTab() === 'monthly' ? '700' : '500'"
+        style="padding: 10px 18px; font-size: 13px; border: none; background: transparent; cursor: pointer;"
+        (click)="activeTab.set('monthly')"
+      >
+        Payroll Register
+      </button>
+      <button 
+        class="tab-btn" 
+        [style.border-bottom]="activeTab() === 'history' ? '2.5px solid var(--p)' : 'none'"
+        [style.color]="activeTab() === 'history' ? 'var(--p)' : 'var(--muted)'"
+        [style.font-weight]="activeTab() === 'history' ? '700' : '500'"
+        style="padding: 10px 18px; font-size: 13px; border: none; background: transparent; cursor: pointer; display: inline-flex; align-items: center; gap: 6px;"
+        (click)="activeTab.set('history')"
+      >
+        <span>All Finalized Months History</span>
+        @if (payrollRuns().length > 0) {
+          <span style="background: var(--p-soft); color: var(--p); font-size: 11px; font-weight: 700; padding: 1px 7px; border-radius: 999px;">
+            {{ payrollRuns().length }}
+          </span>
+        }
       </button>
     </div>
 
@@ -1029,7 +1029,7 @@ export class PayrollComponent implements OnInit, AfterViewInit {
   private readonly router = inject(Router);
 
   protected readonly tab = signal<'monthly'>('monthly');
-  protected readonly activeTab = signal<'monthly' | 'history' | 'groups'>('monthly');
+  protected readonly activeTab = signal<'groups' | 'monthly' | 'history'>('groups');
   protected readonly payrollRuns = signal<PayrollRun[]>([]);
   protected readonly payrollGroups = signal<PayrollGroup[]>([]);
   protected readonly showGroupModal = signal(false);
