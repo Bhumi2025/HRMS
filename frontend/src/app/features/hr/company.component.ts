@@ -1,5 +1,5 @@
 import { CommonModule } from '@angular/common';
-import { Component, OnInit, OnDestroy, computed, inject, signal, ViewChild, ElementRef } from '@angular/core';
+import { Component, HostListener, OnInit, OnDestroy, computed, inject, signal, ViewChild, ElementRef } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute } from '@angular/router';
 import { ApiService } from '../../core/api/api.service';
@@ -11,16 +11,20 @@ import {
   SaveCompanySettingsRequest,
   UpdateCompanyRequest,
   STANDARD_TIMEZONES,
-  HolidayTemplateDto,
 } from '../../core/api/api.models';
 import { IconDirective } from '../../core/icons/icon.directive';
+import { ConfirmDialogService } from '../../core/services/confirm-dialog.service';
+import { CanComponentDeactivate } from '../../core/guards/unsaved-changes.guard';
 import { PermissionService } from '../../core/services/permission.service';
 import { SessionService } from '../../core/services/session.service';
 import { ToastService } from '../../core/services/toast.service';
 import { CurrencyService } from '../../core/services/currency.service';
 import { ACCEPT_IMG_TYPES, validateImageFile } from '../../core/utils/file-validator';
+import { ModalBackdropTracker, extractApiError, isValidEmail } from '../../core/utils/validation.util';
 import { TablePaginationComponent, paginateSlice } from '../../shared/table-pagination.component';
 import { NoAutofillDirective } from '../../shared/no-autofill.directive';
+import { DateRangePickerComponent, DateRangeValue } from '../../shared/date-range-picker.component';
+import { SelectComponent, SelectOption } from '../../shared/select.component';
 
 export type CompanyTab = 'directory' | 'profile' | 'departments' | 'designations' | 'holiday';
 
@@ -64,11 +68,9 @@ export interface HolidayRow {
   srNo: number;
   name: string;
   date: string;
+  endDate?: string | null;
   dayLabel: string;
-  type: string;
   description?: string | null;
-  holidayTemplateId?: string | null;
-  templateName?: string | null;
   icon?: string | null;
 }
 
@@ -88,7 +90,7 @@ function emptyTenantForm(): CreateCompanyRequest {
 @Component({
   selector: 'app-company',
   standalone: true,
-  imports: [CommonModule, FormsModule, IconDirective, TablePaginationComponent, NoAutofillDirective],
+  imports: [CommonModule, FormsModule, IconDirective, TablePaginationComponent, NoAutofillDirective, DateRangePickerComponent, SelectComponent],
   template: `
     <div class="company-page">
       @if (!isSuperAdmin()) {
@@ -196,38 +198,36 @@ function emptyTenantForm(): CreateCompanyRequest {
                     </div>
                     <div style="flex: 1; min-width: 220px;">
                       <label class="form-label" style="font-weight: 600; font-size: 13px;">Time Zone <span class="text-danger">*</span></label>
-                      <select class="form-control" [(ngModel)]="profileForm.timeZone" name="timeZone" required [disabled]="!canEditCompany()">
-                        <option value="Asia/Dubai">Asia/Dubai (GST +04:00)</option>
-                        <option value="Asia/Riyadh">Asia/Riyadh (AST +03:00)</option>
-                        <option value="Asia/Kolkata">Asia/Kolkata (IST +05:30)</option>
-                        <option value="UTC">UTC (+00:00)</option>
-                        <option value="Europe/London">Europe/London (GMT/BST)</option>
-                        <option value="America/New_York">America/New_York (EST/EDT)</option>
-                        <option value="Asia/Singapore">Asia/Singapore (SGT +08:00)</option>
-                      </select>
+                      <app-select
+                        width="100%"
+                        [options]="profileTimeZoneOptions"
+                        [(ngModel)]="profileForm.timeZone"
+                        name="timeZone"
+                        [disabled]="!canEditCompany()"
+                      />
                     </div>
                     <div style="flex: 1; min-width: 220px;">
                       <label class="form-label" style="font-weight: 600; font-size: 13px;">Payroll Currency <span class="text-danger">*</span></label>
-                      <select class="form-control" [(ngModel)]="profileForm.payrollCurrency" name="payrollCurrency" required [disabled]="!canEditCompany()">
-                        <option value="INR">INR (₹) — Indian Rupee (Default)</option>
-                        <option value="USD">USD ($) — US Dollar</option>
-                        <option value="AED">AED (AED) — UAE Dirham</option>
-                        <option value="EUR">EUR (€) — Euro</option>
-                        <option value="GBP">GBP (£) — British Pound</option>
-                        <option value="SAR">SAR (SAR) — Saudi Riyal</option>
-                        <option value="CAD">CAD (C$) — Canadian Dollar</option>
-                        <option value="AUD">AUD (A$) — Australian Dollar</option>
-                        <option value="SGD">SGD (S$) — Singapore Dollar</option>
-                      </select>
+                      <app-select
+                        width="100%"
+                        [options]="profileCurrencyOptions"
+                        [(ngModel)]="profileForm.payrollCurrency"
+                        name="payrollCurrency"
+                        [disabled]="!canEditCompany()"
+                      />
                     </div>
                     <div style="flex: 1; min-width: 220px;">
                       <label class="form-label" style="font-weight: 600; font-size: 13px;">Working Days / Week <span class="text-danger">*</span></label>
-                      <select class="form-control" [(ngModel)]="profileForm.workingDaysPerWeek" name="workingDaysPerWeek" required [disabled]="!canEditCompany()">
-                        <option [ngValue]="5">5 Days</option>
-                        <option [ngValue]="5.5">5.5 Days</option>
-                        <option [ngValue]="6">6 Days</option>
-                        <option [ngValue]="7">7 Days</option>
-                      </select>
+                      <app-select
+                        width="100%"
+                        [options]="workingDaysOptions"
+                        [(ngModel)]="profileForm.workingDaysPerWeek"
+                        name="workingDaysPerWeek"
+                        [disabled]="!canEditCompany()"
+                      />
+                      <div style="font-size: 11px; color: var(--muted); margin-top: 4px;">
+                        Controls weekly-off markers in Attendance Muster and working-day calculations in Payroll.
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -301,6 +301,9 @@ function emptyTenantForm(): CreateCompanyRequest {
               <!-- Action Footer -->
               @if (canEditCompany()) {
                 <div class="company-save-bar">
+                  @if (isProfileDirty()) {
+                    <span style="font-size: 12.5px; color: #b45309; font-weight: 600;">You have unsaved changes</span>
+                  }
                   <button type="submit" class="btn btn-primary" [disabled]="savingProfile()" style="display: inline-flex; align-items: center; gap: 8px; padding: 9px 22px;">
                     <span [appIcon]="'check'"></span>
                     {{ savingProfile() ? 'Saving Profile...' : 'Save Profile Changes' }}
@@ -310,6 +313,20 @@ function emptyTenantForm(): CreateCompanyRequest {
             </form>
           }
         } @else {
+          @if (isSuperAdmin() && activeTab() === 'directory' && activationUrl(); as url) {
+            <div class="alert alert-warning" style="display: flex; flex-direction: column; gap: 8px; margin-bottom: 16px;">
+              <div style="display: flex; justify-content: space-between; align-items: center; gap: 12px;">
+                <strong>Password Reset / Activation Link (also emailed to administrator)</strong>
+                <button type="button" class="btn btn-ghost btn-sm" (click)="dismissActivationLink()"><span [appIcon]="'x'"></span></button>
+              </div>
+              <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+                <input class="form-control" type="text" [value]="url" readonly style="flex: 1; min-width: 260px;" />
+                <button type="button" class="btn btn-outline btn-sm" style="display: flex; align-items: center; gap: 6px;" (click)="copyActivationLink()">
+                  <span [appIcon]="'link'"></span> Copy
+                </button>
+              </div>
+            </div>
+          }
           <!-- Main Card Container for tables: directory, departments, designations, holiday -->
           <div class="card p-0" style="border-radius: 10px; overflow: visible; border: 1px solid var(--border);">
             <!-- Card Header with Title and Filter/Plus buttons -->
@@ -362,17 +379,46 @@ function emptyTenantForm(): CreateCompanyRequest {
                   </button>
                 </div>
               } @else {
-                <div style="display: flex; align-items: center; gap: 8px;">
-                  <button 
-                    type="button"
-                    class="btn btn-outline btn-sm action-icon-btn" 
-                    [class.btn-primary]="showFilterRow()" 
-                    (click)="toggleFilterRow()" 
-                    [attr.data-tooltip]="showFilterRow() ? 'Hide Filters' : 'Filter'"
-                    style="width: 34px; height: 34px; padding: 0; display: inline-flex; align-items: center; justify-content: center; border-radius: 6px;"
-                  >
-                    <span [appIcon]="'filter'"></span>
-                  </button>
+                <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                  @if (activeTab() === 'holiday') {
+                    <div style="position: relative; display: flex; align-items: center;">
+                      <span style="position: absolute; left: 10px; color: var(--muted); display: inline-flex; pointer-events: none;">
+                        <span [appIcon]="'search'" style="font-size: 13px;"></span>
+                      </span>
+                      <input
+                        #holidayToolbarSearch
+                        type="search"
+                        appNoAutofill
+                        class="form-control"
+                        placeholder="Search holidays..."
+                        [value]="holidayFilterName()"
+                        (input)="holidayFilterName.set($any($event.target).value); currentPage.set(1)"
+                        (keydown.escape)="clearHolidayFilter(holidayToolbarSearch)"
+                        style="width: 230px; font-size: 12.5px; padding: 6px 28px 6px 30px;"
+                      />
+                      @if (holidayFilterName()) {
+                        <button
+                          type="button"
+                          (click)="clearHolidayFilter(holidayToolbarSearch)"
+                          title="Clear search"
+                          style="position: absolute; right: 6px; background: none; border: none; color: var(--muted); cursor: pointer; font-size: 12px; padding: 2px 4px;"
+                        >
+                          &#x2715;
+                        </button>
+                      }
+                    </div>
+                  } @else {
+                    <button 
+                      type="button"
+                      class="btn btn-outline btn-sm action-icon-btn" 
+                      [class.btn-primary]="showFilterRow()" 
+                      (click)="toggleFilterRow()" 
+                      [attr.data-tooltip]="showFilterRow() ? 'Hide Filters' : 'Filter'"
+                      style="width: 34px; height: 34px; padding: 0; display: inline-flex; align-items: center; justify-content: center; border-radius: 6px;"
+                    >
+                      <span [appIcon]="'filter'"></span>
+                    </button>
+                  }
                   @if (perms.canCreate('Company')) {
                     <button 
                       type="button"
@@ -459,13 +505,14 @@ function emptyTenantForm(): CreateCompanyRequest {
                             <button
                               type="button"
                               class="btn-status-outline"
-                              [class.status-active]="c.status !== 'Suspended'"
+                              [class.status-active]="c.status === 'Active'"
                               [class.status-suspended]="c.status === 'Suspended'"
+                              [class.status-pending]="c.status !== 'Active' && c.status !== 'Suspended'"
                               (click)="toggleTenantStatus(c)"
-                              [attr.data-tooltip]="c.status === 'Suspended' ? 'Click to Activate tenant' : 'Click to Suspend tenant'"
-                              [disabled]="busyTenantId() === c.id"
+                              [attr.data-tooltip]="c.status === 'Suspended' ? 'Click to Activate company' : c.status === 'Active' ? 'Click to Suspend company' : 'Company status: ' + c.status"
+                              [disabled]="busyTenantId() === c.id || (c.status !== 'Active' && c.status !== 'Suspended')"
                             >
-                              {{ c.status === 'Suspended' ? 'Suspended' : 'Active' }}
+                              {{ c.status || 'Active' }}
                             </button>
                           }
                           <button class="tbl-btn" data-tooltip="Company Details & Employees" (click)="viewTenant(c)" [disabled]="busyTenantId() === c.id">
@@ -550,12 +597,13 @@ function emptyTenantForm(): CreateCompanyRequest {
                       <button
                         type="button"
                         class="btn-status-outline"
-                        [class.status-active]="c.status !== 'Suspended'"
+                        [class.status-active]="c.status === 'Active'"
                         [class.status-suspended]="c.status === 'Suspended'"
+                        [class.status-pending]="c.status !== 'Active' && c.status !== 'Suspended'"
                         (click)="toggleTenantStatus(c)"
-                        [disabled]="busyTenantId() === c.id"
+                        [disabled]="busyTenantId() === c.id || (c.status !== 'Active' && c.status !== 'Suspended')"
                       >
-                        {{ c.status === 'Suspended' ? 'Suspended' : 'Active' }}
+                        {{ c.status || 'Active' }}
                       </button>
                     }
                     <button class="btn btn-outline btn-sm" (click)="viewTenant(c)" [disabled]="busyTenantId() === c.id" style="display: inline-flex; align-items: center; gap: 4px;">
@@ -591,7 +639,7 @@ function emptyTenantForm(): CreateCompanyRequest {
                   <th style="width: 100px; padding: 12px 16px; text-align: right; font-size: 12px; font-weight: 700; color: var(--muted); text-transform: uppercase;">Action</th>
                 </tr>
                 @if (showFilterRow()) {
-                  <tr style="background: #fafafa; border-bottom: 1px solid var(--border);">
+                  <tr style="background: var(--surface-2); border-bottom: 1px solid var(--border);">
                     <th style="padding: 6px 16px;"></th>
                     <th style="padding: 6px 16px;">
                       <div style="position: relative; display: flex; align-items: center; width: 100%;">
@@ -688,7 +736,7 @@ function emptyTenantForm(): CreateCompanyRequest {
                   <th style="width: 100px; padding: 12px 16px; text-align: right; font-size: 12px; font-weight: 700; color: var(--muted); text-transform: uppercase;">Action</th>
                 </tr>
                 @if (showFilterRow()) {
-                  <tr style="background: #fafafa; border-bottom: 1px solid var(--border);">
+                  <tr style="background: var(--surface-2); border-bottom: 1px solid var(--border);">
                     <th style="padding: 6px 16px;"></th>
                     <th style="padding: 6px 16px;">
                       <div style="position: relative; display: flex; align-items: center; width: 100%;">
@@ -775,88 +823,94 @@ function emptyTenantForm(): CreateCompanyRequest {
 
         <!-- TAB 4: HOLIDAY -->
         @if (activeTab() === 'holiday') {
+          <!-- Month-Wise Carousel + Upcoming / Past Legend -->
+          <div style="padding: 12px 16px; border-bottom: 1px solid var(--border); background: var(--surface-2); display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;">
+            <div style="display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; flex-wrap: wrap;">
+              <button
+                type="button"
+                (click)="selectedHolidayMonth.set('all'); currentPage.set(1)"
+                style="padding: 5px 12px; border-radius: 999px; font-size: 12px; font-weight: 700; white-space: nowrap; cursor: pointer; transition: all .15s; flex-shrink: 0;"
+                [style.background]="selectedHolidayMonth() === 'all' ? 'var(--p, #2563eb)' : 'var(--surface, #fff)'"
+                [style.color]="selectedHolidayMonth() === 'all' ? '#ffffff' : 'var(--text)'"
+                [style.border]="selectedHolidayMonth() === 'all' ? '1px solid var(--p, #2563eb)' : '1px solid var(--border)'"
+              >
+                All ({{ holidays().length }})
+              </button>
+              @for (m of monthCarouselItems; track m.idx) {
+                @let cnt = holidayMonthCount(m.idx);
+                <button
+                  type="button"
+                  (click)="selectedHolidayMonth.set(m.idx); currentPage.set(1)"
+                  style="padding: 5px 11px; border-radius: 999px; font-size: 12px; font-weight: 600; white-space: nowrap; cursor: pointer; display: inline-flex; align-items: center; gap: 5px; transition: all .15s; flex-shrink: 0;"
+                  [style.background]="selectedHolidayMonth() === m.idx ? 'var(--p, #2563eb)' : 'var(--surface, #fff)'"
+                  [style.color]="selectedHolidayMonth() === m.idx ? '#ffffff' : (cnt === 0 ? 'var(--muted)' : 'var(--text)')"
+                  [style.border]="selectedHolidayMonth() === m.idx ? '1px solid var(--p, #2563eb)' : '1px solid var(--border)'"
+                >
+                  <span>{{ m.label }}</span>
+                  @if (cnt > 0) {
+                    <span
+                      style="font-size: 10.5px; font-weight: 700; padding: 0 5px; border-radius: 999px;"
+                      [style.background]="selectedHolidayMonth() === m.idx ? 'rgba(255,255,255,0.22)' : 'var(--p-soft, #eff6ff)'"
+                      [style.color]="selectedHolidayMonth() === m.idx ? '#ffffff' : 'var(--p, #2563eb)'"
+                    >{{ cnt }}</span>
+                  }
+                </button>
+              }
+            </div>
+
+            <div style="display: inline-flex; align-items: center; gap: 10px; font-size: 11.5px; font-weight: 600; flex-shrink: 0;">
+              <span style="display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; border-radius: 999px; background: var(--success-soft); color: var(--success-text); border: 1px solid rgba(16, 185, 129, 0.35);">
+                <span style="width: 7px; height: 7px; border-radius: 50%; background: var(--success);"></span>
+                Upcoming
+              </span>
+              <span style="display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; border-radius: 999px; background: var(--surface-3); color: var(--text-2); border: 1px solid var(--border-strong);">
+                <span style="width: 7px; height: 7px; border-radius: 50%; background: var(--muted);"></span>
+                Past / Gone
+              </span>
+            </div>
+          </div>
+
           <div class="table-wrap" style="overflow-x: auto;">
             <table style="width: 100%; border-collapse: collapse;">
               <thead>
                 <tr style="background: var(--bg); border-bottom: 1px solid var(--border);">
                   <th style="width: 80px; padding: 12px 16px; text-align: left; font-size: 12px; font-weight: 700; color: var(--muted); text-transform: uppercase;">SR No</th>
                   <th style="padding: 12px 16px; text-align: left; font-size: 12px; font-weight: 700; color: var(--muted); text-transform: uppercase;">Holiday Name</th>
-                  <th style="width: 160px; padding: 12px 16px; text-align: left; font-size: 12px; font-weight: 700; color: var(--muted); text-transform: uppercase;">Date</th>
-                  <th style="width: 140px; padding: 12px 16px; text-align: left; font-size: 12px; font-weight: 700; color: var(--muted); text-transform: uppercase;">Day</th>
-                  <th style="width: 140px; padding: 12px 16px; text-align: left; font-size: 12px; font-weight: 700; color: var(--muted); text-transform: uppercase;">Type</th>
-                  <th style="width: 220px; padding: 12px 16px; text-align: left; font-size: 12px; font-weight: 700; color: var(--muted); text-transform: uppercase;">Holiday Template</th>
+                  <th style="width: 260px; padding: 12px 16px; text-align: left; font-size: 12px; font-weight: 700; color: var(--muted); text-transform: uppercase;">Date</th>
+                  <th style="width: 130px; padding: 12px 16px; text-align: left; font-size: 12px; font-weight: 700; color: var(--muted); text-transform: uppercase;">Status</th>
                   <th style="width: 100px; padding: 12px 16px; text-align: right; font-size: 12px; font-weight: 700; color: var(--muted); text-transform: uppercase;">Action</th>
                 </tr>
-                @if (showFilterRow()) {
-                  <tr style="background: #fafafa; border-bottom: 1px solid var(--border);">
-                    <th style="padding: 6px 16px;"></th>
-                    <th style="padding: 6px 16px;">
-                      <div style="position: relative; display: flex; align-items: center; width: 100%;">
-                        <input 
-                          #holidayFilterInput
-                          type="text" 
-                          appNoAutofill
-                          class="form-control" 
-                          placeholder="Search Holiday Name..." 
-                          [value]="holidayFilterName()"
-                          (input)="holidayFilterName.set($any($event.target).value); currentPage.set(1)"
-                          (change)="holidayFilterName.set($any($event.target).value); currentPage.set(1)"
-                          (keydown.escape)="closeAndClearFilter()"
-                          style="width: 100%; font-size: 12px; padding: 6px 28px 6px 8px;"
-                        />
-                        @if (holidayFilterName()) {
-                          <button 
-                            type="button" 
-                            (click)="clearHolidayFilter(holidayFilterInput)" 
-                            style="position: absolute; right: 6px; background: transparent; border: none; cursor: pointer; color: var(--muted); display: inline-flex; align-items: center; justify-content: center; padding: 2px;"
-                            data-tooltip="Clear input"
-                            title="Clear search text"
-                          >
-                            <span [appIcon]="'x'" style="font-size: 12px;"></span>
-                          </button>
-                        }
-                      </div>
-                    </th>
-                    <th style="padding: 6px 16px;" colspan="3"></th>
-                    <th style="padding: 6px 16px;">
-                      <select 
-                        class="form-control" 
-                        [value]="selectedHolidayTemplateFilter()" 
-                        (change)="selectedHolidayTemplateFilter.set($any($event.target).value); currentPage.set(1)"
-                        style="font-size: 12px; padding: 4px 8px; width: 100%;"
-                      >
-                        <option value="all">All Templates</option>
-                        @for (t of holidayTemplates(); track t.id) {
-                          <option [value]="t.id">{{ t.name }}</option>
-                        }
-                      </select>
-                    </th>
-                    <th style="padding: 6px 16px; text-align: right;">
-                      <button type="button" class="btn btn-ghost btn-sm" (click)="closeAndClearFilter()" data-tooltip="Cancel / Close Filter" title="Cancel / Close Filter">
-                        <span [appIcon]="'x'"></span>
-                      </button>
-                    </th>
-                  </tr>
-                }
               </thead>
               <tbody>
                 @for (h of paginatedHolidays(); track h.id) {
-                  <tr style="border-bottom: 1px solid var(--border);">
-                    <td style="padding: 14px 16px; font-weight: 600; color: var(--muted);">{{ h.srNo }}</td>
-                    <td style="padding: 14px 16px; font-weight: 700; font-size: 14px; color: var(--text);">{{ h.name }}</td>
-                    <td style="padding: 14px 16px; font-weight: 600; font-size: 13px;">{{ h.date }}</td>
-                    <td style="padding: 14px 16px; color: var(--muted); font-size: 13px;">{{ h.dayLabel }}</td>
-                    <td style="padding: 14px 16px;">
-                      <span class="badge" [style.background]="h.type === 'Public' || h.type === 'National' ? 'rgba(5, 150, 105, 0.15)' : 'var(--p-soft)'" [style.color]="h.type === 'Public' || h.type === 'National' ? '#059669' : 'var(--p)'" style="font-weight: 700; padding: 4px 8px; border-radius: 6px;">
-                        {{ h.type }}
+                  @let past = isHolidayPast(h);
+                  <tr
+                    style="border-bottom: 1px solid var(--border); transition: background .15s;"
+                    [style.background]="past ? 'var(--surface-2)' : 'var(--success-soft)'"
+                    [style.border-left]="past ? '3px solid var(--border-strong)' : '3px solid var(--success)'"
+                    [style.opacity]="past ? '0.85' : '1'"
+                  >
+                    <td style="padding: 13px 16px; font-weight: 600; color: var(--muted);">{{ h.srNo }}</td>
+                    <td style="padding: 13px 16px;">
+                      <div style="font-weight: 700; font-size: 14px;" [style.color]="past ? 'var(--muted)' : 'var(--text)'">{{ h.name }}</div>
+                      @if (h.description) {
+                        <div style="font-size: 12px; color: var(--muted); margin-top: 2px;">{{ h.description }}</div>
+                      }
+                    </td>
+                    <td style="padding: 13px 16px; font-weight: 600; font-size: 13px;" [style.color]="past ? 'var(--muted)' : 'var(--text)'">
+                      {{ formatHolidayDisplayDate(h) }}
+                    </td>
+                    <td style="padding: 13px 16px;">
+                      <span
+                        class="badge"
+                        [style.background]="past ? 'var(--surface-3)' : 'var(--success-soft)'"
+                        [style.color]="past ? 'var(--muted)' : 'var(--success-text)'"
+                        style="font-weight: 700; padding: 4px 10px; border-radius: 999px; font-size: 11.5px;"
+                      >
+                        {{ past ? 'Past' : 'Upcoming' }}
                       </span>
                     </td>
-                    <td style="padding: 14px 16px;">
-                      <span class="badge" style="background: rgba(37, 99, 235, 0.1); color: #2563eb; font-weight: 600; padding: 4px 8px; border-radius: 6px; font-size: 12px;">
-                        {{ h.templateName || 'India National & Gazetted' }}
-                      </span>
-                    </td>
-                    <td style="padding: 14px 16px; text-align: right;">
+                    <td style="padding: 13px 16px; text-align: right;">
                       <div style="display: inline-flex; gap: 8px;">
                         @if (perms.canEdit('Company')) {
                           <button class="icon-edit-btn" (click)="openEditHoliday(h)" data-tooltip="Edit">
@@ -873,10 +927,10 @@ function emptyTenantForm(): CreateCompanyRequest {
                   </tr>
                 } @empty {
                   <tr>
-                    <td colspan="7" style="text-align: center; padding: 32px; color: var(--muted);">
-                      @if (holidayFilterName()) {
-                        No holidays match "{{ holidayFilterName() }}".
-                        <button type="button" class="btn btn-outline btn-sm" style="margin-left: 8px;" (click)="clearHolidayFilter()">Clear Filter</button>
+                    <td colspan="5" style="text-align: center; padding: 32px; color: var(--muted);">
+                      @if (holidayFilterName() || selectedHolidayMonth() !== 'all') {
+                        No holidays match your current filter.
+                        <button type="button" class="btn btn-outline btn-sm" style="margin-left: 8px;" (click)="holidayFilterName.set(''); selectedHolidayMonth.set('all'); currentPage.set(1)">Reset Filters</button>
                       } @else {
                         No holidays found.
                       }
@@ -899,11 +953,11 @@ function emptyTenantForm(): CreateCompanyRequest {
 
     <!-- MODAL: SUPER ADMIN NEW COMPANY (TENANT DATABASE PROVISIONING) -->
     @if (showCreateTenant()) {
-      <div class="modal-overlay open" (click)="showCreateTenant.set(false)">
+      <div class="modal-overlay open" (mousedown)="backdrop.onPointerDown($event)" (click)="onModalOverlayClick($event, 'createTenant')">
         <div class="modal" style="max-width: 560px;" (click)="$event.stopPropagation()">
           <div class="modal-header">
             <div style="font-size: 1.1rem; font-weight: 700;">Create Company</div>
-            <button class="btn btn-ghost btn-sm" (click)="showCreateTenant.set(false)"><span [appIcon]="'x'"></span></button>
+            <button type="button" class="btn btn-ghost btn-sm" (click)="requestCloseModal('createTenant')" [disabled]="savingTenant()"><span [appIcon]="'x'"></span></button>
           </div>
           <div class="modal-body">
             <div class="form-group" style="margin-bottom: 12px;">
@@ -955,11 +1009,11 @@ function emptyTenantForm(): CreateCompanyRequest {
               </div>
               <div class="form-group">
                 <label class="form-label">Time Zone</label>
-                <select class="form-control" [(ngModel)]="tenantCreateForm.timeZone">
-                  @for (tz of standardTimezones; track tz.value) {
-                    <option [value]="tz.value">{{ tz.label }}</option>
-                  }
-                </select>
+                <app-select
+                  width="100%"
+                  [options]="standardTimezoneOptions"
+                  [(ngModel)]="tenantCreateForm.timeZone"
+                />
               </div>
             </div>
             <div class="grid grid-2" style="gap: 12px; margin-bottom: 12px;">
@@ -985,19 +1039,19 @@ function emptyTenantForm(): CreateCompanyRequest {
             @if (savingTenant()) {
               <div class="provisioning-progress-card" style="margin-top: 14px; padding: 14px 16px; background: linear-gradient(135deg, rgba(37,99,235,0.06), rgba(99,102,241,0.08)); border: 1px solid rgba(37,99,235,0.25); border-radius: 10px;">
                 <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
-                  <span style="font-size: 13px; font-weight: 600; color: #1e40af; display: flex; align-items: center; gap: 8px;">
-                    <span class="spinner-border" style="width: 14px; height: 14px; border: 2px solid #2563eb; border-top-color: transparent; border-radius: 50%; display: inline-block; animation: spin-progress 0.8s linear infinite;"></span>
+                  <span style="font-size: 13px; font-weight: 600; color: var(--info-text); display: flex; align-items: center; gap: 8px;">
+                    <span class="spinner-border" style="width: 14px; height: 14px; border: 2px solid var(--p); border-top-color: transparent; border-radius: 50%; display: inline-block; animation: spin-progress 0.8s linear infinite;"></span>
                     {{ tenantCreationStage() }}
                   </span>
-                  <span style="font-size: 13px; font-weight: 700; color: #2563eb;">{{ tenantCreationProgress() }}%</span>
+                  <span style="font-size: 13px; font-weight: 700; color: var(--p);">{{ tenantCreationProgress() }}%</span>
                 </div>
-                <div style="width: 100%; height: 9px; background: #e2e8f0; border-radius: 6px; overflow: hidden; position: relative;">
+                <div style="width: 100%; height: 9px; background: var(--surface-3); border-radius: 6px; overflow: hidden; position: relative;">
                   <div style="height: 100%; background: linear-gradient(90deg, #2563eb, #3b82f6, #6366f1); border-radius: 6px; transition: width 0.35s ease-in-out; position: relative; overflow: hidden;"
                        [style.width.%]="tenantCreationProgress()">
                     <div style="position: absolute; top: 0; left: 0; right: 0; bottom: 0; background-image: linear-gradient(45deg, rgba(255, 255, 255, 0.3) 25%, transparent 25%, transparent 50%, rgba(255, 255, 255, 0.3) 50%, rgba(255, 255, 255, 0.3) 75%, transparent 75%, transparent); background-size: 18px 18px; animation: progress-stripes 1s linear infinite;"></div>
                   </div>
                 </div>
-                <div style="font-size: 11.5px; color: #64748b; margin-top: 6px; display: flex; justify-content: space-between;">
+                <div style="font-size: 11.5px; color: var(--muted); margin-top: 6px; display: flex; justify-content: space-between;">
                   <span>Creating isolated tenant database</span>
                   <span>~3–4 seconds</span>
                 </div>
@@ -1005,7 +1059,7 @@ function emptyTenantForm(): CreateCompanyRequest {
             }
           </div>
           <div class="modal-footer">
-            <button class="btn btn-outline" (click)="showCreateTenant.set(false)" [disabled]="savingTenant()">Cancel</button>
+            <button type="button" class="btn btn-outline" (click)="requestCloseModal('createTenant')" [disabled]="savingTenant()">Cancel</button>
             <button class="btn btn-primary" (click)="saveTenant()" [disabled]="savingTenant()">
               {{ savingTenant() ? 'Creating Company (' + tenantCreationProgress() + '%)...' : 'Create Company' }}
             </button>
@@ -1016,11 +1070,11 @@ function emptyTenantForm(): CreateCompanyRequest {
 
     <!-- MODAL: SUPER ADMIN EDIT TENANT COMPANY -->
     @if (showEditTenant()) {
-      <div class="modal-overlay open" (click)="closeEditTenant()">
+      <div class="modal-overlay open" (mousedown)="backdrop.onPointerDown($event)" (click)="onModalOverlayClick($event, 'editTenant')">
         <div class="modal" style="max-width: 560px;" (click)="$event.stopPropagation()">
           <div class="modal-header">
             <div style="font-size: 1.1rem; font-weight: 700;">Edit Company Details</div>
-            <button class="btn btn-ghost btn-sm" (click)="closeEditTenant()"><span [appIcon]="'x'"></span></button>
+            <button type="button" class="btn btn-ghost btn-sm" (click)="requestCloseModal('editTenant')"><span [appIcon]="'x'"></span></button>
           </div>
           <div class="modal-body">
             <div class="form-group" style="margin-bottom: 12px;">
@@ -1069,27 +1123,34 @@ function emptyTenantForm(): CreateCompanyRequest {
               <label class="form-label">Administrator Full Name <span style="color: var(--danger)">*</span></label>
               <input class="form-control" type="text" [(ngModel)]="tenantEditForm.adminFullName" placeholder="Full name" />
             </div>
+            <div class="form-group" style="margin-bottom: 12px;">
+              <label class="form-label">Administrator Login Email <span style="color: var(--danger)">*</span></label>
+              <input class="form-control" type="email" [(ngModel)]="tenantEditForm.adminEmail" placeholder="admin@company.com" />
+              <div style="font-size: 11px; color: var(--muted); margin-top: 4px;">
+                Used to sign in as company admin. Changing this email sends a password reset link to the new address.
+              </div>
+            </div>
             <div class="grid grid-2" style="gap: 12px; margin-bottom: 12px;">
               <div class="form-group">
                 <label class="form-label">Contact Name</label>
                 <input class="form-control" type="text" [(ngModel)]="tenantEditForm.contactName" />
               </div>
               <div class="form-group">
-                <label class="form-label">Contact Email</label>
+                <label class="form-label">Contact Email (Correspondence)</label>
                 <input class="form-control" type="email" [(ngModel)]="tenantEditForm.contactEmail" />
               </div>
             </div>
             <div class="form-group">
               <label class="form-label">Time Zone</label>
-              <select class="form-control" [(ngModel)]="tenantEditForm.timeZone">
-                @for (tz of standardTimezones; track tz.value) {
-                  <option [value]="tz.value">{{ tz.label }}</option>
-                }
-              </select>
+              <app-select
+                width="100%"
+                [options]="standardTimezoneOptions"
+                [(ngModel)]="tenantEditForm.timeZone"
+              />
             </div>
           </div>
           <div class="modal-footer">
-            <button class="btn btn-outline" (click)="closeEditTenant()">Cancel</button>
+            <button type="button" class="btn btn-outline" (click)="requestCloseModal('editTenant')">Cancel</button>
             <button class="btn btn-primary" (click)="saveEditTenant()" [disabled]="savingTenant()">
               {{ savingTenant() ? 'Saving…' : 'Save Changes' }}
             </button>
@@ -1332,11 +1393,11 @@ function emptyTenantForm(): CreateCompanyRequest {
 
     <!-- MODAL: ADD / EDIT COMPANY (NON-SUPERADMIN DIRECTORY) -->
     @if (showCompanyModal()) {
-      <div class="modal-overlay open" (click)="showCompanyModal.set(false)">
+      <div class="modal-overlay open" (mousedown)="backdrop.onPointerDown($event)" (click)="onModalOverlayClick($event, 'company')">
         <div class="modal" style="max-width: 600px;" (click)="$event.stopPropagation()">
           <div class="modal-header">
             <div style="font-weight: 700; font-size: 1.1rem;">{{ editingCompanyId() ? 'Edit Company' : 'Add Company' }}</div>
-            <button class="btn btn-ghost btn-sm" (click)="showCompanyModal.set(false)"><span [appIcon]="'x'"></span></button>
+            <button type="button" class="btn btn-ghost btn-sm" (click)="requestCloseModal('company')"><span [appIcon]="'x'"></span></button>
           </div>
           <div class="modal-body" style="max-height: 70vh; overflow-y: auto;">
             <div style="font-weight: 700; font-size: 12px; color: var(--muted); text-transform: uppercase; margin-bottom: 12px; border-bottom: 1px solid var(--border); padding-bottom: 4px;">
@@ -1379,12 +1440,11 @@ function emptyTenantForm(): CreateCompanyRequest {
             <div class="grid grid-2" style="gap: 12px; margin-bottom: 16px;">
               <div class="form-group">
                 <label class="form-label">Time Zone</label>
-                <select class="form-control" [(ngModel)]="companyForm.timeZone">
-                  <option value="Asia/Dubai">Asia/Dubai (GST +04:00)</option>
-                  <option value="Asia/Riyadh">Asia/Riyadh (AST +03:00)</option>
-                  <option value="Europe/London">Europe/London (GMT +00:00)</option>
-                  <option value="America/New_York">America/New_York (EST -05:00)</option>
-                </select>
+                <app-select
+                  width="100%"
+                  [options]="companyTimeZoneOptions"
+                  [(ngModel)]="companyForm.timeZone"
+                />
               </div>
               <div class="form-group">
                 <label class="form-label">Registration Number</label>
@@ -1393,7 +1453,7 @@ function emptyTenantForm(): CreateCompanyRequest {
             </div>
           </div>
           <div class="modal-footer">
-            <button class="btn btn-outline" (click)="showCompanyModal.set(false)">Cancel</button>
+            <button type="button" class="btn btn-outline" (click)="requestCloseModal('company')">Cancel</button>
             <button class="btn btn-primary" (click)="saveCompany()">Save</button>
           </div>
         </div>
@@ -1402,28 +1462,28 @@ function emptyTenantForm(): CreateCompanyRequest {
 
     <!-- MODAL: ADD / EDIT DEPARTMENT -->
     @if (showDeptModal()) {
-      <div class="modal-overlay open" (click)="showDeptModal.set(false)">
+      <div class="modal-overlay open" (mousedown)="backdrop.onPointerDown($event)" (click)="onModalOverlayClick($event, 'dept')">
         <div class="modal" style="max-width: 440px;" (click)="$event.stopPropagation()">
           <div class="modal-header">
             <div style="font-weight: 700; font-size: 1.1rem;">{{ editingDeptId() ? 'Edit Department' : 'Add Department' }}</div>
-            <button class="btn btn-ghost btn-sm" (click)="showDeptModal.set(false)"><span [appIcon]="'x'"></span></button>
+            <button type="button" class="btn btn-ghost btn-sm" (click)="requestCloseModal('dept')"><span [appIcon]="'x'"></span></button>
           </div>
           <div class="modal-body">
             <div class="form-group" style="margin-bottom: 12px;">
               <label class="form-label">Department Name *</label>
-              <input class="form-control" [(ngModel)]="deptForm.name" placeholder="e.g. Engineering, Sales, HR" />
+              <input class="form-control" maxlength="80" [(ngModel)]="deptForm.name" placeholder="e.g. Engineering, Sales, HR" />
             </div>
             <div class="form-group" style="margin-bottom: 12px;">
               <label class="form-label">Code</label>
-              <input class="form-control" [(ngModel)]="deptForm.code" placeholder="e.g. ENG, SLS, HR" />
+              <input class="form-control" maxlength="20" [(ngModel)]="deptForm.code" placeholder="e.g. ENG, SLS, HR" />
             </div>
             <div class="form-group">
               <label class="form-label">Description</label>
-              <textarea class="form-control" [(ngModel)]="deptForm.description" rows="3" placeholder="Department description..."></textarea>
+              <textarea class="form-control" maxlength="250" [(ngModel)]="deptForm.description" rows="3" placeholder="Department description..."></textarea>
             </div>
           </div>
           <div class="modal-footer">
-            <button class="btn btn-outline" (click)="showDeptModal.set(false)">Cancel</button>
+            <button type="button" class="btn btn-outline" (click)="requestCloseModal('dept')">Cancel</button>
             <button class="btn btn-primary" (click)="saveDepartment()">Save</button>
           </div>
         </div>
@@ -1432,33 +1492,32 @@ function emptyTenantForm(): CreateCompanyRequest {
 
     <!-- MODAL: ADD / EDIT DESIGNATION -->
     @if (showDesigModal()) {
-      <div class="modal-overlay open" (click)="showDesigModal.set(false)">
+      <div class="modal-overlay open" (mousedown)="backdrop.onPointerDown($event)" (click)="onModalOverlayClick($event, 'desig')">
         <div class="modal" style="max-width: 440px;" (click)="$event.stopPropagation()">
           <div class="modal-header">
             <div style="font-weight: 700; font-size: 1.1rem;">{{ editingDesigId() ? 'Edit Designation' : 'Add Designation' }}</div>
-            <button class="btn btn-ghost btn-sm" (click)="showDesigModal.set(false)"><span [appIcon]="'x'"></span></button>
+            <button type="button" class="btn btn-ghost btn-sm" (click)="requestCloseModal('desig')"><span [appIcon]="'x'"></span></button>
           </div>
           <div class="modal-body">
             <div class="form-group" style="margin-bottom: 12px;">
               <label class="form-label">Designation Name *</label>
-              <input class="form-control" [(ngModel)]="desigForm.name" placeholder="e.g. Senior Software Engineer" />
+              <input class="form-control" maxlength="80" [(ngModel)]="desigForm.name" placeholder="e.g. Senior Software Engineer" />
             </div>
             <div class="form-group" style="margin-bottom: 12px;">
               <label class="form-label">Department</label>
-              <select class="form-control" [(ngModel)]="desigForm.department">
-                <option value="">Select Department</option>
-                @for (d of departments(); track d.id) {
-                  <option [value]="d.name">{{ d.name }}</option>
-                }
-              </select>
+              <app-select
+                width="100%"
+                [options]="desigDeptOptions()"
+                [(ngModel)]="desigForm.department"
+              />
             </div>
             <div class="form-group">
               <label class="form-label">Description</label>
-              <textarea class="form-control" [(ngModel)]="desigForm.description" rows="2" placeholder="Responsibilities..."></textarea>
+              <textarea class="form-control" maxlength="250" [(ngModel)]="desigForm.description" rows="2" placeholder="Responsibilities..."></textarea>
             </div>
           </div>
           <div class="modal-footer">
-            <button class="btn btn-outline" (click)="showDesigModal.set(false)">Cancel</button>
+            <button type="button" class="btn btn-outline" (click)="requestCloseModal('desig')">Cancel</button>
             <button class="btn btn-primary" (click)="saveDesignation()">Save</button>
           </div>
         </div>
@@ -1467,45 +1526,32 @@ function emptyTenantForm(): CreateCompanyRequest {
 
     <!-- MODAL: ADD / EDIT HOLIDAY -->
     @if (showHolidayModal()) {
-      <div class="modal-overlay open" (click)="showHolidayModal.set(false)">
-        <div class="modal" style="max-width: 440px;" (click)="$event.stopPropagation()">
+      <div class="modal-overlay open" (mousedown)="backdrop.onPointerDown($event)" (click)="onModalOverlayClick($event, 'holiday')">
+        <div class="modal" style="max-width: 580px; overflow: visible;" (click)="$event.stopPropagation()">
           <div class="modal-header">
             <div style="font-weight: 700; font-size: 1.1rem;">{{ editingHolidayId() ? 'Edit Holiday' : 'Add Holiday' }}</div>
-            <button class="btn btn-ghost btn-sm" (click)="showHolidayModal.set(false)"><span [appIcon]="'x'"></span></button>
+            <button type="button" class="btn btn-ghost btn-sm" (click)="requestCloseModal('holiday')"><span [appIcon]="'x'"></span></button>
           </div>
-          <div class="modal-body">
-            <div class="form-group" style="margin-bottom: 12px;">
-              <label class="form-label">Holiday Name *</label>
-              <input class="form-control" [(ngModel)]="holidayForm.name" placeholder="e.g. Eid Al Fitr, New Year" />
+          <div class="modal-body" style="overflow: visible;">
+            <div class="form-group" style="margin-bottom: 14px;">
+              <label class="form-label">Name <span style="color: var(--danger);">*</span></label>
+              <input class="form-control" maxlength="120" [(ngModel)]="holidayForm.name" placeholder="e.g. Diwali Vacation, Republic Day" />
             </div>
-            <div class="form-group" style="margin-bottom: 12px;">
-              <label class="form-label">Date *</label>
-              <input class="form-control" type="date" [(ngModel)]="holidayForm.date" />
-            </div>
-            <div class="form-group" style="margin-bottom: 12px;">
-              <label class="form-label">Type</label>
-              <select class="form-control" [(ngModel)]="holidayForm.type">
-                <option value="National">National / Public Holiday</option>
-                <option value="Religious">Religious Holiday</option>
-                <option value="Optional">Optional Holiday</option>
-              </select>
-            </div>
-            <div class="form-group" style="margin-bottom: 12px;">
-              <label class="form-label">Holiday Template</label>
-              <select class="form-control" [(ngModel)]="holidayForm.holidayTemplateId">
-                <option value="">-- India National &amp; Gazetted (Default) --</option>
-                @for (t of holidayTemplates(); track t.id) {
-                  <option [value]="t.id">{{ t.name }} {{ t.isDefault ? '(Default)' : '' }}</option>
-                }
-              </select>
+            <div class="form-group" style="margin-bottom: 14px; overflow: visible;">
+              <label class="form-label">Date <span style="color: var(--danger);">*</span></label>
+              <app-date-range-picker
+                [fromDate]="holidayForm.date"
+                [toDate]="holidayForm.endDate || holidayForm.date"
+                (rangeChange)="onHolidayRangeChange($event)"
+              />
             </div>
             <div class="form-group">
               <label class="form-label">Description (Optional)</label>
-              <input class="form-control" [(ngModel)]="holidayForm.description" placeholder="e.g. Celebrated across India" />
+              <input class="form-control" maxlength="250" [(ngModel)]="holidayForm.description" placeholder="e.g. Celebrated across all offices" />
             </div>
           </div>
           <div class="modal-footer">
-            <button class="btn btn-outline" (click)="showHolidayModal.set(false)">Cancel</button>
+            <button type="button" class="btn btn-outline" (click)="requestCloseModal('holiday')">Cancel</button>
             <button class="btn btn-primary" (click)="saveHoliday()">Save</button>
           </div>
         </div>
@@ -1555,10 +1601,10 @@ function emptyTenantForm(): CreateCompanyRequest {
     .icon-edit-btn {
       width: 28px;
       height: 28px;
-      border: 1px solid #10b981;
+      border: 1px solid rgba(16, 185, 129, 0.45);
       border-radius: 4px;
-      background: #f0fdf4;
-      color: #059669;
+      background: var(--success-soft);
+      color: var(--success-text);
       display: inline-flex;
       align-items: center;
       justify-content: center;
@@ -1566,16 +1612,16 @@ function emptyTenantForm(): CreateCompanyRequest {
       transition: all .15s;
     }
     .icon-edit-btn:hover {
-      background: #10b981;
+      background: var(--success);
       color: white;
     }
     .icon-delete-btn {
       width: 28px;
       height: 28px;
-      border: 1px solid #ef4444;
+      border: 1px solid rgba(239, 68, 68, 0.45);
       border-radius: 4px;
-      background: #fef2f2;
-      color: #dc2626;
+      background: var(--danger-soft);
+      color: var(--danger-text);
       display: inline-flex;
       align-items: center;
       justify-content: center;
@@ -1583,7 +1629,7 @@ function emptyTenantForm(): CreateCompanyRequest {
       transition: all .15s;
     }
     .icon-delete-btn:hover {
-      background: #ef4444;
+      background: var(--danger);
       color: white;
     }
     .tab-btn:hover {
@@ -1610,17 +1656,17 @@ function emptyTenantForm(): CreateCompanyRequest {
     .tbl-btn.danger:hover {
       border-color: var(--danger);
       color: var(--danger);
-      background: #fef2f2;
+      background: var(--danger-soft);
     }
     .tbl-btn.success {
       border-color: rgba(16, 185, 129, 0.4);
-      color: #059669;
-      background: #f0fdf4;
+      color: var(--success-text);
+      background: var(--success-soft);
     }
     .tbl-btn.success:hover {
-      border-color: #10b981;
-      color: #059669;
-      background: #dcfce7;
+      border-color: var(--success);
+      color: var(--success-text);
+      background: rgba(16, 185, 129, 0.22);
     }
     .action-icon-btn,
     .tbl-btn {
@@ -1664,7 +1710,7 @@ function emptyTenantForm(): CreateCompanyRequest {
       font-size: 11.5px;
       font-weight: 700;
       cursor: pointer;
-      background: #ffffff;
+      background: var(--surface);
       transition: all 0.15s ease;
     }
     .btn-status-outline.status-active {
@@ -1684,6 +1730,13 @@ function emptyTenantForm(): CreateCompanyRequest {
     .btn-status-outline.status-suspended:hover {
       background: #ef4444;
       color: #ffffff;
+    }
+    .btn-status-outline.status-pending {
+      border: 1.5px solid #f59e0b;
+      color: #b45309;
+      background: rgba(245, 158, 11, 0.08);
+      cursor: not-allowed;
+      opacity: 0.85;
     }
     .company-save-bar {
       display: flex;
@@ -1820,13 +1873,15 @@ function emptyTenantForm(): CreateCompanyRequest {
     }
   `],
 })
-export class CompanyComponent implements OnInit, OnDestroy {
+export class CompanyComponent implements OnInit, OnDestroy, CanComponentDeactivate {
   private readonly api = inject(ApiService);
   private readonly toast = inject(ToastService);
   private readonly session = inject(SessionService);
   private readonly route = inject(ActivatedRoute);
+  private readonly confirmDialog = inject(ConfirmDialogService);
   protected readonly perms = inject(PermissionService);
   protected readonly currencyService = inject(CurrencyService);
+  protected readonly backdrop = new ModalBackdropTracker();
 
   protected readonly standardTimezones = STANDARD_TIMEZONES;
   private pollTimer: ReturnType<typeof setInterval> | null = null;
@@ -1891,6 +1946,7 @@ export class CompanyComponent implements OnInit, OnDestroy {
     registrationNumberLabel: 'Trade License / CIN',
     workingDaysPerWeek: 5.0,
   };
+  protected readonly initialProfileSnapshot = signal('');
 
   // Pagination state (for non-SuperAdmin directory & tabs 2, 3, 4)
   protected readonly pageSize = signal<number>(8);
@@ -1908,6 +1964,47 @@ export class CompanyComponent implements OnInit, OnDestroy {
   protected readonly departments = signal<DepartmentRow[]>([]);
   protected readonly designations = signal<DesignationRow[]>([]);
   protected readonly holidays = signal<HolidayRow[]>([]);
+
+  protected readonly standardTimezoneOptions: SelectOption[] = this.standardTimezones.map((tz) => ({
+    v: tz.value,
+    l: tz.label,
+  }));
+  protected readonly profileTimeZoneOptions: SelectOption[] = [
+    { v: 'Asia/Dubai', l: 'Asia/Dubai (GST +04:00)' },
+    { v: 'Asia/Riyadh', l: 'Asia/Riyadh (AST +03:00)' },
+    { v: 'Asia/Kolkata', l: 'Asia/Kolkata (IST +05:30)' },
+    { v: 'UTC', l: 'UTC (+00:00)' },
+    { v: 'Europe/London', l: 'Europe/London (GMT/BST)' },
+    { v: 'America/New_York', l: 'America/New_York (EST/EDT)' },
+    { v: 'Asia/Singapore', l: 'Asia/Singapore (SGT +08:00)' },
+  ];
+  protected readonly profileCurrencyOptions: SelectOption[] = [
+    { v: 'INR', l: 'INR (₹) — Indian Rupee (Default)' },
+    { v: 'USD', l: 'USD ($) — US Dollar' },
+    { v: 'AED', l: 'AED (AED) — UAE Dirham' },
+    { v: 'EUR', l: 'EUR (€) — Euro' },
+    { v: 'GBP', l: 'GBP (£) — British Pound' },
+    { v: 'SAR', l: 'SAR (SAR) — Saudi Riyal' },
+    { v: 'CAD', l: 'CAD (C$) — Canadian Dollar' },
+    { v: 'AUD', l: 'AUD (A$) — Australian Dollar' },
+    { v: 'SGD', l: 'SGD (S$) — Singapore Dollar' },
+  ];
+  protected readonly workingDaysOptions: SelectOption[] = [
+    { v: 5, l: '5 Days (Mon–Fri, Sat & Sun Week Off)' },
+    { v: 5.5, l: '5.5 Days (Half Sat, Sun Week Off)' },
+    { v: 6, l: '6 Days (Mon–Sat, Sun Week Off)' },
+    { v: 7, l: '7 Days (No Weekly Off)' },
+  ];
+  protected readonly companyTimeZoneOptions: SelectOption[] = [
+    { v: 'Asia/Dubai', l: 'Asia/Dubai (GST +04:00)' },
+    { v: 'Asia/Riyadh', l: 'Asia/Riyadh (AST +03:00)' },
+    { v: 'Europe/London', l: 'Europe/London (GMT +00:00)' },
+    { v: 'America/New_York', l: 'America/New_York (EST -05:00)' },
+  ];
+  protected readonly desigDeptOptions = computed<SelectOption[]>(() => [
+    { v: '', l: 'All / No Specific Department' },
+    ...this.departments().map((d) => ({ v: d.name, l: d.name })),
+  ]);
 
   // Super Admin Tenant Database State
   protected readonly tenantCompanies = signal<CompanyListItem[]>([]);
@@ -2024,6 +2121,7 @@ export class CompanyComponent implements OnInit, OnDestroy {
   protected tenantEditForm: UpdateCompanyRequest = {
     name: '',
     adminFullName: '',
+    adminEmail: '',
     contactName: '',
     contactEmail: '',
     timeZone: '',
@@ -2060,9 +2158,42 @@ export class CompanyComponent implements OnInit, OnDestroy {
 
   protected readonly showHolidayModal = signal(false);
   protected readonly editingHolidayId = signal<string | null>(null);
-  protected readonly holidayTemplates = signal<HolidayTemplateDto[]>([]);
-  protected readonly selectedHolidayTemplateFilter = signal<string>('all');
-  protected holidayForm = { name: '', date: '', type: 'National', holidayTemplateId: '', description: '' };
+  protected readonly selectedHolidayMonth = signal<number | 'all'>('all');
+  protected readonly monthCarouselItems = [
+    { idx: 0, label: 'Jan' },
+    { idx: 1, label: 'Feb' },
+    { idx: 2, label: 'Mar' },
+    { idx: 3, label: 'Apr' },
+    { idx: 4, label: 'May' },
+    { idx: 5, label: 'Jun' },
+    { idx: 6, label: 'Jul' },
+    { idx: 7, label: 'Aug' },
+    { idx: 8, label: 'Sep' },
+    { idx: 9, label: 'Oct' },
+    { idx: 10, label: 'Nov' },
+    { idx: 11, label: 'Dec' },
+  ];
+  protected holidayForm = { name: '', date: '', endDate: '', description: '' };
+  private modalSnapshots: Record<string, string> = {};
+
+  @HostListener('document:keydown.escape')
+  protected onEscapePressed(): void {
+    if (this.confirmDialog.state()) return;
+    if (this.showCreateTenant()) void this.requestCloseModal('createTenant');
+    else if (this.showEditTenant()) void this.requestCloseModal('editTenant');
+    else if (this.showCompanyModal()) void this.requestCloseModal('company');
+    else if (this.showDeptModal()) void this.requestCloseModal('dept');
+    else if (this.showDesigModal()) void this.requestCloseModal('desig');
+    else if (this.showHolidayModal()) void this.requestCloseModal('holiday');
+  }
+
+  @HostListener('window:beforeunload', ['$event'])
+  protected onBeforeUnload(event: BeforeUnloadEvent): void {
+    if (this.isProfileDirty()) {
+      event.preventDefault();
+      event.returnValue = '';
+    }
+  }
 
   ngOnInit(): void {
     if (this.isSuperAdmin()) {
@@ -2129,7 +2260,27 @@ export class CompanyComponent implements OnInit, OnDestroy {
     this.stopTenantCreationProgress();
   }
 
-  protected selectTab(tab: CompanyTab): void {
+  protected isProfileDirty(): boolean {
+    const base = this.initialProfileSnapshot();
+    if (!base || this.activeTab() !== 'profile' || this.isSuperAdmin()) return false;
+    return JSON.stringify(this.profileForm) !== base;
+  }
+
+  async canDeactivate(): Promise<boolean> {
+    if (this.isProfileDirty()) {
+      const discard = await this.confirmDialog.confirmDiscardChanges('Company Profile');
+      if (!discard) return false;
+      this.initialProfileSnapshot.set('');
+    }
+    return true;
+  }
+
+  protected async selectTab(tab: CompanyTab): Promise<void> {
+    if (tab !== this.activeTab() && this.isProfileDirty()) {
+      const discard = await this.confirmDialog.confirmDiscardChanges('Company Profile');
+      if (!discard) return;
+      this.initialProfileSnapshot.set('');
+    }
     this.activeTab.set(tab);
     this.currentPage.set(1);
     this.closeAndClearFilter();
@@ -2188,6 +2339,7 @@ export class CompanyComponent implements OnInit, OnDestroy {
             registrationNumberLabel: data.registrationNumberLabel || 'Trade License / CIN',
             workingDaysPerWeek: data.workingDaysPerWeek ?? 5.0,
           };
+          this.initialProfileSnapshot.set(JSON.stringify(this.profileForm));
           if (data.logoUrl) {
             this.session.updateCompanyLogo(data.logoUrl);
           }
@@ -2212,8 +2364,8 @@ export class CompanyComponent implements OnInit, OnDestroy {
       this.toast.show('Company Name is required.', 'warning');
       return;
     }
-    if (!this.profileForm.hrEmail?.trim() || !this.profileForm.hrEmail.includes('@')) {
-      this.toast.show('A valid Company HR Email is required.', 'warning');
+    if (!isValidEmail(this.profileForm.hrEmail)) {
+      this.toast.show('Please enter a valid Company HR Email (e.g. hr@company.com).', 'warning');
       return;
     }
     if (!this.profileForm.timeZone?.trim()) {
@@ -2225,6 +2377,7 @@ export class CompanyComponent implements OnInit, OnDestroy {
     this.api.updateCompany(this.profileForm).subscribe({
       next: (res) => {
         this.savingProfile.set(false);
+        this.initialProfileSnapshot.set(JSON.stringify(this.profileForm));
         this.toast.show('Company profile and branding saved successfully!', 'success');
         if (res.logoUrl !== undefined) {
           this.session.updateCompanyLogo(res.logoUrl);
@@ -2238,7 +2391,7 @@ export class CompanyComponent implements OnInit, OnDestroy {
       },
       error: (err) => {
         this.savingProfile.set(false);
-        this.toast.show(err?.error?.title || 'Failed to save company profile.', 'danger');
+        this.toast.show(extractApiError(err, 'Failed to save company profile.'), 'danger');
       },
     });
   }
@@ -2346,6 +2499,7 @@ export class CompanyComponent implements OnInit, OnDestroy {
   protected openCreateTenant(): void {
     this.tenantCreateForm = emptyTenantForm();
     this.tenantLogoLoadFailed.set(false);
+    this.modalSnapshots['createTenant'] = JSON.stringify(this.tenantCreateForm);
     this.showCreateTenant.set(true);
   }
 
@@ -2424,17 +2578,7 @@ export class CompanyComponent implements OnInit, OnDestroy {
         this.stopTenantCreationProgress();
         this.savingTenant.set(false);
         this.tenantCreationProgress.set(0);
-        const errObj = error?.error;
-        let msg = 'Could not create the company.';
-        if (errObj?.errors && typeof errObj.errors === 'object') {
-          const details = Object.values(errObj.errors).flat().join(' ');
-          if (details) msg = details;
-        } else if (errObj?.message) {
-          msg = errObj.message;
-        } else if (errObj?.title) {
-          msg = errObj.title;
-        }
-        this.toast.show(msg, 'danger');
+        this.toast.show(this.extractTenantApiError(error, 'Could not create the company.'), 'danger');
       },
     });
   }
@@ -2442,26 +2586,35 @@ export class CompanyComponent implements OnInit, OnDestroy {
   protected editTenant(company: CompanyListItem): void {
     this.editingTenant.set(company);
     this.editTenantLogoLoadFailed.set(false);
-    this.tenantEditForm = {
+    const initial = {
       name: company.name,
       adminFullName: company.adminFullName,
-      contactName: '',
-      contactEmail: '',
-      timeZone: '',
+      adminEmail: company.adminEmail,
+      contactName: company.contactName ?? '',
+      contactEmail: company.contactEmail ?? '',
+      timeZone: company.timeZone ?? '',
       logoUrl: company.logoUrl ?? '',
     };
+    this.tenantEditForm = { ...initial };
+    this.modalSnapshots['editTenant'] = JSON.stringify(this.tenantEditForm);
     this.showEditTenant.set(true);
 
     this.api.tenantCompany(company.id).subscribe({
       next: (d) => {
+        if (this.editingTenant()?.id !== company.id) return;
+        const wasUntouched = JSON.stringify(this.tenantEditForm) === this.modalSnapshots['editTenant'];
         this.tenantEditForm = {
-          name: d.name,
-          adminFullName: d.adminFullName,
-          contactName: d.contactName ?? '',
-          contactEmail: d.contactEmail ?? '',
-          timeZone: d.timeZone ?? '',
-          logoUrl: d.logoUrl ?? company.logoUrl ?? '',
+          name: this.tenantEditForm.name === initial.name ? d.name : this.tenantEditForm.name,
+          adminFullName: this.tenantEditForm.adminFullName === initial.adminFullName ? d.adminFullName : this.tenantEditForm.adminFullName,
+          adminEmail: this.tenantEditForm.adminEmail === initial.adminEmail ? d.adminEmail : this.tenantEditForm.adminEmail,
+          contactName: this.tenantEditForm.contactName === initial.contactName ? (d.contactName ?? '') : this.tenantEditForm.contactName,
+          contactEmail: this.tenantEditForm.contactEmail === initial.contactEmail ? (d.contactEmail ?? '') : this.tenantEditForm.contactEmail,
+          timeZone: this.tenantEditForm.timeZone === initial.timeZone ? (d.timeZone ?? '') : this.tenantEditForm.timeZone,
+          logoUrl: this.tenantEditForm.logoUrl === initial.logoUrl ? (d.logoUrl ?? initial.logoUrl) : this.tenantEditForm.logoUrl,
         };
+        if (wasUntouched) {
+          this.modalSnapshots['editTenant'] = JSON.stringify(this.tenantEditForm);
+        }
       },
       error: () => { },
     });
@@ -2475,44 +2628,78 @@ export class CompanyComponent implements OnInit, OnDestroy {
   protected saveEditTenant(): void {
     const c = this.editingTenant();
     if (!c) return;
-    if (!this.tenantEditForm.name?.trim() || !this.tenantEditForm.adminFullName?.trim()) {
-      this.toast.show('Company name and administrator name are required.', 'warning');
+    if (!this.tenantEditForm.name?.trim() || !this.tenantEditForm.adminFullName?.trim() || !this.tenantEditForm.adminEmail?.trim()) {
+      this.toast.show('Company name, administrator name, and administrator email are required.', 'warning');
       return;
     }
 
     const payload: UpdateCompanyRequest = {
       name: this.tenantEditForm.name.trim(),
       adminFullName: this.tenantEditForm.adminFullName.trim(),
-      contactName: this.tenantEditForm.contactName?.trim() || undefined,
-      contactEmail: this.tenantEditForm.contactEmail?.trim() || undefined,
+      adminEmail: this.tenantEditForm.adminEmail.trim(),
+      contactName: this.tenantEditForm.contactName?.trim() ?? '',
+      contactEmail: this.tenantEditForm.contactEmail?.trim() ?? '',
       timeZone: this.tenantEditForm.timeZone?.trim() || undefined,
-      logoUrl: this.tenantEditForm.logoUrl?.trim() || undefined,
+      logoUrl: this.tenantEditForm.logoUrl?.trim() ?? '',
     };
+    const adminEmailChanged = payload.adminEmail!.toLowerCase() !== (c.adminEmail || '').trim().toLowerCase();
 
     this.savingTenant.set(true);
     this.api.updateTenantCompany(c.id, payload).subscribe({
-      next: () => {
+      next: (updated) => {
         this.savingTenant.set(false);
         this.showEditTenant.set(false);
         this.editingTenant.set(null);
-        this.toast.show('Company details updated successfully.', 'success');
+        this.tenantCompanies.update((list) =>
+          list.map((item) =>
+            item.id === updated.id
+              ? {
+                  ...item,
+                  name: updated.name,
+                  adminFullName: updated.adminFullName,
+                  adminEmail: updated.adminEmail,
+                  contactName: updated.contactName ?? null,
+                  contactEmail: updated.contactEmail ?? null,
+                  timeZone: updated.timeZone ?? null,
+                  logoUrl: updated.logoUrl ?? null,
+                  invitationStatus: updated.invitationStatus,
+                  invitationSentAtUtc: updated.invitationSentAtUtc,
+                  invitationError: updated.invitationError,
+                }
+              : item
+          )
+        );
+        if (adminEmailChanged) {
+          if (updated.activationUrl) {
+            this.activationUrl.set(updated.activationUrl);
+            this.toast.show('Company updated and password reset link sent to the new administrator email.', 'success');
+          } else {
+            this.toast.show(
+              updated.invitationError
+                ? `Company updated, but sending password reset email failed: ${updated.invitationError}`
+                : 'Company updated and password reset link sent to the new administrator email.',
+              updated.invitationError ? 'warning' : 'success'
+            );
+          }
+        } else {
+          this.toast.show('Company details updated successfully.', 'success');
+        }
         this.loadTenantCompanies();
       },
       error: (error) => {
         this.savingTenant.set(false);
-        const errObj = error?.error;
-        let msg = 'Could not update the company.';
-        if (errObj?.errors && typeof errObj.errors === 'object') {
-          const details = Object.values(errObj.errors).flat().join(' ');
-          if (details) msg = details;
-        } else if (errObj?.message) {
-          msg = errObj.message;
-        } else if (errObj?.title) {
-          msg = errObj.title;
-        }
-        this.toast.show(msg, 'danger');
+        this.toast.show(this.extractTenantApiError(error, 'Could not update the company.'), 'danger');
       },
     });
+  }
+
+  private extractTenantApiError(error: any, fallback: string): string {
+    const errObj = error?.error;
+    if (errObj?.errors && typeof errObj.errors === 'object') {
+      const details = Object.values(errObj.errors).flat().join(' ');
+      if (details) return details;
+    }
+    return errObj?.message || errObj?.detail || errObj?.title || fallback;
   }
 
   protected confirmDeleteTenant(company: CompanyListItem): void {
@@ -2613,13 +2800,23 @@ export class CompanyComponent implements OnInit, OnDestroy {
     this.resendTenant(d);
   }
 
-  protected toggleTenantStatus(company: CompanyListItem): void {
+  protected async toggleTenantStatus(company: CompanyListItem): Promise<void> {
     if (company.isDefault) {
       this.toast.show('The default company cannot be suspended.', 'warning');
       return;
     }
 
     const reactivating = (company.status || '').toLowerCase() === 'suspended';
+    const confirmed = await this.confirmDialog.confirm({
+      title: reactivating ? 'Activate Company' : 'Suspend Company',
+      message: reactivating
+        ? `Are you sure you want to reactivate "${company.name}"? Employees and administrators will regain login access.`
+        : `Are you sure you want to suspend "${company.name}"? Users under this company will temporarily lose login access until reactivated.`,
+      confirmText: reactivating ? 'Activate Company' : 'Suspend Company',
+      tone: reactivating ? 'primary' : 'danger',
+    });
+    if (!confirmed) return;
+
     this.busyTenantId.set(company.id);
     const request = reactivating
       ? this.api.activateTenantCompany(company.id)
@@ -2633,7 +2830,7 @@ export class CompanyComponent implements OnInit, OnDestroy {
       },
       error: (error) => {
         this.busyTenantId.set(null);
-        this.toast.show(error?.error?.title ?? 'Action failed.', 'danger');
+        this.toast.show(extractApiError(error, 'Action failed.'), 'danger');
       },
     });
   }
@@ -2728,11 +2925,57 @@ export class CompanyComponent implements OnInit, OnDestroy {
     });
   });
 
+  protected holidayIntersectsMonth(h: HolidayRow, monthIdx: number): boolean {
+    if (!h.date) return false;
+    const startM = parseInt(h.date.slice(5, 7), 10) - 1;
+    const endIso = h.endDate && h.endDate >= h.date ? h.endDate : h.date;
+    const endM = parseInt(endIso.slice(5, 7), 10) - 1;
+    const startY = parseInt(h.date.slice(0, 4), 10);
+    const endY = parseInt(endIso.slice(0, 4), 10);
+    if (endY > startY) {
+      return monthIdx >= startM || monthIdx <= endM;
+    }
+    return monthIdx >= startM && monthIdx <= endM;
+  }
+
+  protected holidayMonthCount(monthIdx: number): number {
+    return this.holidays().filter((h) => this.holidayIntersectsMonth(h, monthIdx)).length;
+  }
+
+  protected isHolidayPast(h: HolidayRow): boolean {
+    const d = new Date();
+    const todayIso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    const effectiveEnd = h.endDate && h.endDate >= h.date ? h.endDate : h.date;
+    return Boolean(effectiveEnd && effectiveEnd < todayIso);
+  }
+
+  protected formatHolidayDisplayDate(h: HolidayRow): string {
+    const fmt = (iso: string) => {
+      const m = iso.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+      if (!m) return iso;
+      const dt = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+      return dt.toLocaleDateString('en-GB', { weekday: 'short', day: '2-digit', month: 'short', year: 'numeric' });
+    };
+    if (!h.date) return '—';
+    if (h.endDate && h.endDate > h.date) {
+      const s = new Date(h.date);
+      const e = new Date(h.endDate);
+      const days = Math.max(2, Math.round((e.getTime() - s.getTime()) / (1000 * 60 * 60 * 24)) + 1);
+      const fmtShort = (iso: string) => {
+        const m = iso.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+        if (!m) return iso;
+        return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+      };
+      return `${fmtShort(h.date)} – ${fmtShort(h.endDate)} (${days} days)`;
+    }
+    return fmt(h.date);
+  }
+
   protected readonly filteredHolidays = computed(() => {
     let list = this.holidays();
-    const tmplFilter = this.selectedHolidayTemplateFilter();
-    if (tmplFilter && tmplFilter !== 'all') {
-      list = list.filter((h) => h.holidayTemplateId === tmplFilter);
+    const selMonth = this.selectedHolidayMonth();
+    if (selMonth !== 'all') {
+      list = list.filter((h) => this.holidayIntersectsMonth(h, selMonth));
     }
 
     const raw = (this.holidayFilterName() || '')
@@ -2743,12 +2986,7 @@ export class CompanyComponent implements OnInit, OnDestroy {
     if (tokens.length === 0) return list;
 
     return list.filter((h) => {
-      const name = (h.name || '').toLowerCase();
-      const date = (h.date || '').toLowerCase();
-      const day = (h.dayLabel || '').toLowerCase();
-      const type = (h.type || '').toLowerCase();
-      const tmpl = (h.templateName || '').toLowerCase();
-      const text = `${name} ${date} ${day} ${type} ${tmpl}`;
+      const text = `${h.name || ''} ${h.date || ''} ${h.endDate || ''} ${h.description || ''}`.toLowerCase();
       if (text.includes(raw)) return true;
       return tokens.every((t) => text.includes(t));
     });
@@ -2892,31 +3130,89 @@ export class CompanyComponent implements OnInit, OnDestroy {
             timeZone: 'Asia/Dubai',
             registrationNumber: '',
           };
+          this.modalSnapshots['company'] = JSON.stringify(this.companyForm);
           this.showCompanyModal.set(true);
         }
         break;
       case 'departments':
         this.editingDeptId.set(null);
         this.deptForm = { name: '', code: '', description: '' };
+        this.modalSnapshots['dept'] = JSON.stringify(this.deptForm);
         this.showDeptModal.set(true);
         break;
       case 'designations':
         this.editingDesigId.set(null);
         this.desigForm = { name: '', department: '', description: '' };
+        this.modalSnapshots['desig'] = JSON.stringify(this.desigForm);
         this.showDesigModal.set(true);
         break;
       case 'holiday':
+        const todayStr = new Date().toISOString().slice(0, 10);
         this.editingHolidayId.set(null);
         this.holidayForm = {
           name: '',
-          date: new Date().toISOString().slice(0, 10),
-          type: 'National',
-          holidayTemplateId: this.holidayTemplates().find((t) => t.isDefault)?.id || '',
+          date: todayStr,
+          endDate: todayStr,
           description: '',
         };
+        this.modalSnapshots['holiday'] = JSON.stringify(this.holidayForm);
         this.showHolidayModal.set(true);
         break;
     }
+  }
+
+  protected onModalOverlayClick(event: MouseEvent, kind: string): void {
+    if (!this.backdrop.shouldCloseOnClick(event)) return;
+    void this.requestCloseModal(kind);
+  }
+
+  protected async requestCloseModal(kind: string): Promise<void> {
+    const map: Record<string, { label: string; getState: () => unknown; close: () => void }> = {
+      createTenant: {
+        label: 'Create Company',
+        getState: () => this.tenantCreateForm,
+        close: () => {
+          if (!this.savingTenant()) this.showCreateTenant.set(false);
+        },
+      },
+      editTenant: {
+        label: 'Edit Company',
+        getState: () => this.tenantEditForm,
+        close: () => this.closeEditTenant(),
+      },
+      company: {
+        label: 'Company Profile',
+        getState: () => this.companyForm,
+        close: () => this.showCompanyModal.set(false),
+      },
+      dept: {
+        label: 'Department',
+        getState: () => this.deptForm,
+        close: () => this.showDeptModal.set(false),
+      },
+      desig: {
+        label: 'Designation',
+        getState: () => this.desigForm,
+        close: () => this.showDesigModal.set(false),
+      },
+      holiday: {
+        label: 'Holiday',
+        getState: () => this.holidayForm,
+        close: () => this.showHolidayModal.set(false),
+      },
+    };
+
+    const entry = map[kind];
+    if (!entry) return;
+    if (kind === 'createTenant' && this.savingTenant()) return;
+
+    const currentSnapshot = JSON.stringify(entry.getState());
+    if (this.modalSnapshots[kind] !== undefined && currentSnapshot !== this.modalSnapshots[kind]) {
+      const discard = await this.confirmDialog.confirmDiscardChanges(entry.label);
+      if (!discard) return;
+    }
+    delete this.modalSnapshots[kind];
+    entry.close();
   }
 
   // Company Actions (Non-Super Admin Directory)
@@ -2934,11 +3230,12 @@ export class CompanyComponent implements OnInit, OnDestroy {
       timeZone: c.timeZone || 'Asia/Dubai',
       registrationNumber: c.registrationNumber || '',
     };
+    this.modalSnapshots['company'] = JSON.stringify(this.companyForm);
     this.showCompanyModal.set(true);
   }
 
   protected saveCompany(): void {
-    if (!this.companyForm.name || !this.companyForm.code) {
+    if (!this.companyForm.name?.trim() || !this.companyForm.code?.trim()) {
       this.toast.show('Please provide company name and code', 'danger');
       return;
     }
@@ -2961,25 +3258,30 @@ export class CompanyComponent implements OnInit, OnDestroy {
       next: () => {
         this.toast.show('Company settings saved successfully');
         this.loadBackendData();
+        delete this.modalSnapshots['company'];
         this.showCompanyModal.set(false);
       },
       error: (err) => {
-        this.toast.show(err?.error?.title ?? 'Failed to update company settings', 'danger');
+        this.toast.show(extractApiError(err, 'Failed to update company settings'), 'danger');
       },
     });
   }
 
-  protected deleteCompany(id: string): void {
-    if (!confirm('Are you sure you want to delete this company entry?')) {
-      return;
-    }
+  protected async deleteCompany(id: string): Promise<void> {
+    const ok = await this.confirmDialog.confirm({
+      title: 'Remove Company Entry',
+      message: 'Are you sure you want to delete this company entry?',
+      confirmText: 'Delete',
+      tone: 'danger',
+    });
+    if (!ok) return;
     this.api.deleteCompany(id).subscribe({
       next: () => {
         this.toast.show('Company entry removed');
         this.loadBackendData();
       },
       error: (err) => {
-        this.toast.show(err?.error?.title ?? 'Failed to delete company', 'danger');
+        this.toast.show(extractApiError(err, 'Failed to delete company'), 'danger');
       },
     });
   }
@@ -2988,15 +3290,16 @@ export class CompanyComponent implements OnInit, OnDestroy {
   protected openEditDepartment(d: DepartmentRow): void {
     this.editingDeptId.set(d.id);
     this.deptForm = { name: d.name, code: d.code, description: d.description || '' };
+    this.modalSnapshots['dept'] = JSON.stringify(this.deptForm);
     this.showDeptModal.set(true);
   }
 
   protected saveDepartment(): void {
-    if (!this.deptForm.name) {
+    const name = (this.deptForm.name || '').trim();
+    if (!name) {
       this.toast.show('Please enter department name', 'danger');
       return;
     }
-    const name = this.deptForm.name.trim();
     const code = (this.deptForm.code || name.slice(0, 3)).trim().toUpperCase();
     const description = this.deptForm.description?.trim() || null;
 
@@ -3006,10 +3309,11 @@ export class CompanyComponent implements OnInit, OnDestroy {
         next: () => {
           this.toast.show('Department updated successfully');
           this.loadBackendData();
+          delete this.modalSnapshots['dept'];
           this.showDeptModal.set(false);
         },
         error: (err) => {
-          this.toast.show(err?.error?.title ?? 'Failed to update department', 'danger');
+          this.toast.show(extractApiError(err, 'Failed to update department'), 'danger');
         },
       });
     } else {
@@ -3017,19 +3321,24 @@ export class CompanyComponent implements OnInit, OnDestroy {
         next: () => {
           this.toast.show('Department created successfully');
           this.loadBackendData();
+          delete this.modalSnapshots['dept'];
           this.showDeptModal.set(false);
         },
         error: (err) => {
-          this.toast.show(err?.error?.title ?? 'Failed to create department', 'danger');
+          this.toast.show(extractApiError(err, 'Failed to create department'), 'danger');
         },
       });
     }
   }
 
-  protected deleteDepartment(id: string): void {
-    if (!confirm('Are you sure you want to delete this department?')) {
-      return;
-    }
+  protected async deleteDepartment(id: string): Promise<void> {
+    const ok = await this.confirmDialog.confirm({
+      title: 'Delete Department',
+      message: 'Are you sure you want to delete this department?',
+      confirmText: 'Delete',
+      tone: 'danger',
+    });
+    if (!ok) return;
     if (id.startsWith('d-')) {
       this.departments.update((list) => list.filter((d) => d.id !== id));
       this.toast.show('Department removed');
@@ -3041,7 +3350,7 @@ export class CompanyComponent implements OnInit, OnDestroy {
         this.loadBackendData();
       },
       error: (err) => {
-        this.toast.show(err?.error?.title ?? 'Failed to delete department', 'danger');
+        this.toast.show(extractApiError(err, 'Failed to delete department'), 'danger');
       },
     });
   }
@@ -3054,19 +3363,29 @@ export class CompanyComponent implements OnInit, OnDestroy {
       department: ds.department || '',
       description: ds.description || '',
     };
+    this.modalSnapshots['desig'] = JSON.stringify(this.desigForm);
     this.showDesigModal.set(true);
   }
 
   protected saveDesignation(): void {
-    if (!this.desigForm.name) {
-      this.toast.show('Please enter designation name', 'danger');
+    const name = (this.desigForm.name || '').trim();
+    if (!name) {
+      this.toast.show('Please enter a valid designation name.', 'danger');
       return;
     }
-    const name = this.desigForm.name.trim();
+    if (name.length > 80) {
+      this.toast.show('Designation name must be 80 characters or fewer.', 'warning');
+      return;
+    }
+    const description = this.desigForm.description?.trim() || null;
+    if (description && description.length > 250) {
+      this.toast.show('Description must be 250 characters or fewer.', 'warning');
+      return;
+    }
+
     const grade = '';
     const dept = this.departments().find((d) => d.name === this.desigForm.department);
     const departmentId = dept?.id && !dept.id.startsWith('d-') ? dept.id : null;
-    const description = this.desigForm.description?.trim() || null;
 
     const editId = this.editingDesigId();
     const req$ = editId && !editId.startsWith('ds-')
@@ -3077,18 +3396,23 @@ export class CompanyComponent implements OnInit, OnDestroy {
       next: () => {
         this.toast.show(editId && !editId.startsWith('ds-') ? 'Designation updated successfully' : 'Designation created successfully');
         this.loadBackendData();
+        delete this.modalSnapshots['desig'];
         this.showDesigModal.set(false);
       },
       error: (err) => {
-        this.toast.show(err?.error?.title ?? 'Failed to save designation', 'danger');
+        this.toast.show(extractApiError(err, 'Failed to save designation'), 'danger');
       },
     });
   }
 
-  protected deleteDesignation(id: string): void {
-    if (!confirm('Are you sure you want to delete this designation?')) {
-      return;
-    }
+  protected async deleteDesignation(id: string): Promise<void> {
+    const ok = await this.confirmDialog.confirm({
+      title: 'Delete Designation',
+      message: 'Are you sure you want to delete this designation?',
+      confirmText: 'Delete',
+      tone: 'danger',
+    });
+    if (!ok) return;
     if (id.startsWith('ds-')) {
       this.designations.update((list) => list.filter((ds) => ds.id !== id));
       this.toast.show('Designation removed');
@@ -3100,36 +3424,42 @@ export class CompanyComponent implements OnInit, OnDestroy {
         this.loadBackendData();
       },
       error: (err) => {
-        this.toast.show(err?.error?.title ?? 'Failed to delete designation', 'danger');
+        this.toast.show(extractApiError(err, 'Failed to delete designation'), 'danger');
       },
     });
   }
 
   // Holiday Actions
+  protected onHolidayRangeChange(range: DateRangeValue): void {
+    this.holidayForm.date = range.fromDate;
+    this.holidayForm.endDate = range.toDate;
+  }
+
   protected openEditHoliday(h: HolidayRow): void {
     this.editingHolidayId.set(h.id);
     this.holidayForm = {
       name: h.name,
       date: h.date,
-      type: h.type,
-      holidayTemplateId: h.holidayTemplateId || '',
+      endDate: h.endDate || h.date,
       description: h.description || '',
     };
+    this.modalSnapshots['holiday'] = JSON.stringify(this.holidayForm);
     this.showHolidayModal.set(true);
   }
 
   protected saveHoliday(): void {
-    if (!this.holidayForm.name || !this.holidayForm.date) {
+    const name = (this.holidayForm.name || '').trim();
+    if (!name || !this.holidayForm.date) {
       this.toast.show('Please enter holiday name and date', 'danger');
       return;
     }
-    let type = this.holidayForm.type || 'National';
-    if (type === 'Public' || type === 'Company') type = 'National';
+    const endDate = this.holidayForm.endDate && this.holidayForm.endDate >= this.holidayForm.date
+      ? this.holidayForm.endDate
+      : this.holidayForm.date;
     const body = {
-      name: this.holidayForm.name.trim(),
+      name,
       date: this.holidayForm.date,
-      type,
-      holidayTemplateId: this.holidayForm.holidayTemplateId || null,
+      endDate: endDate > this.holidayForm.date ? endDate : null,
       description: this.holidayForm.description?.trim() || null,
     };
 
@@ -3142,18 +3472,23 @@ export class CompanyComponent implements OnInit, OnDestroy {
       next: () => {
         this.toast.show(editId && !editId.startsWith('h-') ? 'Holiday updated successfully' : 'Holiday created successfully');
         this.loadBackendData();
+        delete this.modalSnapshots['holiday'];
         this.showHolidayModal.set(false);
       },
       error: (err) => {
-        this.toast.show(err?.error?.title ?? 'Failed to save holiday', 'danger');
+        this.toast.show(extractApiError(err, 'Failed to save holiday'), 'danger');
       },
     });
   }
 
-  protected deleteHoliday(id: string): void {
-    if (!confirm('Are you sure you want to delete this holiday?')) {
-      return;
-    }
+  protected async deleteHoliday(id: string): Promise<void> {
+    const ok = await this.confirmDialog.confirm({
+      title: 'Delete Holiday',
+      message: 'Are you sure you want to delete this holiday?',
+      confirmText: 'Delete',
+      tone: 'danger',
+    });
+    if (!ok) return;
     if (id.startsWith('h-')) {
       this.holidays.update((list) => list.filter((h) => h.id !== id));
       this.toast.show('Holiday removed');
@@ -3165,7 +3500,7 @@ export class CompanyComponent implements OnInit, OnDestroy {
         this.loadBackendData();
       },
       error: (err) => {
-        this.toast.show(err?.error?.title ?? 'Failed to delete holiday', 'danger');
+        this.toast.show(extractApiError(err, 'Failed to delete holiday'), 'danger');
       },
     });
   }
@@ -3232,13 +3567,6 @@ export class CompanyComponent implements OnInit, OnDestroy {
       error: () => { },
     });
 
-    this.api.holidayTemplates().subscribe({
-      next: (list) => {
-        this.holidayTemplates.set(list || []);
-      },
-      error: () => { },
-    });
-
     this.api.holidays().subscribe({
       next: (list) => {
         this.holidays.set(
@@ -3247,10 +3575,8 @@ export class CompanyComponent implements OnInit, OnDestroy {
             srNo: i + 1,
             name: h.name,
             date: h.date,
+            endDate: h.endDate || null,
             dayLabel: h.dayLabel,
-            type: h.type,
-            holidayTemplateId: h.holidayTemplateId,
-            templateName: h.templateName,
             description: h.description,
             icon: h.icon,
           }))

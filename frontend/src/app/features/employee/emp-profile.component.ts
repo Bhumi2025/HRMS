@@ -245,16 +245,8 @@ import { ACCEPT_IMG_TYPES, validateImageFile } from '../../core/utils/file-valid
               <input class="form-control" [value]="bank().accountNo" (input)="patchBank('accountNo', $any($event.target).value)" />
             </div>
             <div class="form-group">
-              <label class="form-label">IBAN</label>
-              <input class="form-control" [value]="bank().iban" (input)="patchBank('iban', $any($event.target).value)" />
-            </div>
-            <div class="form-group">
               <label class="form-label">IFSC Code</label>
               <input class="form-control" [value]="bank().ifsc" (input)="patchBank('ifsc', $any($event.target).value)" />
-            </div>
-            <div class="form-group">
-              <label class="form-label">Swift Code</label>
-              <input class="form-control" [value]="bank().swift" (input)="patchBank('swift', $any($event.target).value)" />
             </div>
             <div class="form-group">
               <label class="form-label">Currency</label>
@@ -263,10 +255,6 @@ import { ACCEPT_IMG_TYPES, validateImageFile } from '../../core/utils/file-valid
             <div class="form-group">
               <label class="form-label">Payment Mode</label>
               <app-key-select groupCode="PAYMENT_MODE" [value]="bank().paymentMode" (valueChange)="patchBank('paymentMode', $event)" width="100%" />
-            </div>
-            <div class="form-group">
-              <label class="form-label">WPS ID</label>
-              <input class="form-control" [value]="bank().wpsId" (input)="patchBank('wpsId', $any($event.target).value)" />
             </div>
           </div>
         </div>
@@ -376,7 +364,7 @@ import { ACCEPT_IMG_TYPES, validateImageFile } from '../../core/utils/file-valid
         width: 100%;
         padding-left: 36px !important;
         padding-right: 38px !important;
-        background: #f8fafc;
+        background: var(--surface-2);
         border: 1px solid var(--border);
         border-radius: 12px;
         font-size: 14px;
@@ -384,9 +372,9 @@ import { ACCEPT_IMG_TYPES, validateImageFile } from '../../core/utils/file-valid
         transition: var(--t);
       }
       .profile-pwd-input:focus {
-        background: #fff;
-        border-color: #2563eb;
-        box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.12);
+        background: var(--surface);
+        border-color: var(--p);
+        box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.14);
       }
       .profile-pwd-toggle {
         position: absolute;
@@ -597,12 +585,9 @@ export class EmpProfileComponent implements OnInit {
           bankName: employee.bankName || 'Emirates NBD',
           accountName: employee.accountName || employee.fullName || '',
           accountNo: employee.accountNumber ?? '',
-          iban: employee.iban ?? '',
           ifsc: employee.ifscCode ?? '',
-          swift: employee.swiftCode ?? '',
           currency: employee.currency || 'AED',
           paymentMode: employee.paymentMode || 'Bank Transfer',
-          wpsId: employee.wpsId ?? '',
         });
       },
       error: () => {
@@ -707,11 +692,8 @@ export class EmpProfileComponent implements OnInit {
         bankName: bank.bankName || detail.bankName || 'Emirates NBD',
         accountName: bank.accountName || detail.accountName || `${firstName} ${lastName}`.trim() || detail.fullName,
         accountNumber: bank.accountNo || detail.accountNumber,
-        iban: bank.iban || detail.iban,
-        ifscCode: bank.ifsc || detail.ifscCode,
-        swiftCode: bank.swift || detail.swiftCode,
+        ifscCode: bank.ifsc.trim(),
         paymentMode: normalizePaymentMode(bank.paymentMode || detail.paymentMode),
-        wpsId: bank.wpsId || detail.wpsId,
         passportNumber: identity.passportNo || detail.passportNumber,
         passportExpiry: this.toIso(identity.passportExp) ?? (detail.passportExpiry ? this.toIso(detail.passportExpiry) : null),
         visaNumber: identity.visaNo || detail.visaNumber,
@@ -807,12 +789,9 @@ export class EmpProfileComponent implements OnInit {
     bankName: 'Emirates NBD',
     accountName: '',
     accountNo: '',
-    iban: '',
     ifsc: '',
-    swift: '',
     currency: 'INR',
     paymentMode: 'Bank Transfer',
-    wpsId: '',
   });
 
   protected readonly grossMonthlySalary = computed<string>(() => {
@@ -898,7 +877,7 @@ export class EmpProfileComponent implements OnInit {
     this.identity.update((i) => ({ ...i, [key]: value }));
   }
 
-  protected patchBank(key: 'bankName' | 'accountName' | 'accountNo' | 'iban' | 'ifsc' | 'swift' | 'currency' | 'paymentMode' | 'wpsId', value: string): void {
+  protected patchBank(key: 'bankName' | 'accountName' | 'accountNo' | 'ifsc' | 'currency' | 'paymentMode', value: string): void {
     this.bank.update((b) => ({ ...b, [key]: value }));
   }
 }

@@ -51,9 +51,17 @@ public class Repository<TEntity> : IRepository<TEntity> where TEntity : BaseEnti
         }
     }
 
-    public void Remove(TEntity entity) => Set.Remove(entity);
+    public void Remove(TEntity entity)
+    {
+        var local = Set.Local.FirstOrDefault(e => e.Id == entity.Id);
+        Set.Remove(local ?? entity);
+    }
 
-    public void RemoveRange(IEnumerable<TEntity> entities) => Set.RemoveRange(entities);
+    public void RemoveRange(IEnumerable<TEntity> entities)
+    {
+        var resolved = entities.Select(entity => Set.Local.FirstOrDefault(e => e.Id == entity.Id) ?? entity).ToList();
+        Set.RemoveRange(resolved);
+    }
 
     public async Task<bool> ExistsAsync(Guid id, CancellationToken ct = default) =>
         await Set.AnyAsync(e => e.Id == id, ct);

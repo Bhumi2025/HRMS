@@ -12,7 +12,7 @@
 @if (activationUrl(); as url) {
   <div class="alert alert-warning" style="display: flex; flex-direction: column; gap: 8px; margin-bottom: 20px;">
     <div style="display: flex; justify-content: space-between; align-items: center; gap: 12px;">
-      <strong>Activation link (share with the company admin — email delivery is disabled in this environment)</strong>
+      <strong>Password Reset / Activation link (also emailed to administrator)</strong>
       <button class="btn btn-ghost btn-sm" (click)="dismissLink()"><span [appIcon]="'x'"></span></button>
     </div>
     <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
@@ -170,19 +170,19 @@
         @if (saving()) {
           <div style="margin-top: 14px; padding: 14px 16px; background: rgba(37,99,235,0.06); border: 1px solid rgba(37,99,235,0.25); border-radius: 8px;">
             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
-              <span style="font-size: 13px; font-weight: 600; color: #1e40af; display: flex; align-items: center; gap: 8px;">
-                <span class="spinner-border" style="width: 14px; height: 14px; border: 2px solid #2563eb; border-top-color: transparent; border-radius: 50%; display: inline-block; animation: spin-progress 0.8s linear infinite;"></span>
+              <span style="font-size: 13px; font-weight: 600; color: var(--info-text); display: flex; align-items: center; gap: 8px;">
+                <span class="spinner-border" style="width: 14px; height: 14px; border: 2px solid var(--p); border-top-color: transparent; border-radius: 50%; display: inline-block; animation: spin-progress 0.8s linear infinite;"></span>
                 {{ creationStage() }}
               </span>
-              <span style="font-size: 13px; font-weight: 700; color: #2563eb;">{{ creationProgress() }}%</span>
+              <span style="font-size: 13px; font-weight: 700; color: var(--p);">{{ creationProgress() }}%</span>
             </div>
-            <div style="width: 100%; height: 8px; background: #e2e8f0; border-radius: 4px; overflow: hidden; position: relative;">
+            <div style="width: 100%; height: 8px; background: var(--surface-3); border-radius: 4px; overflow: hidden; position: relative;">
               <div style="height: 100%; background: linear-gradient(90deg, #2563eb, #3b82f6, #6366f1); border-radius: 4px; transition: width 0.35s ease-in-out; position: relative; overflow: hidden;"
                    [style.width.%]="creationProgress()">
                 <div style="position: absolute; top: 0; left: 0; right: 0; bottom: 0; background-image: linear-gradient(45deg, rgba(255, 255, 255, 0.3) 25%, transparent 25%, transparent 50%, rgba(255, 255, 255, 0.3) 50%, rgba(255, 255, 255, 0.3) 75%, transparent 75%, transparent); background-size: 18px 18px; animation: progress-stripes 1s linear infinite;"></div>
               </div>
             </div>
-            <div style="font-size: 11.5px; color: #64748b; margin-top: 6px; display: flex; justify-content: space-between;">
+            <div style="font-size: 11.5px; color: var(--muted); margin-top: 6px; display: flex; justify-content: space-between;">
               <span>Creating tenant database & executing migrations</span>
               <span>~3–4 seconds</span>
             </div>
@@ -270,13 +270,20 @@
           <label class="form-label">Administrator Name <span style="color: var(--danger)">*</span></label>
           <input class="form-control" type="text" [(ngModel)]="editForm.adminFullName" placeholder="Full name" />
         </div>
+        <div class="form-group">
+          <label class="form-label">Administrator Login Email <span style="color: var(--danger)">*</span></label>
+          <input class="form-control" type="email" [(ngModel)]="editForm.adminEmail" placeholder="admin@company.com" />
+          <div style="font-size: 11px; color: var(--muted); margin-top: 4px;">
+            Used to sign in as company admin. Changing this email sends a password reset link to the new address.
+          </div>
+        </div>
         <div class="grid-2">
           <div class="form-group">
             <label class="form-label">Contact Name</label>
             <input class="form-control" type="text" [(ngModel)]="editForm.contactName" />
           </div>
           <div class="form-group">
-            <label class="form-label">Contact Email</label>
+            <label class="form-label">Contact Email (Correspondence)</label>
             <input class="form-control" type="email" [(ngModel)]="editForm.contactEmail" />
           </div>
         </div>

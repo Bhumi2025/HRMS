@@ -342,3 +342,37 @@ public sealed class SupportRequestConfiguration : IEntityTypeConfiguration<Suppo
             .OnDelete(DeleteBehavior.Cascade);
     }
 }
+
+public sealed class LeaveBalanceAdjustmentConfiguration : IEntityTypeConfiguration<LeaveBalanceAdjustment>
+{
+    public void Configure(EntityTypeBuilder<LeaveBalanceAdjustment> builder)
+    {
+        builder.ToTable("LeaveBalanceAdjustments");
+        builder.Property(a => a.Reason).HasMaxLength(500).IsRequired();
+
+        builder.HasOne(a => a.Employee)
+            .WithMany()
+            .HasForeignKey(a => a.EmployeeId)
+            .OnDelete(DeleteBehavior.Cascade);
+
+        builder.HasOne(a => a.LeaveType)
+            .WithMany()
+            .HasForeignKey(a => a.LeaveTypeId)
+            .OnDelete(DeleteBehavior.Restrict);
+
+        builder.HasIndex(a => new { a.EmployeeId, a.LeaveTypeId, a.Year });
+    }
+}
+
+public sealed class PayrollGroupConfiguration : IEntityTypeConfiguration<PayrollGroup>
+{
+    public void Configure(EntityTypeBuilder<PayrollGroup> builder)
+    {
+        builder.ToTable("PayrollGroups");
+        builder.Property(g => g.Name).HasMaxLength(100).IsRequired();
+        builder.Property(g => g.Code).HasMaxLength(30).IsRequired();
+        builder.Property(g => g.Description).HasMaxLength(300);
+        builder.Property(g => g.DeductionPercent).HasPrecision(5, 2);
+        builder.Property(g => g.PayFrequency).HasMaxLength(30).IsRequired();
+    }
+}

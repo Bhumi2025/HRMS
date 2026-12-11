@@ -7,18 +7,28 @@ export interface DropdownCoords {
   maxHeight: number;
 }
 
+export interface DropdownPositionOptions {
+  minWidth?: number;
+  maxHeight?: number;
+}
+
 /**
  * Computes viewport-relative coordinates for a fixed-position dropdown menu,
- * always opening downward below the trigger element.
+ * always opening downward below the trigger element with a bounded scrollable height.
  */
-export function computeDropdownCoords(anchor: HTMLElement): DropdownCoords {
+export function computeDropdownCoords(
+  anchor: HTMLElement,
+  opts?: DropdownPositionOptions,
+): DropdownCoords {
   const rect = anchor.getBoundingClientRect();
-  const spaceBelow = Math.max(0, window.innerHeight - rect.bottom - 8);
+  const spaceBelow = Math.max(0, window.innerHeight - rect.bottom - 10);
+  const cap = opts?.maxHeight ?? 230;
+  const minW = opts?.minWidth ?? 90;
 
-  const width = Math.max(120, Math.round(rect.width));
+  const width = Math.max(minW, Math.round(rect.width));
   const left = Math.max(8, Math.min(Math.round(rect.left), window.innerWidth - width - 8));
 
-  const maxHeight = Math.max(100, Math.min(280, Math.floor(spaceBelow)));
+  const maxHeight = Math.max(84, Math.min(cap, Math.floor(spaceBelow)));
   const topPx = Math.max(8, Math.round(rect.bottom + 4));
 
   return {
@@ -29,6 +39,25 @@ export function computeDropdownCoords(anchor: HTMLElement): DropdownCoords {
     width,
     maxHeight,
   };
+}
+
+export const DROPDOWN_OPEN_EVENT = 'hrms-dropdown-open';
+
+/** Notifies sibling dropdowns to close and scrolls the active item cleanly into view. */
+export function activateOpenedDropdownMenu(menu: HTMLElement | undefined): void {
+  if (!menu || typeof document === 'undefined') return;
+  document.dispatchEvent(new CustomEvent(DROPDOWN_OPEN_EVENT, { detail: menu }));
+  requestAnimationFrame(() => {
+    const active = menu.querySelector('.csel-active') as HTMLElement | null;
+    if (active) {
+      active.scrollIntoView({ block: 'nearest' });
+    }
+    const mRect = menu.getBoundingClientRect();
+    if (mRect.width > 0 && mRect.right > window.innerWidth - 8) {
+      const clampedLeft = Math.max(8, Math.round(window.innerWidth - mRect.width - 8));
+      menu.style.left = `${clampedLeft}px`;
+    }
+  });
 }
 
 /**

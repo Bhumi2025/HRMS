@@ -8,19 +8,26 @@
   --p-mid: #dbeafe;
   --bg: #f5f7fa;
   --surface: #ffffff;
-  --surface-2: #eceff4;
+  --card: #ffffff;
+  --surface-2: #f8fafc;
+  --surface-3: #f1f5f9;
   --border: rgba(17, 24, 39, 0.09);
   --border-strong: rgba(17, 24, 39, 0.16);
-  --text: #111827;
-  --text-2: #4b5565;
-  --muted: #6b7487;
-  --light: #8c95a6;
+  --text: #0f172a;
+  --text-2: #334155;
+  --muted: #64748b;
+  --light: #94a3b8;
   --success: #16a34a;
   --warning: #d97706;
   --danger: #dc2626;
   --success-soft: #ecfdf5;
+  --success-text: #15803d;
   --warning-soft: #fffbeb;
+  --warning-text: #b45309;
   --danger-soft: #fef2f2;
+  --danger-text: #b91c1c;
+  --info-soft: #eff6ff;
+  --info-text: #1d4ed8;
   --sidebar-w: 108px;
   --header-h: 56px;
   --r: 12px;
@@ -30,35 +37,45 @@
   --shadow-md: 0 8px 24px rgba(15, 23, 42, 0.07);
   --ease: cubic-bezier(0.22, 1, 0.36, 1);
   --t: 0.16s cubic-bezier(0.22, 1, 0.36, 1);
+  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font-display: 'Plus Jakarta Sans', 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
 /* ── Dark Mode Variables ── */
 [data-theme="dark"] {
+  color-scheme: dark;
   --p: #3b82f6;
   --p-dark: #2563eb;
-  --p-soft: rgba(59, 130, 246, 0.12);
-  --p-blue-soft: rgba(59, 130, 246, 0.15);
-  --purple-soft: rgba(59, 130, 246, 0.12);
-  --purple: #3b82f6;
-  --p-mid: rgba(59, 130, 246, 0.2);
-  --bg: #0b0d14;
-  --surface: #11141c;
-  --surface-2: #1a1e28;
-  --border: rgba(238, 240, 245, 0.09);
-  --border-strong: rgba(238, 240, 245, 0.16);
-  --text: #eef0f5;
-  --text-2: #a3a9b8;
-  --muted: #7a8296;
-  --light: #646d82;
-  --success: #4cc38a;
-  --warning: #f59e0b;
-  --danger: #e5484d;
-  --success-soft: rgba(76, 195, 138, 0.12);
-  --warning-soft: rgba(245, 158, 11, 0.12);
-  --danger-soft: rgba(229, 72, 77, 0.12);
-  --shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
-  --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.45);
+  --p-soft: rgba(59, 130, 246, 0.14);
+  --p-blue-soft: rgba(59, 130, 246, 0.18);
+  --purple-soft: rgba(59, 130, 246, 0.14);
+  --purple: #60a5fa;
+  --p-mid: rgba(59, 130, 246, 0.25);
+  --bg: #0b1120;
+  --surface: #111827;
+  --card: #111827;
+  --surface-2: #1e293b;
+  --surface-3: #273549;
+  --border: rgba(148, 163, 184, 0.16);
+  --border-strong: rgba(148, 163, 184, 0.28);
+  --text: #f1f5f9;
+  --text-2: #cbd5e1;
+  --muted: #94a3b8;
+  --light: #64748b;
+  --success: #34d399;
+  --warning: #fbbf24;
+  --danger: #f87171;
+  --success-soft: rgba(16, 185, 129, 0.14);
+  --success-text: #6ee7b7;
+  --warning-soft: rgba(245, 158, 11, 0.14);
+  --warning-text: #fcd34d;
+  --danger-soft: rgba(239, 68, 68, 0.15);
+  --danger-text: #fca5a5;
+  --info-soft: rgba(59, 130, 246, 0.16);
+  --info-text: #93c5fd;
+  --shadow: 0 1px 3px rgba(0, 0, 0, 0.45);
+  --shadow-md: 0 10px 30px rgba(0, 0, 0, 0.55);
 }
 
 /* ── Dark: fix badge text colors (not covered by vars) ── */
@@ -98,15 +115,54 @@
 }
 
 /* ── Dark: all inputs, selects, textareas ── */
-[data-theme="dark"] input,
+[data-theme="dark"] input:not([type="checkbox"]):not([type="radio"]):not([type="color"]),
 [data-theme="dark"] select,
 [data-theme="dark"] textarea,
 [data-theme="dark"] .form-control,
 [data-theme="dark"] .form-select {
-  background: var(--bg) !important;
+  background: var(--surface-2) !important;
   color: var(--text) !important;
   border-color: var(--border) !important;
   color-scheme: dark;
+}
+[data-theme="dark"] .cb:not(:checked) {
+  background: var(--surface-2);
+  border-color: var(--border-strong);
+}
+[data-theme="dark"] select option {
+  background: var(--surface);
+  color: var(--text);
+}
+[data-theme="dark"] .modal,
+[data-theme="dark"] .modal-header,
+[data-theme="dark"] .modal-body,
+[data-theme="dark"] .modal-footer,
+[data-theme="dark"] .confirm-card {
+  background: var(--surface);
+  color: var(--text);
+  border-color: var(--border);
+}
+[data-theme="dark"] thead th {
+  background: var(--surface-2) !important;
+  color: var(--text-2);
+  border-color: var(--border);
+}
+[data-theme="dark"] .btn-outline,
+[data-theme="dark"] .btn-secondary {
+  background: var(--surface-2);
+  color: var(--text);
+  border-color: var(--border-strong);
+}
+[data-theme="dark"] .btn-outline:hover,
+[data-theme="dark"] .btn-secondary:hover {
+  background: var(--surface-3);
+  border-color: var(--p);
+  color: var(--text);
+}
+[data-theme="dark"] .btn-outline-danger {
+  background: rgba(239, 68, 68, 0.12);
+  color: #fca5a5;
+  border-color: rgba(248, 113, 113, 0.35);
 }
 [data-theme="dark"] input::placeholder,
 [data-theme="dark"] textarea::placeholder {
@@ -434,22 +490,115 @@
   color: #fda4af;
 }
 
-/* ── Smooth theme transition ── */
+/* ── Circular Radial View Transition + Rays Overlay ── */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+::view-transition-old(root) {
+  z-index: 1;
+}
+::view-transition-new(root) {
+  z-index: 2147483645;
+}
+
+.theme-celestial-burst {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 2147483647;
+  overflow: hidden;
+  animation: celestialFade 0.9s var(--ease) forwards;
+}
+
+.theme-celestial-burst.to-light::before {
+  content: '';
+  position: absolute;
+  left: var(--tx, 92vw);
+  top: var(--ty, 28px);
+  width: 240vmax;
+  height: 240vmax;
+  transform: translate(-50%, -50%) scale(0.18);
+  border-radius: 50%;
+  background:
+    repeating-conic-gradient(
+      from -18deg,
+      rgba(251, 191, 36, 0.22) 0deg 8deg,
+      transparent 8deg 24deg
+    ),
+    radial-gradient(circle, rgba(254, 240, 138, 0.45) 0%, rgba(251, 191, 36, 0.14) 20%, transparent 54%);
+  animation: raysExpand 0.9s var(--ease) forwards;
+}
+
+.theme-celestial-burst.to-dark::before {
+  content: '';
+  position: absolute;
+  left: var(--tx, 92vw);
+  top: var(--ty, 28px);
+  width: 240vmax;
+  height: 240vmax;
+  transform: translate(-50%, -50%) scale(0.18);
+  border-radius: 50%;
+  background:
+    repeating-conic-gradient(
+      from 10deg,
+      rgba(148, 163, 184, 0.14) 0deg 2deg,
+      transparent 2deg 28deg
+    ),
+    radial-gradient(circle, rgba(203, 213, 225, 0.30) 0%, rgba(96, 165, 250, 0.12) 18%, transparent 50%);
+  animation: raysExpand 0.9s var(--ease) forwards;
+}
+
+.theme-celestial-burst.to-dark::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background-image:
+    radial-gradient(1.5px 1.5px at 62% 22%, rgba(241, 245, 249, 0.85), transparent),
+    radial-gradient(2px 2px at 86% 42%, rgba(226, 232, 240, 0.8), transparent),
+    radial-gradient(1.5px 1.5px at 34% 72%, rgba(226, 232, 240, 0.75), transparent),
+    radial-gradient(2px 2px at 41% 86%, rgba(241, 245, 249, 0.85), transparent),
+    radial-gradient(2px 2px at 87% 83%, rgba(226, 232, 240, 0.8), transparent),
+    radial-gradient(1.5px 1.5px at 18% 35%, rgba(226, 232, 240, 0.7), transparent),
+    radial-gradient(1.5px 1.5px at 74% 64%, rgba(226, 232, 240, 0.65), transparent),
+    radial-gradient(1.5px 1.5px at 26% 16%, rgba(241, 245, 249, 0.7), transparent);
+  animation: starsTwinkle 0.9s var(--ease) forwards;
+}
+
+@keyframes raysExpand {
+  0% { opacity: 0.95; transform: translate(-50%, -50%) scale(0.12) rotate(0deg); }
+  55% { opacity: 0.85; }
+  100% { opacity: 0; transform: translate(-50%, -50%) scale(1.05) rotate(12deg); }
+}
+
+@keyframes starsTwinkle {
+  0% { opacity: 0; transform: scale(0.88); }
+  30% { opacity: 0.9; transform: scale(1); }
+  100% { opacity: 0; transform: scale(1.06); }
+}
+
+@keyframes celestialFade {
+  0%, 75% { opacity: 1; }
+  100% { opacity: 0; }
+}
+
+/* ── Smooth fallback theme transition ── */
 html {
   transition:
-    background 0.1s ease,
-    color 0.1s ease;
+    background 0.22s var(--ease),
+    color 0.22s var(--ease);
 }
 html.theme-transitioning,
 html.theme-transitioning *,
 html.theme-transitioning *::before,
 html.theme-transitioning *::after {
   transition:
-    background-color 0.1s ease,
-    border-color 0.1s ease,
-    color 0.1s ease,
-    box-shadow 0.1s ease,
-    fill 0.1s ease !important;
+    background-color 0.22s var(--ease),
+    border-color 0.22s var(--ease),
+    color 0.22s var(--ease),
+    box-shadow 0.22s var(--ease),
+    fill 0.22s var(--ease) !important;
 }
 
 *,
@@ -465,15 +614,23 @@ html {
   overflow-x: clip;
 }
 body {
-  font-family: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-family: var(--font-sans);
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
   background: var(--bg);
   color: var(--text);
   min-height: 100vh;
   font-size: 14px;
-  line-height: 1.45;
+  line-height: 1.48;
   overflow-x: clip;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+}
+h1, h2, h3, h4, .card-title, .kpi-value, .kn-val, .modal-header {
+  font-family: var(--font-display);
+  letter-spacing: -0.015em;
+}
+.kpi-value, .kn-val, td, .t-value {
+  font-variant-numeric: tabular-nums;
 }
 a {
   text-decoration: none;

@@ -18,20 +18,20 @@ import { ToastService } from '../../core/services/toast.service';
   styles: [
     `
       .sp-meta {
-        background: #f8fafc;
-        border: 1px solid #e2e8f0;
+        background: var(--surface-2);
+        border: 1px solid var(--border);
         border-radius: 12px;
         padding: 12px 14px;
         margin-bottom: 22px;
         text-align: left;
         font-size: 12.5px;
-        color: #475569;
+        color: var(--muted);
         display: flex;
         flex-direction: column;
         gap: 4px;
       }
       .sp-meta strong {
-        color: #1e293b;
+        color: var(--text);
       }
       .sp-iw {
         position: relative;

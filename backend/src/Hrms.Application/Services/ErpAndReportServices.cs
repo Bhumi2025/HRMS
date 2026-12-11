@@ -117,7 +117,8 @@ public sealed class ReportService : IReportService
     public async Task<IReadOnlyList<AttendanceReportRowDto>> AttendanceAsync(
         int? year,
         int? month,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        Guid? employeeId = null)
     {
         var now = DateTime.UtcNow;
         var targetYear = year ?? now.Year;
@@ -125,11 +126,15 @@ public sealed class ReportService : IReportService
         var from = new DateOnly(targetYear, targetMonth, 1);
         var to = from.AddMonths(1);
 
-        // One GROUP BY instead of loading every record and re-scanning per employee.
-        var employees = await _uow.Employees.ListWithDepartmentAsync(ct);
+        var employees = (await _uow.Employees.ListWithDepartmentAsync(ct))
+            .Where(e => e.Status != EmploymentStatus.Terminated && e.Status != EmploymentStatus.Resigned)
+            .Where(e => !employeeId.HasValue || e.Id == employeeId.Value)
+            .OrderBy(e => e.EmployeeCode)
+            .ToList();
+
         var stats = await _uow.Attendance.ToListAsync(
             _uow.Attendance.Query()
-                .Where(a => a.Date >= from && a.Date < to)
+                .Where(a => a.Date >= from && a.Date < to && (!employeeId.HasValue || a.EmployeeId == employeeId.Value))
                 .GroupBy(a => a.EmployeeId)
                 .Select(g => new
                 {
@@ -139,7 +144,7 @@ public sealed class ReportService : IReportService
                     Absent = g.Sum(r => r.Status == AttendanceStatus.Absent ? 1 : 0),
                     Late = g.Sum(r => r.Status == AttendanceStatus.Late ? 1 : 0),
                     TotalHours = g.Sum(r => r.WorkHours),
-                    RecordCount = g.Count(),
+                    RecordCount = g.Count(r => r.WorkHours > 0 || r.CheckIn != null),
                 }),
             ct);
 
@@ -151,11 +156,13 @@ public sealed class ReportService : IReportService
             var present = s?.Present ?? 0;
             var absent = s?.Absent ?? 0;
             var late = s?.Late ?? 0;
+            var totalHours = Math.Round(s?.TotalHours ?? 0m, 2);
             var averageHours = s is null || s.RecordCount == 0 ? 0m : Math.Round(s.TotalHours / s.RecordCount, 1);
 
             var counted = present + absent;
             var percentage = counted == 0 ? 0m : (decimal)present / counted * 100;
-            var rating = percentage >= 95 ? "Excellent"
+            var rating = counted == 0 ? "—"
+                : percentage >= 95 ? "Excellent"
                 : percentage >= 85 ? "Good"
                 : percentage >= 75 ? "Average"
                 : "Poor";
@@ -167,49 +174,79 @@ public sealed class ReportService : IReportService
                 absent,
                 late,
                 averageHours,
-                rating);
+                rating,
+                totalHours,
+                employee.EmployeeCode);
         }).ToList();
     }
 
-    public async Task<IReadOnlyList<LeaveReportRowDto>> LeaveAsync(CancellationToken ct = default)
+    public async Task<IReadOnlyList<LeaveReportRowDto>> LeaveAsync(
+        CancellationToken ct = default,
+        int? year = null,
+        Guid? employeeId = null)
     {
-        var year = DateTime.UtcNow.Year;
-        var from = new DateOnly(year, 1, 1);
-        var to = new DateOnly(year + 1, 1, 1);
+        var targetYear = year ?? DateTime.UtcNow.Year;
+        var jan1 = new DateOnly(targetYear, 1, 1);
+        var dec31 = new DateOnly(targetYear, 12, 31);
 
-        var employees = await _uow.Employees.ListWithDepartmentAsync(ct);
-        var types = await _uow.LeaveTypes.ToListAsync(_uow.LeaveTypes.Query(), ct);
+        var employees = (await _uow.Employees.ListWithDepartmentAsync(ct))
+            .Where(e => e.Status != EmploymentStatus.Terminated && e.Status != EmploymentStatus.Resigned)
+            .Where(e => !employeeId.HasValue || e.Id == employeeId.Value)
+            .OrderBy(e => e.EmployeeCode)
+            .ToList();
+        var types = await _uow.LeaveTypes.ToListAsync(_uow.LeaveTypes.Query().Where(t => t.IsActive), ct);
 
-        // Aggregate approved days per employee/type in SQL rather than loading every request.
-        var usage = await _uow.LeaveRequests.ToListAsync(
+        var requests = await _uow.LeaveRequests.ToListAsync(
             _uow.LeaveRequests.Query()
-                .Where(l => l.Status == LeaveStatus.Approved && l.FromDate >= from && l.FromDate < to)
-                .GroupBy(l => new { l.EmployeeId, l.LeaveTypeId })
-                .Select(g => new { g.Key.EmployeeId, g.Key.LeaveTypeId, Days = g.Sum(x => x.Days) }),
+                .Where(l => l.Status == LeaveStatus.Approved && l.FromDate <= dec31 && l.ToDate >= jan1 && (!employeeId.HasValue || l.EmployeeId == employeeId.Value)),
             ct);
 
-        var used = usage.ToDictionary(u => (u.EmployeeId, u.LeaveTypeId), u => u.Days);
+        var adjustments = await _uow.LeaveBalanceAdjustments.ToListAsync(
+            _uow.LeaveBalanceAdjustments.Query().Where(a => a.Year == targetYear && (!employeeId.HasValue || a.EmployeeId == employeeId.Value)),
+            ct);
 
-        int Used(Guid employeeId, string typeName)
+        var used = requests
+            .GroupBy(l => (l.EmployeeId, l.LeaveTypeId))
+            .ToDictionary(g => g.Key, g => g.Sum(r =>
+            {
+                var f = r.FromDate > jan1 ? r.FromDate : jan1;
+                var t = r.ToDate < dec31 ? r.ToDate : dec31;
+                var overlap = (t.DayNumber - f.DayNumber) + 1;
+                return Math.Min(r.Days, Math.Max(0, overlap));
+            }));
+
+        int Used(Guid empId, Guid typeId) => used.GetValueOrDefault((empId, typeId));
+
+        int UsedByName(Guid empId, string typeName)
         {
             var type = types.FirstOrDefault(t => t.Name.Equals(typeName, StringComparison.OrdinalIgnoreCase));
-            return type is null ? 0 : used.GetValueOrDefault((employeeId, type.Id));
+            return type is null ? 0 : Used(empId, type.Id);
         }
 
         var annual = types.FirstOrDefault(t => t.Name.Contains("Annual", StringComparison.OrdinalIgnoreCase));
+        var standardNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "Annual Leave", "Sick Leave", "Emergency Leave", "Unpaid Leave" };
+        var otherTypes = types.Where(t => !standardNames.Contains(t.Name) && (annual == null || t.Id != annual.Id)).ToList();
 
         return employees.Select(employee =>
         {
-            var annualUsed = Used(employee.Id, "Annual Leave");
-            var balance = annual is null ? 0 : Math.Max(0, annual.MaxDaysPerYear - annualUsed);
+            var annualUsed = annual is null ? UsedByName(employee.Id, "Annual Leave") : Used(employee.Id, annual.Id);
+            var annualAdj = annual is null ? 0 : adjustments.Where(a => a.EmployeeId == employee.Id && a.LeaveTypeId == annual.Id).Sum(a => a.Days);
+            var totalAllocated = annual is null ? 0 : Math.Max(0, annual.MaxDaysPerYear + annualAdj);
+            var balance = Math.Max(0, totalAllocated - annualUsed);
+            var otherUsed = otherTypes.Sum(t => Used(employee.Id, t.Id));
+            var totalAdj = adjustments.Where(a => a.EmployeeId == employee.Id).Sum(a => a.Days);
 
             return new LeaveReportRowDto(
                 $"{employee.FirstName} {employee.LastName}".Trim(),
                 annualUsed,
-                Used(employee.Id, "Sick Leave"),
-                Used(employee.Id, "Emergency Leave"),
-                Used(employee.Id, "Unpaid Leave"),
-                balance);
+                UsedByName(employee.Id, "Sick Leave"),
+                UsedByName(employee.Id, "Emergency Leave"),
+                UsedByName(employee.Id, "Unpaid Leave"),
+                balance,
+                otherUsed,
+                totalAllocated,
+                totalAdj,
+                employee.Department?.Name ?? "—");
         }).ToList();
     }
 
@@ -230,5 +267,189 @@ public sealed class ReportService : IReportService
                     a.Status.ToString());
             })
             .ToList();
+    }
+
+    public async Task<IReadOnlyList<DailyPunchReportRowDto>> DailyPunchesAsync(
+        DateOnly? date,
+        Guid? employeeId = null,
+        CancellationToken ct = default)
+    {
+        var settings = await _uow.CompanySettings.FirstOrDefaultAsync(
+            _uow.CompanySettings.Query().OrderBy(c => c.CreatedAtUtc), ct);
+        var tz = AttendanceService.ResolveTimeZone(!string.IsNullOrWhiteSpace(settings?.TimeZone) ? settings.TimeZone : "UTC");
+        var localToday = DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, tz));
+        var targetDate = date ?? localToday;
+
+        var dayStartUtc = TimeZoneInfo.ConvertTimeToUtc(targetDate.ToDateTime(TimeOnly.MinValue), tz);
+        var dayEndUtc = TimeZoneInfo.ConvertTimeToUtc(targetDate.AddDays(1).ToDateTime(TimeOnly.MinValue), tz);
+
+        var employees = (await _uow.Employees.ListWithDepartmentAsync(ct))
+            .Where(e => e.Status != EmploymentStatus.Terminated && e.Status != EmploymentStatus.Resigned)
+            .Where(e => !employeeId.HasValue || e.Id == employeeId.Value)
+            .OrderBy(e => e.EmployeeCode)
+            .ToList();
+
+        var records = (await _uow.Attendance.ListByDateAsync(targetDate, ct)).ToDictionary(r => r.EmployeeId);
+        var punches = (await _uow.Punches.ToListAsync(
+                _uow.Punches.Query().Where(p => p.PunchTime >= dayStartUtc && p.PunchTime < dayEndUtc),
+                ct))
+            .GroupBy(p => p.EmployeeId)
+            .ToDictionary(g => g.Key, g => g.OrderBy(x => x.PunchTime).ToList());
+
+        return employees.Select(emp =>
+        {
+            records.TryGetValue(emp.Id, out var rec);
+            punches.TryGetValue(emp.Id, out var empPunches);
+
+            var checkIn = rec?.CheckIn?.ToString("hh:mm tt");
+            var checkOut = rec?.CheckOut?.ToString("hh:mm tt");
+            if (empPunches != null && empPunches.Count > 0)
+            {
+                if (checkIn == null)
+                {
+                    var firstIn = empPunches.FirstOrDefault(p => p.PunchType == PunchType.ClockIn);
+                    if (firstIn != null) checkIn = TimeZoneInfo.ConvertTimeFromUtc(firstIn.PunchTime, tz).ToString("hh:mm tt");
+                }
+                if (checkOut == null)
+                {
+                    var lastOut = empPunches.LastOrDefault(p => p.PunchType == PunchType.ClockOut);
+                    if (lastOut != null) checkOut = TimeZoneInfo.ConvertTimeFromUtc(lastOut.PunchTime, tz).ToString("hh:mm tt");
+                }
+            }
+
+            var devices = empPunches == null || empPunches.Count == 0
+                ? "—"
+                : string.Join(", ", empPunches.Select(p => p.Device ?? "Web").Distinct());
+
+            var status = rec?.Status.ToString() ?? (empPunches?.Count > 0 ? "Present" : "No Punch");
+            return new DailyPunchReportRowDto(
+                targetDate,
+                $"{emp.FirstName} {emp.LastName}".Trim(),
+                emp.EmployeeCode,
+                emp.Department?.Name ?? "—",
+                checkIn,
+                checkOut,
+                rec?.BreakMinutes ?? 0,
+                rec?.WorkHours ?? 0m,
+                status,
+                empPunches?.Count ?? 0,
+                devices);
+        }).ToList();
+    }
+
+    public async Task<IReadOnlyList<MusterReportRowDto>> MusterSummaryAsync(
+        int? year,
+        int? month,
+        Guid? employeeId = null,
+        CancellationToken ct = default)
+    {
+        var now = DateTime.UtcNow;
+        var targetYear = year ?? now.Year;
+        var targetMonth = month ?? now.Month;
+        var first = new DateOnly(targetYear, targetMonth, 1);
+        var daysInMonth = DateTime.DaysInMonth(targetYear, targetMonth);
+        var last = new DateOnly(targetYear, targetMonth, daysInMonth);
+
+        var settings = await _uow.CompanySettings.FirstOrDefaultAsync(
+            _uow.CompanySettings.Query().OrderBy(c => c.CreatedAtUtc), ct);
+        var workingDaysPerWeek = settings?.WorkingDaysPerWeek ?? 5.0m;
+        var tz = AttendanceService.ResolveTimeZone(!string.IsNullOrWhiteSpace(settings?.TimeZone) ? settings.TimeZone : "UTC");
+        var localToday = DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, tz));
+
+        var employees = (await _uow.Employees.ListWithDepartmentAsync(ct))
+            .Where(e => e.Status != EmploymentStatus.Terminated && e.Status != EmploymentStatus.Resigned)
+            .Where(e => !employeeId.HasValue || e.Id == employeeId.Value)
+            .OrderBy(e => e.EmployeeCode)
+            .ToList();
+
+        var records = (await _uow.Attendance.ToListAsync(
+                _uow.Attendance.Query().Where(a => a.Date >= first && a.Date <= last),
+                ct))
+            .GroupBy(a => a.EmployeeId)
+            .ToDictionary(g => g.Key, g => g.ToDictionary(x => x.Date));
+
+        var leaves = (await _uow.LeaveRequests.ToListAsync(
+                _uow.LeaveRequests.Query().Where(l => l.Status == LeaveStatus.Approved && l.FromDate <= last && l.ToDate >= first),
+                ct))
+            .GroupBy(l => l.EmployeeId)
+            .ToDictionary(g => g.Key, g => g.ToList());
+
+        var holidayList = await _uow.Holidays.ToListAsync(
+                _uow.Holidays.Query().Where(h => h.Date <= last && (h.EndDate ?? h.Date) >= first),
+                ct);
+        var holidayDates = OrganizationService.ExpandHolidayDates(holidayList, first, last);
+
+        return employees.Select(emp =>
+        {
+            records.TryGetValue(emp.Id, out var empRecs);
+            leaves.TryGetValue(emp.Id, out var empLeaves);
+
+            int present = 0, late = 0, halfDay = 0, absent = 0, leave = 0, weekend = 0, holiday = 0;
+            decimal totalHours = 0m;
+
+            for (var d = 1; d <= daysInMonth; d++)
+            {
+                var date = first.AddDays(d - 1);
+                if (empRecs != null && empRecs.TryGetValue(date, out var rec))
+                {
+                    totalHours += rec.WorkHours;
+                    switch (rec.Status)
+                    {
+                        case AttendanceStatus.Present:
+                        case AttendanceStatus.Remote:
+                        case AttendanceStatus.LeftEarly:
+                            present++;
+                            break;
+                        case AttendanceStatus.Late:
+                            late++;
+                            break;
+                        case AttendanceStatus.HalfDay:
+                            halfDay++;
+                            break;
+                        case AttendanceStatus.OnLeave:
+                            leave++;
+                            break;
+                        case AttendanceStatus.Holiday:
+                            holiday++;
+                            break;
+                        case AttendanceStatus.Weekend:
+                            weekend++;
+                            break;
+                        default:
+                            absent++;
+                            break;
+                    }
+                }
+                else if (empLeaves != null && empLeaves.Any(l => l.FromDate <= date && l.ToDate >= date))
+                {
+                    leave++;
+                }
+                else if (holidayDates.Contains(date))
+                {
+                    holiday++;
+                }
+                else if (AttendanceService.IsEmployeeWeekOff(emp, date, workingDaysPerWeek))
+                {
+                    weekend++;
+                }
+                else if (date < localToday)
+                {
+                    absent++;
+                }
+            }
+
+            return new MusterReportRowDto(
+                $"{emp.FirstName} {emp.LastName}".Trim(),
+                emp.EmployeeCode,
+                emp.Department?.Name ?? "—",
+                present,
+                late,
+                halfDay,
+                absent,
+                leave,
+                weekend,
+                holiday,
+                Math.Round(totalHours, 2));
+        }).ToList();
     }
 }

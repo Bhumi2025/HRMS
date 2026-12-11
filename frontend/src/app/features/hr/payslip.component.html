@@ -7,9 +7,12 @@
       {{ selectedPayslip()?.department ?? employee()?.department ?? '—' }}
     </div>
     <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap">
-      <span style="display: inline-flex; align-items: center; gap: 6px; font-size: 0.8rem; font-weight: 600; color: #059669; background: rgba(5,150,105,.1); border: 1px solid rgba(5,150,105,.2); padding: 4px 10px; border-radius: 20px">
-        <span style="width: 6px; height: 6px; border-radius: 50%; background: #059669; display: inline-block"></span>
-        {{ selectedPayslip()?.status ?? 'Processed' }}
+      <span style="display: inline-flex; align-items: center; gap: 6px; font-size: 0.8rem; font-weight: 600; padding: 4px 10px; border-radius: 20px"
+        [style.color]="selectedPayslip() ? '#059669' : '#b45309'"
+        [style.background]="selectedPayslip() ? 'rgba(5,150,105,.1)' : 'rgba(245,158,11,.12)'"
+        [style.border]="selectedPayslip() ? '1px solid rgba(5,150,105,.2)' : '1px solid rgba(245,158,11,.3)'">
+        <span style="width: 6px; height: 6px; border-radius: 50%; display: inline-block" [style.background]="selectedPayslip() ? '#059669' : '#d97706'"></span>
+        {{ selectedPayslip()?.status ?? 'Not Finalized' }}
       </span>
       @if (selectedPayslip()) {
         <span style="font-size: 0.84rem; color: #9ca3af">Pay date: {{ selectedPayslip()?.payDate }}</span>
@@ -17,13 +20,13 @@
     </div>
   </div>
   <div class="payslip-hero-actions">
-    <button class="btn btn-outline btn-sm" style="display: flex; align-items: center; gap: 6px" (click)="print()">
+    <button class="btn btn-outline btn-sm" style="display: flex; align-items: center; gap: 6px" [disabled]="!selectedPayslip()" (click)="print()">
       <span [appIcon]="'print2'"></span> Print
     </button>
-    <button class="btn btn-outline btn-sm" style="display: flex; align-items: center; gap: 6px" (click)="ui.open('mailModal')">
+    <button class="btn btn-outline btn-sm" style="display: flex; align-items: center; gap: 6px" [disabled]="!selectedPayslip()" (click)="ui.open('mailModal')">
       <span [appIcon]="'mail'"></span> Send Payslip
     </button>
-    <button class="btn btn-primary btn-sm" style="display: flex; align-items: center; gap: 6px" (click)="downloadPdf()">
+    <button class="btn btn-primary btn-sm" style="display: flex; align-items: center; gap: 6px" [disabled]="!selectedPayslip()" (click)="downloadPdf()">
       <span [appIcon]="'download'"></span> Download PDF
     </button>
   </div>
@@ -104,7 +107,18 @@
   </div>
 </div>
 
+<!-- Empty Notice if no finalized payslip exists -->
+@if (!selectedPayslip()) {
+  <div class="card" style="max-width: 760px; margin: 0 auto 18px; padding: 36px 24px; text-align: center;">
+    <div style="font-size: 16px; font-weight: 700; color: var(--text); margin-bottom: 6px;">No Finalized Payslips Yet</div>
+    <div style="font-size: 13.5px; color: var(--muted);">
+      No monthly payroll has been finalized for this employee yet. Go to <strong>Payroll → Monthly Payroll</strong> and click <strong>Finalize Monthly Payroll</strong> first.
+    </div>
+  </div>
+}
+
 <!-- Payslip Document (Kautilyam Structure) -->
+@if (selectedPayslip()) {
 <div class="card print-doc payslip-card" #payslipDoc>
   <!-- Header Banner -->
   <div class="payslip-header-banner">
@@ -256,6 +270,7 @@
     </div>
   </div>
 </div>
+}
 
 <!-- Send Payslip Mail Modal -->
 <div class="modal-overlay" [class.open]="ui.isOpen('mailModal')" (click)="ui.onOverlayClick($event, 'mailModal')">

@@ -46,13 +46,11 @@ public sealed class EmployeesController : ControllerBase
         [FromQuery] Guid? excludeEmployeeId = null,
         CancellationToken ct = default)
     {
-        var available = await _employees.IsEmailAvailableAsync(email, excludeEmployeeId, ct);
+        var result = await _employees.CheckEmailAvailabilityAsync(email, excludeEmployeeId, ct);
         return Ok(new
         {
-            available,
-            message = available
-                ? null
-                : $"A user with email '{email.Trim().ToLowerInvariant()}' already exists in this company. Email ID must be unique."
+            available = result.Available,
+            message = result.Message
         });
     }
 
@@ -88,6 +86,12 @@ public sealed class EmployeesController : ControllerBase
         var created = await _employees.CreateAsync(request, ct);
         return CreatedAtAction(nameof(Get), new { id = created.Id }, created);
     }
+
+    [HttpPost("{id:guid}/resend-welcome")]
+    [Authorize(Policy = "HrAdmin")]
+    [ProducesResponseType(typeof(ResendWelcomeEmailResponse), StatusCodes.Status200OK)]
+    public async Task<ActionResult<ResendWelcomeEmailResponse>> ResendWelcomeEmail(Guid id, CancellationToken ct) =>
+        Ok(await _employees.ResendWelcomeEmailAsync(id, ct));
 
     [HttpPut("me")]
     [Authorize]

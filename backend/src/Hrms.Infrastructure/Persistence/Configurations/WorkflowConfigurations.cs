@@ -56,6 +56,7 @@ public sealed class RegularizationRequestConfiguration : IEntityTypeConfiguratio
     {
         builder.ToTable("RegularizationRequests");
         builder.Property(r => r.Reason).HasMaxLength(500).IsRequired();
+        builder.Property(r => r.DayType).HasMaxLength(32);
         builder.Property(r => r.Status).HasConversion<string>().HasMaxLength(20).IsRequired();
 
         builder.HasOne(r => r.Employee)

@@ -3,17 +3,20 @@ import { AfterViewInit, Component, ElementRef, OnInit, ViewChild, computed, inje
 import { ActivatedRoute } from '@angular/router';
 import { FormsModule } from '@angular/forms';
 import { ApiService } from '../../core/api/api.service';
-import { EmployeeListItem } from '../../core/api/api.models';
+import { EmployeeLeaveBalanceSummary, EmployeeListItem, HolidayDto, LeaveBalance } from '../../core/api/api.models';
 import { IconDirective } from '../../core/icons/icon.directive';
+import { ConfirmDialogService } from '../../core/services/confirm-dialog.service';
 import { PermissionService } from '../../core/services/permission.service';
 import { SessionService } from '../../core/services/session.service';
 import { ToastService } from '../../core/services/toast.service';
 import { UiService } from '../../core/services/ui.service';
 import { NotificationStateService } from '../../core/services/notification-state.service';
 import { ACCEPT_DOC_TYPES, validateDocumentFile } from '../../core/utils/file-validator';
+import { extractApiError } from '../../core/utils/validation.util';
 import { SelectComponent, SelectOption } from '../../shared/select.component';
 import { TablePaginationComponent, paginateSlice } from '../../shared/table-pagination.component';
 import { NoAutofillDirective } from '../../shared/no-autofill.directive';
+import { summarizeLeaveHolidays } from '../../shared/leave-holiday.util';
 
 interface LeaveRequest {
   apiId?: string;
@@ -70,7 +73,13 @@ interface LeaveType {
                       <span style="font-weight: 600; font-size: 13px">{{ lt.name }}</span>
                     </div>
                   </td>
-                  <td><span style="font-weight: 600">{{ lt.days }}</span> days</td>
+                  <td>
+                    @if (!lt.paid) {
+                      <span style="font-weight: 700; color: #059669;">No limit</span>
+                    } @else {
+                      <span style="font-weight: 600">{{ lt.days }}</span> days
+                    }
+                  </td>
                   <td><span class="badge" [class]="lt.paid ? 'badge-success' : 'badge-warning'">{{ lt.paid ? 'Paid' : 'Unpaid' }}</span></td>
                   <td style="font-size: 13px; color: var(--muted)">{{ lt.desc }}</td>
                   <td>
@@ -97,6 +106,89 @@ interface LeaveType {
           </table>
         </div>
         <app-table-pagination [total]="leaveTypes().length" [page]="typesPage()" (pageChange)="typesPage.set($event)" />
+      </div>
+
+      <!-- Employee Leave Balances & Adjustments -->
+      <div class="card" style="margin-bottom: 16px; overflow: visible; display: flex; flex-direction: column;">
+        <div class="card-header" style="overflow: visible; flex-wrap: wrap; gap: 8px;">
+          <div>
+            <div class="card-title">Leave Balances &amp; Adjustments</div>
+            <div style="font-size: 12px; color: var(--muted);">View employee leave quotas &amp; manually credit or deduct leave days.</div>
+          </div>
+          <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
+            <app-select
+              width="104px"
+              [options]="balanceYearSelectOptions()"
+              [value]="balanceYear()"
+              (valueChange)="balanceYear.set($event); loadLeaveBalances()"
+            />
+            <app-select [options]="balanceEmpOptions()" [value]="balanceFilterEmpId()" (valueChange)="balanceFilterEmpId.set($event); loadLeaveBalances()" width="210px" />
+            @if (perms.canEdit('Leave')) {
+              <button type="button" class="btn btn-primary btn-sm" (click)="openAdjustModal()">+ Adjust Balance</button>
+            }
+          </div>
+        </div>
+        <div class="table-wrap" style="overflow-x: auto;">
+          <table>
+            <thead>
+              <tr>
+                <th>Employee</th>
+                <th>Department</th>
+                <th>Leave Balances (Remaining / Total)</th>
+                <th style="text-align: right;">Action</th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (row of employeeBalances(); track row.employeeId) {
+                <tr>
+                  <td style="font-weight: 600;">
+                    {{ row.fullName }}
+                    <span style="font-size: 11px; color: var(--muted);">({{ row.employeeCode }})</span>
+                  </td>
+                  <td><span class="badge badge-info">{{ row.department }}</span></td>
+                  <td>
+                    <div style="display: flex; flex-wrap: wrap; gap: 6px;">
+                      @for (b of row.balances; track b.type) {
+                        @let isUnlim = !!b.isUnlimited || b.isPaid === false || b.type.toLowerCase().includes('unpaid');
+                        @let exhausted = !isUnlim && b.balance <= 0;
+                        <span
+                          class="badge"
+                          [style.background]="exhausted ? 'var(--danger-soft)' : 'var(--success-soft)'"
+                          [style.border]="exhausted ? '1px solid rgba(239, 68, 68, 0.35)' : '1px solid rgba(16, 185, 129, 0.35)'"
+                          [style.color]="exhausted ? 'var(--danger-text)' : 'var(--success-text)'"
+                          style="font-size: 11.5px; padding: 3px 8px;"
+                          [title]="isUnlim ? ('Unlimited (Salary deducted per day) | Used: ' + b.used) : ('Base: ' + (b.baseQuota ?? b.total) + ' | Adj: ' + (b.adjustments ?? 0) + ' | Used: ' + b.used)"
+                        >
+                          <span [style.background]="b.color" style="width: 7px; height: 7px; border-radius: 50%; display: inline-block; margin-right: 4px;"></span>
+                          {{ b.type }}:
+                          @if (isUnlim) {
+                            <strong>No limit</strong> ({{ b.used }} used)
+                          } @else {
+                            <strong>{{ b.balance }}</strong> / {{ b.total }}
+                            @if ((b.adjustments ?? 0) !== 0) {
+                              <span style="color: var(--p); font-weight: 700;">({{ (b.adjustments ?? 0) > 0 ? '+' + b.adjustments : b.adjustments }})</span>
+                            }
+                          }
+                        </span>
+                      }
+                    </div>
+                  </td>
+                  <td style="text-align: right;">
+                    @if (perms.canEdit('Leave')) {
+                      <button type="button" class="btn btn-outline btn-sm" (click)="openAdjustModal(row.employeeId)">Adjust</button>
+                    }
+                  </td>
+                </tr>
+              } @empty {
+                <tr>
+                  <td colspan="4" style="text-align: center; padding: 20px; color: var(--muted);">
+                    No employee leave balance records found.
+                  </td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
       </div>
     }
 
@@ -227,161 +319,203 @@ interface LeaveType {
     </div>
 
     <!-- View Modal -->
-    <div class="modal-overlay" [class.open]="ui.isOpen('leaveViewModal')" (click)="ui.onOverlayClick($event, 'leaveViewModal')">
-      <div class="modal" style="max-width: 600px; width: 100%">
-        <div class="modal-header">
-          <div>
-            <div class="card-title" style="font-size: 14px">{{ viewTarget()?.n }} — Leave Request</div>
-            <div class="card-subtitle">{{ viewTarget()?.t }} Leave - {{ viewTarget()?.d }} day(s)</div>
+    @if (ui.isOpen('leaveViewModal')) {
+      <div class="modal-overlay open" (click)="ui.onOverlayClick($event, 'leaveViewModal')">
+        <div class="modal" style="max-width: 600px; width: 100%" (click)="$event.stopPropagation()">
+          <div class="modal-header">
+            <div>
+              <div class="card-title" style="font-size: 14px">{{ viewTarget()?.n }} — Leave Request</div>
+              <div class="card-subtitle">{{ viewTarget()?.t }} Leave - {{ viewTarget()?.d }} day(s)</div>
+            </div>
+            <button class="btn btn-ghost btn-sm" (click)="ui.close('leaveViewModal')"><span [appIcon]="'x'"></span></button>
           </div>
-          <button class="btn btn-ghost btn-sm" (click)="ui.close('leaveViewModal')"><span [appIcon]="'x'"></span></button>
-        </div>
-        <div class="modal-body">
-          @if (viewTarget(); as r) {
-            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px">
-              @for (f of viewFields(r); track f[0]) {
-                <div style="background: var(--bg); border-radius: 8px; padding: 10px" [style.grid-column]="f[0].includes('Reason') ? '1 / -1' : 'auto'">
-                  <div style="font-size: 13px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; margin-bottom: 4px">
-                    {{ f[0] }}
+          <div class="modal-body">
+            @if (viewTarget(); as r) {
+              <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px">
+                @for (f of viewFields(r); track f[0]) {
+                  <div style="background: var(--bg); border-radius: 8px; padding: 10px" [style.grid-column]="f[0].includes('Reason') ? '1 / -1' : 'auto'">
+                    <div style="font-size: 13px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; margin-bottom: 4px">
+                      {{ f[0] }}
+                    </div>
+                    <div style="font-size: 13px; font-weight: 400; color: var(--text)">{{ f[1] }}</div>
                   </div>
-                  <div style="font-size: 13px; font-weight: 400; color: var(--text)">{{ f[1] }}</div>
+                }
+              </div>
+              <div style="margin-top: 12px; display: flex; align-items: center; justify-content: space-between; padding: 12px; background: var(--bg); border-radius: 8px">
+                <span style="font-size: 12px; font-weight: 600">Status</span>
+                <span class="badge" [class]="leaveClass(r.s)" style="font-size: 12px">{{ r.s }}</span>
+              </div>
+              @if (r.s === 'Pending' && (perms.canEdit('Leave') || perms.canEdit('Approvals'))) {
+                <div class="modal-footer" style="padding: 12px 0 0; border-top: 1px solid var(--border); margin-top: 12px">
+                  <button class="btn btn-success" (click)="action(r, 'Approved'); ui.close('leaveViewModal')">
+                    <span [appIcon]="'check'"></span> Approve
+                  </button>
+                  <button class="btn btn-danger" (click)="promptReject(r); ui.close('leaveViewModal')">
+                    <span [appIcon]="'x'"></span> Reject
+                  </button>
+                </div>
+              }
+            }
+          </div>
+        </div>
+      </div>
+    }
+
+    <!-- Reject Reason Modal -->
+    @if (ui.isOpen('leaveRejectModal')) {
+      <div class="modal-overlay open" (click)="ui.onOverlayClick($event, 'leaveRejectModal')">
+        <div class="modal" style="max-width: 480px; width: 100%" (click)="$event.stopPropagation()">
+          <div class="modal-header">
+            <div>
+              <div class="card-title" style="font-size: 14px; color: var(--danger)">Reject Leave Request</div>
+              <div class="card-subtitle">
+                {{ rejectTarget()?.n }} · {{ rejectTarget()?.t }} ({{ rejectTarget()?.d }} day{{ rejectTarget()?.d === 1 ? '' : 's' }})
+              </div>
+            </div>
+            <button class="btn btn-ghost btn-sm" (click)="ui.close('leaveRejectModal')"><span [appIcon]="'x'"></span></button>
+          </div>
+          <div class="modal-body">
+            <div style="background: var(--bg); border-radius: 8px; padding: 12px; margin-bottom: 14px; font-size: 13px">
+              <div style="display: flex; justify-content: space-between; margin-bottom: 4px">
+                <span style="color: var(--muted)">Dates:</span>
+                <span style="font-weight: 600">{{ rejectTarget()?.f }} – {{ rejectTarget()?.to }}</span>
+              </div>
+              <div style="display: flex; justify-content: space-between">
+                <span style="color: var(--muted)">Employee Reason:</span>
+                <span style="font-weight: 600">{{ rejectTarget()?.r }}</span>
+              </div>
+            </div>
+
+            <div class="form-group">
+              <label class="form-label">
+                Reason for Rejection <span style="color: var(--danger)">*</span>
+              </label>
+              <textarea
+                class="form-control"
+                [class.is-invalid]="!!rejectionReasonError()"
+                rows="3"
+                placeholder="State the mandatory reason for rejecting this leave request..."
+                [value]="rejectionReason()"
+                (input)="rejectionReason.set($any($event.target).value); rejectionReasonError.set('')"
+              ></textarea>
+              @if (rejectionReasonError()) {
+                <div style="font-size: 11px; color: var(--danger); margin-top: 4px; font-weight: 500">
+                  {{ rejectionReasonError() }}
+                </div>
+              }
+              <div style="font-size: 11px; color: var(--muted); margin-top: 4px">
+                This rejection reason will be saved in the database and visible to the employee.
+              </div>
+            </div>
+          </div>
+          <div class="modal-footer">
+            <button class="btn btn-outline" [disabled]="isRejecting()" (click)="ui.close('leaveRejectModal')">Cancel</button>
+            <button class="btn btn-danger" [disabled]="isRejecting()" (click)="confirmReject()">
+              {{ isRejecting() ? 'Rejecting...' : 'Confirm Rejection' }}
+            </button>
+          </div>
+        </div>
+      </div>
+    }
+
+    <!-- Leave Type Modal -->
+    @if (ui.isOpen('ltModal')) {
+      <div class="modal-overlay open" (click)="ui.onOverlayClick($event, 'ltModal')">
+        <div class="modal" style="max-width: 460px" (click)="$event.stopPropagation()">
+          <div class="modal-header">
+            <div style="font-size: 1.1rem; font-weight: 700">{{ typeForm().id ? 'Edit Leave Type' : 'Add Leave Type' }}</div>
+            <button class="btn btn-ghost btn-sm" (click)="ui.close('ltModal')"><span [appIcon]="'x'"></span></button>
+          </div>
+          <div class="modal-body" style="overflow: visible">
+            <div class="grid-2">
+              <div class="form-group" style="grid-column: 1/-1">
+                <label class="form-label">Leave Type Name <span style="color: var(--danger)">*</span></label>
+                <input class="form-control" placeholder="e.g. Casual Leave" [value]="typeForm().name" (input)="patchType('name', $any($event.target).value)" />
+              </div>
+              <div class="form-group">
+                <label class="form-label">Max Days / Year @if (typeForm().paid) { <span style="color: var(--danger)">*</span> }</label>
+                @if (typeForm().paid) {
+                  <input class="form-control" type="number" min="1" placeholder="e.g. 15" [value]="typeForm().days" (input)="patchTypeDays($any($event.target).value)" />
+                } @else {
+                  <input class="form-control" type="text" value="Unlimited (No limit)" readonly style="background: var(--success-soft); color: var(--success-text); font-weight: 600;" />
+                }
+              </div>
+              <div class="form-group" style="overflow: visible">
+                <label class="form-label">Paid Leave</label>
+                <app-select [options]="paidOptions" [value]="typeForm().paid ? 'yes' : 'no'" (valueChange)="patchTypePaid($event)" width="100%" />
+              </div>
+              <div class="form-group">
+                <label class="form-label">Color</label>
+                <input class="form-control" type="color" style="height: 38px; padding: 2px 6px; cursor: pointer" [value]="typeForm().color" (input)="patchType('color', $any($event.target).value)" />
+              </div>
+              <div class="form-group" style="grid-column: 1/-1">
+                <label class="form-label">Description</label>
+                <textarea class="form-control" rows="2" placeholder="Brief description..." [value]="typeForm().desc" (input)="patchType('desc', $any($event.target).value)"></textarea>
+              </div>
+            </div>
+          </div>
+          <div class="modal-footer">
+            <button class="btn btn-outline" (click)="ui.close('ltModal')">Cancel</button>
+            <button class="btn btn-primary" (click)="saveType()"><span [appIcon]="'check'"></span> Save</button>
+          </div>
+        </div>
+      </div>
+    }
+
+    <!-- Apply Modal -->
+    @if (ui.isOpen('applyModal')) {
+      <div class="modal-overlay open" (click)="ui.onOverlayClick($event, 'applyModal')">
+        <div class="modal" (click)="$event.stopPropagation()">
+          <div class="modal-header">
+            <div style="font-size: 1.1rem; font-weight: 700">Apply for Leave</div>
+            <button class="btn btn-ghost btn-sm" (click)="ui.close('applyModal')"><span [appIcon]="'x'"></span></button>
+          </div>
+          <div class="modal-body">
+            <div class="form-group">
+              <label class="form-label">Employee / Applicant <span style="color: var(--danger)">*</span></label>
+              @if (isAdmin()) {
+                <app-select
+                  [options]="applyEmpOptions()"
+                  [value]="applyEmployeeId()"
+                  (valueChange)="onApplyEmployeeChange($event)"
+                  width="100%"
+                />
+              } @else {
+                <input
+                  class="form-control"
+                  type="text"
+                  [value]="applicantName()"
+                  readonly
+                  style="background: var(--bg); cursor: not-allowed; font-weight: 600;"
+                />
+              }
+            </div>
+            @if (selectedApplyBalances().length > 0) {
+              <div style="display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px;">
+                @for (b of selectedApplyBalances(); track b.type) {
+                  @let isUnlim = !!b.isUnlimited || b.isPaid === false || b.type.toLowerCase().includes('unpaid');
+                  @let exhausted = !isUnlim && b.balance <= 0;
+                  <span
+                    class="badge"
+                    [style.background]="exhausted ? 'var(--danger-soft)' : 'var(--success-soft)'"
+                    [style.color]="exhausted ? 'var(--danger-text)' : 'var(--success-text)'"
+                    [style.border]="exhausted ? '1px solid rgba(239, 68, 68, 0.35)' : '1px solid rgba(16, 185, 129, 0.35)'"
+                    style="font-size: 11px; padding: 3px 8px; border-radius: 999px; font-weight: 600;"
+                  >
+                    {{ b.type }}: {{ isUnlim ? 'Unlimited' : (exhausted ? '0 left (Exhausted)' : b.balance + ' left') }}
+                  </span>
+                }
+              </div>
+            }
+            <div class="form-group">
+              <label class="form-label">Leave Type <span style="color: var(--danger)">*</span></label>
+              <app-select [options]="applyTypeOptions()" [value]="applyType()" (valueChange)="applyType.set($event)" width="100%" />
+              @if (applyTypeOptions().length === 0) {
+                <div style="font-size: 11.5px; color: var(--danger); margin-top: 4px; font-weight: 600;">
+                  All paid leave quotas for this employee are exhausted.
                 </div>
               }
             </div>
-            <div style="margin-top: 12px; display: flex; align-items: center; justify-content: space-between; padding: 12px; background: var(--bg); border-radius: 8px">
-              <span style="font-size: 12px; font-weight: 600">Status</span>
-              <span class="badge" [class]="leaveClass(r.s)" style="font-size: 12px">{{ r.s }}</span>
-            </div>
-            @if (r.s === 'Pending' && (perms.canEdit('Leave') || perms.canEdit('Approvals'))) {
-              <div class="modal-footer" style="padding: 12px 0 0; border-top: 1px solid var(--border); margin-top: 12px">
-                <button class="btn btn-success" (click)="action(r, 'Approved'); ui.close('leaveViewModal')">
-                  <span [appIcon]="'check'"></span> Approve
-                </button>
-                <button class="btn btn-danger" (click)="promptReject(r); ui.close('leaveViewModal')">
-                  <span [appIcon]="'x'"></span> Reject
-                </button>
-              </div>
-            }
-          }
-        </div>
-      </div>
-    </div>
-
-    <!-- Reject Reason Modal -->
-    <div class="modal-overlay" [class.open]="ui.isOpen('leaveRejectModal')" (click)="ui.onOverlayClick($event, 'leaveRejectModal')">
-      <div class="modal" style="max-width: 480px; width: 100%">
-        <div class="modal-header">
-          <div>
-            <div class="card-title" style="font-size: 14px; color: var(--danger)">Reject Leave Request</div>
-            <div class="card-subtitle">
-              {{ rejectTarget()?.n }} · {{ rejectTarget()?.t }} ({{ rejectTarget()?.d }} day{{ rejectTarget()?.d === 1 ? '' : 's' }})
-            </div>
-          </div>
-          <button class="btn btn-ghost btn-sm" (click)="ui.close('leaveRejectModal')"><span [appIcon]="'x'"></span></button>
-        </div>
-        <div class="modal-body">
-          <div style="background: var(--bg); border-radius: 8px; padding: 12px; margin-bottom: 14px; font-size: 13px">
-            <div style="display: flex; justify-content: space-between; margin-bottom: 4px">
-              <span style="color: var(--muted)">Dates:</span>
-              <span style="font-weight: 600">{{ rejectTarget()?.f }} – {{ rejectTarget()?.to }}</span>
-            </div>
-            <div style="display: flex; justify-content: space-between">
-              <span style="color: var(--muted)">Employee Reason:</span>
-              <span style="font-weight: 600">{{ rejectTarget()?.r }}</span>
-            </div>
-          </div>
-
-          <div class="form-group">
-            <label class="form-label">
-              Reason for Rejection <span style="color: var(--danger)">*</span>
-            </label>
-            <textarea
-              class="form-control"
-              [class.is-invalid]="!!rejectionReasonError()"
-              rows="3"
-              placeholder="State the mandatory reason for rejecting this leave request..."
-              [value]="rejectionReason()"
-              (input)="rejectionReason.set($any($event.target).value); rejectionReasonError.set('')"
-            ></textarea>
-            @if (rejectionReasonError()) {
-              <div style="font-size: 11px; color: var(--danger); margin-top: 4px; font-weight: 500">
-                {{ rejectionReasonError() }}
-              </div>
-            }
-            <div style="font-size: 11px; color: var(--muted); margin-top: 4px">
-              This rejection reason will be saved in the database and visible to the employee.
-            </div>
-          </div>
-        </div>
-        <div class="modal-footer">
-          <button class="btn btn-outline" [disabled]="isRejecting()" (click)="ui.close('leaveRejectModal')">Cancel</button>
-          <button class="btn btn-danger" [disabled]="isRejecting()" (click)="confirmReject()">
-            {{ isRejecting() ? 'Rejecting...' : 'Confirm Rejection' }}
-          </button>
-        </div>
-      </div>
-    </div>
-
-    <!-- Leave Type Modal -->
-    <div class="modal-overlay" [class.open]="ui.isOpen('ltModal')" (click)="ui.onOverlayClick($event, 'ltModal')">
-      <div class="modal" style="max-width: 460px">
-        <div class="modal-header">
-          <div style="font-size: 1.1rem; font-weight: 700">{{ typeForm().id ? 'Edit Leave Type' : 'Add Leave Type' }}</div>
-          <button class="btn btn-ghost btn-sm" (click)="ui.close('ltModal')"><span [appIcon]="'x'"></span></button>
-        </div>
-        <div class="modal-body" style="overflow: visible">
-          <div class="grid-2">
-            <div class="form-group" style="grid-column: 1/-1">
-              <label class="form-label">Leave Type Name <span style="color: var(--danger)">*</span></label>
-              <input class="form-control" placeholder="e.g. Casual Leave" [value]="typeForm().name" (input)="patchType('name', $any($event.target).value)" />
-            </div>
-            <div class="form-group">
-              <label class="form-label">Max Days / Year <span style="color: var(--danger)">*</span></label>
-              <input class="form-control" type="number" min="1" placeholder="e.g. 15" [value]="typeForm().days" (input)="patchTypeDays($any($event.target).value)" />
-            </div>
-            <div class="form-group" style="overflow: visible">
-              <label class="form-label">Paid Leave</label>
-              <app-select [options]="paidOptions" [value]="typeForm().paid ? 'yes' : 'no'" (valueChange)="patchTypePaid($event)" width="100%" />
-            </div>
-            <div class="form-group">
-              <label class="form-label">Color</label>
-              <input class="form-control" type="color" style="height: 38px; padding: 2px 6px; cursor: pointer" [value]="typeForm().color" (input)="patchType('color', $any($event.target).value)" />
-            </div>
-            <div class="form-group" style="grid-column: 1/-1">
-              <label class="form-label">Description</label>
-              <textarea class="form-control" rows="2" placeholder="Brief description..." [value]="typeForm().desc" (input)="patchType('desc', $any($event.target).value)"></textarea>
-            </div>
-          </div>
-        </div>
-        <div class="modal-footer">
-          <button class="btn btn-outline" (click)="ui.close('ltModal')">Cancel</button>
-          <button class="btn btn-primary" (click)="saveType()"><span [appIcon]="'check'"></span> Save</button>
-        </div>
-      </div>
-    </div>
-
-    <!-- Apply Modal -->
-    <div class="modal-overlay" [class.open]="ui.isOpen('applyModal')" (click)="ui.onOverlayClick($event, 'applyModal')">
-      <div class="modal">
-        <div class="modal-header">
-          <div style="font-size: 1.1rem; font-weight: 700">Apply for Leave</div>
-          <button class="btn btn-ghost btn-sm" (click)="ui.close('applyModal')"><span [appIcon]="'x'"></span></button>
-        </div>
-        <div class="modal-body">
-          <div class="form-group">
-            <label class="form-label">Employee / Applicant</label>
-            <input 
-              class="form-control" 
-              type="text" 
-              [value]="applicantName()" 
-              readonly 
-              style="background: var(--bg); cursor: not-allowed; font-weight: 600;" 
-            />
-          </div>
-          <div class="form-group">
-            <label class="form-label">Leave Type <span style="color: var(--danger)">*</span></label>
-            <app-select [options]="applyTypeOptions()" [value]="applyType()" (valueChange)="applyType.set($event)" width="100%" />
-          </div>
           <div class="grid-2">
             <div class="form-group">
               <label class="form-label">From Date <span style="color: var(--danger)">*</span></label>
@@ -398,9 +532,17 @@ interface LeaveType {
               <input class="form-control" type="date" [value]="applyTo()" [min]="applyFrom() || todayIso" (input)="applyTo.set($any($event.target).value)" />
             </div>
           </div>
-          @if (calculatedDays() > 0) {
-            <div style="font-size: 12px; color: var(--p); font-weight: 600; margin-bottom: 12px; display: flex; align-items: center; gap: 6px;">
-              <span [appIcon]="'clock'"></span> Duration: {{ calculatedDays() }} day(s)
+          @if (holidaySummary().allHolidays) {
+            <div style="background: rgba(239,68,68,0.08); border: 1px solid rgba(239,68,68,0.35); border-radius: 8px; padding: 10px 12px; margin-bottom: 12px; font-size: 12px; color: var(--danger-text, #b91c1c); font-weight: 600;">
+              Cannot apply: All selected dates are already company holiday(s) ({{ holidaySummary().overlappingHolidayLabels.join(', ') }}).
+            </div>
+          } @else if (calculatedDays() > 0) {
+            <div style="font-size: 12px; color: var(--p); font-weight: 600; margin-bottom: 12px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+              <span [appIcon]="'clock'"></span>
+              <span>Duration: {{ calculatedDays() }} day(s)</span>
+              @if (holidaySummary().holidayDays > 0) {
+                <span style="color: var(--muted); font-weight: 500;">({{ holidaySummary().holidayDays }} holiday day(s) excluded: {{ holidaySummary().overlappingHolidayLabels.join(', ') }})</span>
+              }
             </div>
           }
           <div class="form-group">
@@ -419,6 +561,58 @@ interface LeaveType {
         </div>
       </div>
     </div>
+    }
+
+    <!-- Adjust Leave Balance Modal -->
+    @if (showAdjustModal()) {
+      <div class="modal-overlay open" (click)="showAdjustModal.set(false)">
+        <div class="modal" style="max-width: 460px;" (click)="$event.stopPropagation()">
+          <div class="modal-header">
+            <div style="font-size: 1.05rem; font-weight: 700;">Adjust Employee Leave Balance</div>
+            <button type="button" class="btn btn-ghost btn-sm" (click)="showAdjustModal.set(false)"><span [appIcon]="'x'"></span></button>
+          </div>
+          <div class="modal-body">
+            <div class="form-group" style="margin-bottom: 12px;">
+              <label class="form-label">Employee *</label>
+              <app-select
+                width="100%"
+                placeholder="Select Employee"
+                [options]="adjustEmpOptions()"
+                [(ngModel)]="adjustForm.employeeId"
+              />
+            </div>
+            <div class="grid-2" style="gap: 12px; margin-bottom: 12px;">
+              <div class="form-group">
+                <label class="form-label">Leave Type *</label>
+                <app-select
+                  width="100%"
+                  placeholder="Select Leave Type"
+                  [options]="adjustLeaveTypeOptions()"
+                  [(ngModel)]="adjustForm.leaveTypeId"
+                />
+              </div>
+              <div class="form-group">
+                <label class="form-label">Year *</label>
+                <input class="form-control" type="number" min="2020" max="2100" [(ngModel)]="adjustForm.year" />
+              </div>
+            </div>
+            <div class="form-group" style="margin-bottom: 12px;">
+              <label class="form-label">Days to Add (+) or Deduct (-) *</label>
+              <input class="form-control" type="number" min="-365" max="365" [(ngModel)]="adjustForm.days" placeholder="e.g. 2 or -1" />
+              <div style="font-size: 11px; color: var(--muted); margin-top: 3px;">Use positive numbers (e.g. 2) to grant extra days or negative (e.g. -1) to deduct.</div>
+            </div>
+            <div class="form-group">
+              <label class="form-label">Reason *</label>
+              <textarea class="form-control" rows="2" maxlength="500" [(ngModel)]="adjustForm.reason" placeholder="e.g. Carry forward from last year or comp-off grant"></textarea>
+            </div>
+          </div>
+          <div class="modal-footer">
+            <button type="button" class="btn btn-outline" (click)="showAdjustModal.set(false)">Cancel</button>
+            <button type="button" class="btn btn-primary" (click)="submitBalanceAdjustment()">Save Adjustment</button>
+          </div>
+        </div>
+      </div>
+    }
   `,
   styles: [
     `
@@ -476,6 +670,7 @@ export class LeaveComponent implements OnInit, AfterViewInit {
   private readonly api = inject(ApiService);
   private readonly notifState = inject(NotificationStateService);
   private readonly route = inject(ActivatedRoute);
+  private readonly confirmDialog = inject(ConfirmDialogService);
 
   private readonly role = this.session.activeRole();
   protected readonly isAdmin = signal(this.role === 'Super Admin' || this.role === 'Company Admin' || this.role === 'HR Manager');
@@ -507,6 +702,45 @@ export class LeaveComponent implements OnInit, AfterViewInit {
   protected readonly typesPage = signal(1);
   protected readonly paginatedLeaveTypes = computed(() => paginateSlice(this.leaveTypes(), this.typesPage()));
   protected readonly employees = signal<EmployeeListItem[]>([]);
+  protected readonly employeeBalances = signal<EmployeeLeaveBalanceSummary[]>([]);
+  protected readonly balanceYear = signal<number>(new Date().getFullYear());
+  protected readonly balanceFilterEmpId = signal<string>('');
+  protected readonly showAdjustModal = signal(false);
+  protected adjustForm = {
+    employeeId: '',
+    leaveTypeId: '',
+    year: new Date().getFullYear(),
+    days: 1,
+    reason: '',
+  };
+
+  protected readonly balanceYearOptions = computed<number[]>(() => {
+    const cur = new Date().getFullYear();
+    return [cur - 1, cur, cur + 1];
+  });
+
+  protected readonly balanceYearSelectOptions = computed<SelectOption[]>(() =>
+    this.balanceYearOptions().map((y) => ({ v: y, l: String(y) })),
+  );
+
+  protected readonly balanceEmpOptions = computed<SelectOption[]>(() => [
+    { v: '', l: 'All Employees' },
+    ...this.employees().map((e) => ({ v: e.id, l: `${e.fullName} (${e.employeeCode})` })),
+  ]);
+
+  protected readonly applyEmpOptions = computed<SelectOption[]>(() =>
+    this.employees().map((e) => ({ v: e.id, l: `${e.fullName} (${e.employeeCode})` })),
+  );
+
+  protected readonly adjustEmpOptions = computed<SelectOption[]>(() => [
+    { v: '', l: 'Select Employee' },
+    ...this.employees().map((e) => ({ v: e.id, l: `${e.fullName} (${e.employeeCode})` })),
+  ]);
+
+  protected readonly adjustLeaveTypeOptions = computed<SelectOption[]>(() => [
+    { v: '', l: 'Select Leave Type' },
+    ...this.leaveTypes().map((lt) => ({ v: lt.id, l: lt.name })),
+  ]);
 
   // Dynamically populated options from live leave types
   protected readonly typeOptions = computed<SelectOption[]>(() => [
@@ -514,9 +748,31 @@ export class LeaveComponent implements OnInit, AfterViewInit {
     ...this.leaveTypes().map((t) => ({ v: t.name, l: t.name })),
   ]);
 
-  protected readonly applyTypeOptions = computed<SelectOption[]>(() =>
-    this.leaveTypes().map((t) => ({ v: t.name, l: `${t.name} (${t.days}d/yr - ${t.paid ? 'Paid' : 'Unpaid'})` })),
-  );
+  protected readonly applyTypeOptions = computed<SelectOption[]>(() => {
+    const bals = this.selectedApplyBalances();
+    return this.leaveTypes()
+      .filter((t) => {
+        if (!t.paid || t.name.toLowerCase().includes('unpaid')) return true;
+        const match = bals.find((b) => b.type.toLowerCase() === t.name.toLowerCase());
+        return match ? match.balance > 0 : t.days > 0;
+      })
+      .map((t) => {
+        const isUnlimited = !t.paid || t.name.toLowerCase().includes('unpaid');
+        const match = bals.find((b) => b.type.toLowerCase() === t.name.toLowerCase());
+        const suffix = isUnlimited
+          ? 'No limit — salary cut/day'
+          : `${match ? match.balance : t.days}d available`;
+        return {
+          v: t.name,
+          l: `${t.name} (${suffix})`,
+          bg: 'var(--success-soft)',
+          color: 'var(--success-text)',
+        };
+      });
+  });
+
+  protected readonly selectedApplyBalances = signal<LeaveBalance[]>([]);
+  protected readonly holidays = signal<HolidayDto[]>([]);
 
   protected readonly typeForm = signal<LeaveType>({ id: '', name: '', days: 0, paid: true, color: '#2563eb', desc: '' });
   protected readonly viewTarget = signal<LeaveRequest | null>(null);
@@ -545,38 +801,68 @@ export class LeaveComponent implements OnInit, AfterViewInit {
     if (!this.applyTo() || this.applyTo() < today) {
       this.applyTo.set(today);
     }
+    this.loadHolidays();
+    const targetEmpId = this.applyEmployeeId() || this.session.user()?.employeeId || '';
+    this.loadSelectedApplyBalances(targetEmpId);
     this.ui.open('applyModal');
   }
 
-  // Duration calculation for leave application
-  protected readonly calculatedDays = computed(() => {
-    const from = this.applyFrom();
-    const to = this.applyTo();
-    if (!from || !to) return 0;
-    const d1 = new Date(from);
-    const d2 = new Date(to);
-    if (isNaN(d1.getTime()) || isNaN(d2.getTime()) || d2 < d1) return 0;
-    const diffTime = Math.abs(d2.getTime() - d1.getTime());
-    return Math.ceil(diffTime / (1000 * 60 * 60 * 24)) + 1;
-  });
+  protected onApplyEmployeeChange(empId: string): void {
+    this.applyEmployeeId.set(empId);
+    this.loadSelectedApplyBalances(empId);
+  }
+
+  private loadSelectedApplyBalances(empId: string): void {
+    const cached = this.employeeBalances().find((e) => e.employeeId === empId);
+    if (cached) {
+      this.selectedApplyBalances.set(cached.balances || []);
+      this.syncApplyTypeSelection();
+      return;
+    }
+    if (!empId) return;
+    this.api.leaveBalances(empId).subscribe({
+      next: (bals) => {
+        this.selectedApplyBalances.set(bals || []);
+        this.syncApplyTypeSelection();
+      },
+      error: () => { },
+    });
+  }
+
+  private syncApplyTypeSelection(): void {
+    const avail = this.applyTypeOptions();
+    if (avail.length > 0 && !avail.some((o) => o.v === this.applyType())) {
+      this.applyType.set(avail[0].v);
+    } else if (avail.length === 0) {
+      this.applyType.set('');
+    }
+  }
+
+  // Duration & holiday calculation for leave application
+  protected readonly holidaySummary = computed(() =>
+    summarizeLeaveHolidays(this.applyFrom(), this.applyTo(), this.holidays()),
+  );
+  protected readonly calculatedDays = computed(() => this.holidaySummary().leaveDays);
 
   protected readonly filtered = computed(() => {
     const q = this.search().toLowerCase().trim();
     const t = this.typeFilter().toLowerCase().trim();
     const s = this.statusFilter().toLowerCase().trim();
 
-    return this.requests().filter((r) => {
-      const matchSearch =
-        !q ||
-        r.n.toLowerCase().includes(q) ||
-        r.t.toLowerCase().includes(q) ||
-        r.r.toLowerCase().includes(q);
+    return this.requests()
+      .filter((r) => {
+        const matchSearch =
+          !q ||
+          r.n.toLowerCase().includes(q) ||
+          r.t.toLowerCase().includes(q) ||
+          r.r.toLowerCase().includes(q);
 
-      const matchType = !t || r.t.toLowerCase() === t || r.t.toLowerCase().includes(t);
-      const matchStatus = !s || r.s.toLowerCase() === s;
+        const matchType = !t || r.t.toLowerCase() === t || r.t.toLowerCase().includes(t);
+        const matchStatus = !s || r.s.toLowerCase() === s;
 
-      return matchSearch && matchType && matchStatus;
-    });
+        return matchSearch && matchType && matchStatus;
+      })
+      .sort((a, b) => (a.s === 'Pending' ? 0 : 1) - (b.s === 'Pending' ? 0 : 1));
   });
   protected readonly requestsPage = signal(1);
   protected readonly paginatedRequests = computed(() => paginateSlice(this.filtered(), this.requestsPage()));
@@ -585,6 +871,10 @@ export class LeaveComponent implements OnInit, AfterViewInit {
     this.loadTypes();
     this.loadRequests();
     this.loadEmployees();
+    this.loadHolidays();
+    if (this.isAdmin()) {
+      this.loadLeaveBalances();
+    }
 
     this.route.queryParamMap.subscribe((params) => {
       if (params.get('action') === 'apply') {
@@ -609,10 +899,12 @@ export class LeaveComponent implements OnInit, AfterViewInit {
 
   protected onSearchInput(val: string): void {
     this.search.set(val || '');
+    this.requestsPage.set(1);
   }
 
   protected clearSearch(): void {
     this.search.set('');
+    this.requestsPage.set(1);
     if (this.searchInputRef?.nativeElement) {
       this.searchInputRef.nativeElement.value = '';
     }
@@ -622,20 +914,83 @@ export class LeaveComponent implements OnInit, AfterViewInit {
     this.search.set('');
     this.typeFilter.set('');
     this.statusFilter.set('');
+    this.requestsPage.set(1);
     if (this.searchInputRef?.nativeElement) {
       this.searchInputRef.nativeElement.value = '';
     }
   }
 
   private loadEmployees(): void {
-    this.api.employees({ page: 1, pageSize: 100 }).subscribe({
+    this.api.employees({ page: 1, pageSize: 500 }).subscribe({
       next: (res) => {
         this.employees.set(res.items);
-        if (res.items.length > 0 && !this.applyEmployeeId()) {
+        const myEmpId = this.session.user()?.employeeId;
+        if (myEmpId) {
+          this.applyEmployeeId.set(myEmpId);
+        } else if (res.items.length > 0 && !this.applyEmployeeId()) {
           this.applyEmployeeId.set(res.items[0].id);
         }
       },
       error: () => { },
+    });
+  }
+
+  private loadHolidays(): void {
+    this.api.holidays().subscribe({
+      next: (list) => this.holidays.set(list || []),
+      error: () => { },
+    });
+  }
+
+  protected loadLeaveBalances(): void {
+    if (!this.isAdmin()) return;
+    const empId = this.balanceFilterEmpId() || undefined;
+    this.api.allLeaveBalances(this.balanceYear(), empId).subscribe({
+      next: (list) => this.employeeBalances.set(list || []),
+      error: () => { },
+    });
+  }
+
+  protected openAdjustModal(employeeId?: string): void {
+    this.adjustForm = {
+      employeeId: employeeId || this.balanceFilterEmpId() || this.employees()[0]?.id || '',
+      leaveTypeId: this.leaveTypes()[0]?.id || '',
+      year: this.balanceYear(),
+      days: 1,
+      reason: '',
+    };
+    this.showAdjustModal.set(true);
+  }
+
+  protected submitBalanceAdjustment(): void {
+    const reason = (this.adjustForm.reason || '').trim();
+    const days = Number(this.adjustForm.days);
+    if (!this.adjustForm.employeeId || !this.adjustForm.leaveTypeId) {
+      this.toast.show('Please select an employee and leave type.', 'warning');
+      return;
+    }
+    if (!Number.isFinite(days) || days === 0) {
+      this.toast.show('Adjustment days cannot be 0.', 'warning');
+      return;
+    }
+    if (!reason) {
+      this.toast.show('Please provide a reason for adjusting balance.', 'warning');
+      return;
+    }
+
+    this.api.adjustLeaveBalance({
+      employeeId: this.adjustForm.employeeId,
+      leaveTypeId: this.adjustForm.leaveTypeId,
+      year: Number(this.adjustForm.year) || new Date().getFullYear(),
+      days,
+      reason,
+    }).subscribe({
+      next: () => {
+        this.toast.show('Leave balance adjusted successfully!', 'success');
+        this.showAdjustModal.set(false);
+        this.loadLeaveBalances();
+      },
+      error: (err) => this.toast.show(extractApiError(err, 'Could not adjust leave balance.'), 'danger'),
     });
   }
 
@@ -663,7 +1018,7 @@ export class LeaveComponent implements OnInit, AfterViewInit {
   }
 
   private loadRequests(): void {
-    this.api.leaveRequests({ page: 1, pageSize: 100 }).subscribe({
+    this.api.leaveRequests({ page: 1, pageSize: 500 }).subscribe({
       next: (page) =>
         this.requests.set(
           page.items.map((r) => ({
@@ -846,14 +1201,14 @@ export class LeaveComponent implements OnInit, AfterViewInit {
 
   protected saveType(): void {
     const f = this.typeForm();
-    if (!f.name.trim() || !f.days) {
+    if (!f.name.trim() || (f.paid && (!f.days || f.days <= 0))) {
       this.toast.show('Please fill required fields', 'danger');
       return;
     }
 
     const body = {
       name: f.name.trim(),
-      maxDaysPerYear: f.days,
+      maxDaysPerYear: f.paid ? f.days : 0,
       isPaid: f.paid,
       color: f.color,
       description: f.desc,
@@ -870,10 +1225,14 @@ export class LeaveComponent implements OnInit, AfterViewInit {
     });
   }
 
-  protected deleteType(id: string): void {
-    if (!confirm('Are you sure you want to delete this leave type?')) {
-      return;
-    }
+  protected async deleteType(id: string): Promise<void> {
+    const ok = await this.confirmDialog.confirm({
+      title: 'Delete Leave Type',
+      message: 'Are you sure you want to delete this leave type?',
+      confirmText: 'Delete',
+      tone: 'danger',
+    });
+    if (!ok) return;
 
     if (!id || /^\d+$/.test(id)) {
       this.leaveTypes.update((list) => list.filter((x) => x.id !== id));
@@ -886,11 +1245,11 @@ export class LeaveComponent implements OnInit, AfterViewInit {
         this.toast.show('Leave type deleted', 'danger');
         this.loadTypes();
       },
-      error: (error) => this.toast.show(error?.error?.detail || error?.error?.message || error?.error?.title || 'Could not delete the leave type.', 'danger'),
+      error: (error) => this.toast.show(extractApiError(error, 'Could not delete the leave type.'), 'danger'),
     });
   }
 
-  protected submitApply(): void {
+  protected async submitApply(): Promise<void> {
     const type = this.leaveTypes().find((t) => t.name === this.applyType());
     const from = this.applyFrom();
     const to = this.applyTo();
@@ -910,7 +1269,31 @@ export class LeaveComponent implements OnInit, AfterViewInit {
       return;
     }
 
-    const employeeId = this.session.user()?.employeeId || null;
+    const summary = this.holidaySummary();
+    if (summary.allHolidays) {
+      await this.confirmDialog.alert({
+        title: 'Holiday Period Selected',
+        message: `Cannot apply for leave on company holiday period (${summary.overlappingHolidayLabels.join(', ')}). Leave cannot be submitted for dates that are already company holidays.`,
+        tone: 'danger',
+      });
+      return;
+    }
+
+    const days = summary.leaveDays;
+    const matchedBal = this.selectedApplyBalances().find((b) => b.type.toLowerCase() === type.name.toLowerCase());
+    const isUnlimited = !type.paid || type.name.toLowerCase().includes('unpaid') || !!matchedBal?.isUnlimited;
+    if (!isUnlimited && matchedBal && days > matchedBal.balance) {
+      await this.confirmDialog.alert({
+        title: 'Insufficient Leave Balance',
+        message: `Available ${type.name} balance is ${matchedBal.balance} day(s), but ${days} day(s) were requested. Please select Unpaid Leave (one day's salary deducted per day) or reduce the requested days.`,
+        tone: 'warning',
+      });
+      return;
+    }
+
+    const employeeId = this.isAdmin()
+      ? (this.applyEmployeeId() || this.session.user()?.employeeId || null)
+      : (this.session.user()?.employeeId || null);
 
     this.api
       .createLeaveRequest({
@@ -923,14 +1306,38 @@ export class LeaveComponent implements OnInit, AfterViewInit {
       .subscribe({
         next: () => {
           this.ui.close('applyModal');
-          this.toast.show('Leave request submitted!');
+          this.toast.show(
+            this.isAdmin()
+              ? 'Leave recorded & approved directly!'
+              : 'Leave request submitted!'
+          );
           this.notifState.refresh();
           this.applyReason.set('');
           this.applyFrom.set(this.todayIso);
           this.applyTo.set(this.todayIso);
           this.loadRequests();
+          this.loadLeaveBalances();
         },
-        error: (error) => this.toast.show(error?.error?.detail || error?.error?.message || error?.error?.title || 'Could not submit the leave request.', 'danger'),
+        error: async (error) => {
+          const msg = extractApiError(error, 'Could not submit the leave request.');
+          if (msg.toLowerCase().includes('holiday')) {
+            await this.confirmDialog.alert({
+              title: 'Leave Request Rejected',
+              message: msg,
+              tone: 'danger',
+            });
+            return;
+          }
+          if (msg.toLowerCase().includes('insufficient')) {
+            await this.confirmDialog.alert({
+              title: 'Insufficient Leave Balance',
+              message: msg,
+              tone: 'warning',
+            });
+            return;
+          }
+          this.toast.show(msg, 'danger');
+        },
       });
   }
 }

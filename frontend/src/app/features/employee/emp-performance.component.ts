@@ -1,9 +1,10 @@
 import { CommonModule } from '@angular/common';
-import { AfterViewInit, Component, ElementRef, OnInit, computed, inject, signal, viewChild } from '@angular/core';
+import { AfterViewInit, Component, ElementRef, OnInit, computed, effect, inject, signal, viewChild } from '@angular/core';
 import Chart from 'chart.js/auto';
 import { ApiService } from '../../core/api/api.service';
 import { PerformanceReview } from '../../core/api/api.models';
 import { IconDirective } from '../../core/icons/icon.directive';
+import { ThemeService } from '../../core/services/theme.service';
 
 interface KpiMetric {
   label: string;
@@ -95,10 +96,27 @@ interface Feedback {
 })
 export class EmpPerformanceComponent implements OnInit, AfterViewInit {
   private readonly api = inject(ApiService);
+  private readonly theme = inject(ThemeService);
   private readonly perfCanvas = viewChild<ElementRef<HTMLCanvasElement>>('perfChart');
 
-  private perfChart?: { destroy(): void };
+  private perfChart?: Chart;
   private renderScheduled = false;
+
+  constructor() {
+    effect(() => {
+      const dark = this.theme.mode() === 'dark';
+      if (!this.perfChart) return;
+      const gridColor = dark ? 'rgba(148, 163, 184, 0.14)' : 'rgba(15, 23, 42, 0.06)';
+      const tickColor = dark ? '#94a3b8' : '#64748b';
+      const pointBorder = dark ? '#111827' : '#ffffff';
+      const scales = this.perfChart.options.scales as any;
+      if (scales?.y?.grid) scales.y.grid.color = gridColor;
+      if (scales?.y?.ticks) scales.y.ticks.color = tickColor;
+      if (scales?.x?.ticks) scales.x.ticks.color = tickColor;
+      (this.perfChart.data.datasets[0] as any).pointBorderColor = pointBorder;
+      this.perfChart.update('none');
+    });
+  }
 
   protected readonly stars = [1, 2, 3, 4, 5];
 
@@ -185,6 +203,8 @@ export class EmpPerformanceComponent implements OnInit, AfterViewInit {
             borderWidth: 2.5,
             pointRadius: 5,
             pointBackgroundColor: '#2563eb',
+            pointBorderColor: this.theme.isDark() ? '#111827' : '#ffffff',
+            pointBorderWidth: 2,
           },
         ],
       },
@@ -192,7 +212,18 @@ export class EmpPerformanceComponent implements OnInit, AfterViewInit {
         responsive: true,
         maintainAspectRatio: false,
         plugins: { legend: { display: false } },
-        scales: { y: { min: 0, max: 100, grid: { color: 'rgba(0,0,0,.04)' } }, x: { grid: { display: false } } },
+        scales: {
+          y: {
+            min: 0,
+            max: 100,
+            grid: { color: this.theme.isDark() ? 'rgba(148, 163, 184, 0.14)' : 'rgba(15, 23, 42, 0.06)' },
+            ticks: { color: this.theme.isDark() ? '#94a3b8' : '#64748b' },
+          },
+          x: {
+            grid: { display: false },
+            ticks: { color: this.theme.isDark() ? '#94a3b8' : '#64748b' },
+          },
+        },
       },
     });
   }

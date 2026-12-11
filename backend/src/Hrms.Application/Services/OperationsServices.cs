@@ -16,19 +16,22 @@ public sealed class CompanyService : ICompanyService
     private readonly ITenantContext _tenantContext;
     private readonly ITenantResolutionService _tenantResolver;
     private readonly Microsoft.Extensions.Configuration.IConfiguration _config;
+    private readonly IGlobalEmailUniquenessService? _emailUniqueness;
 
     public CompanyService(
         IUnitOfWork uow,
         IMasterUnitOfWork masterUow,
         ITenantContext tenantContext,
         ITenantResolutionService tenantResolver,
-        Microsoft.Extensions.Configuration.IConfiguration config)
+        Microsoft.Extensions.Configuration.IConfiguration config,
+        IGlobalEmailUniquenessService? emailUniqueness = null)
     {
         _uow = uow;
         _masterUow = masterUow;
         _tenantContext = tenantContext;
         _tenantResolver = tenantResolver;
         _config = config;
+        _emailUniqueness = emailUniqueness;
     }
 
     public async Task<CompanySettingsDto> GetAsync(CancellationToken ct = default)
@@ -59,6 +62,30 @@ public sealed class CompanyService : ICompanyService
 
     public async Task<CompanySettingsDto> UpdateAsync(SaveCompanySettingsRequest request, CancellationToken ct = default)
     {
+        var companyId = _tenantContext.CompanyId;
+        var masterComp = companyId.HasValue
+            ? await _masterUow.Companies.GetByIdAsync(companyId.Value, ct)
+            : await _masterUow.Companies.GetDefaultAsync(ct);
+
+        var normalizedHrEmail = string.IsNullOrWhiteSpace(request.HrEmail)
+            ? string.Empty
+            : request.HrEmail.Trim().ToLowerInvariant();
+        if (!string.IsNullOrWhiteSpace(normalizedHrEmail) &&
+            _emailUniqueness is not null &&
+            !string.Equals(masterComp?.ContactEmail?.Trim(), normalizedHrEmail, StringComparison.OrdinalIgnoreCase))
+        {
+            var conflict = await _emailUniqueness.FindConflictAsync(
+                normalizedHrEmail,
+                masterComp?.Id,
+                EmailCheckScope.OtherTenantsOnly,
+                ct);
+            if (conflict is not null)
+            {
+                throw new ConflictException(
+                    $"Email '{normalizedHrEmail}' is already registered in another organization. Each email must be unique across all tenants and associated with one role only.");
+            }
+        }
+
         var settings = await _uow.CompanySettings.FirstOrDefaultAsync(
             _uow.CompanySettings.Query().OrderBy(c => c.CreatedAtUtc), ct);
 
@@ -96,15 +123,10 @@ public sealed class CompanyService : ICompanyService
         }
 
         // Single write path: Synchronize Master DB Company entity and invalidate cache
-        var companyId = _tenantContext.CompanyId;
-        var masterComp = companyId.HasValue
-            ? await _masterUow.Companies.GetByIdAsync(companyId.Value, ct)
-            : await _masterUow.Companies.GetDefaultAsync(ct);
-
         if (masterComp != null)
         {
             masterComp.Name = settings.CompanyName;
-            masterComp.ContactEmail = settings.HrEmail;
+            masterComp.ContactEmail = string.IsNullOrWhiteSpace(normalizedHrEmail) ? null : normalizedHrEmail;
             masterComp.TimeZone = settings.TimeZone;
             masterComp.LogoUrl = settings.LogoUrl;
             _masterUow.Companies.Update(masterComp);

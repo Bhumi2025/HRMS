@@ -262,15 +262,15 @@ a:focus-visible {
 }
 .badge-success {
   background: var(--success-soft);
-  color: #15803d;
+  color: var(--success-text);
 }
 .badge-warning {
   background: var(--warning-soft);
-  color: #b45309;
+  color: var(--warning-text);
 }
 .badge-danger {
   background: var(--danger-soft);
-  color: #b91c1c;
+  color: var(--danger-text);
 }
 .badge-info {
   background: var(--p-blue-soft);
@@ -554,8 +554,11 @@ body.modal-open [data-tooltip]::after {
   left: 0;
   right: 0;
   bottom: 0;
+  width: 100vw;
+  height: 100vh;
+  min-height: 100dvh;
   background: rgba(0, 0, 0, 0.5);
-  z-index: 2000;
+  z-index: 3000;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -661,22 +664,22 @@ body.modal-open [data-tooltip]::after {
 .alert-info {
   background: var(--p-soft);
   border: 1px solid var(--p-mid);
-  color: #1e40af;
+  color: var(--info-text);
 }
 .alert-success {
   background: var(--success-soft);
-  border: 1px solid #86efac;
-  color: #15803d;
+  border: 1px solid rgba(16, 185, 129, 0.35);
+  color: var(--success-text);
 }
 .alert-warning {
   background: var(--warning-soft);
-  border: 1px solid #fcd34d;
-  color: #b45309;
+  border: 1px solid rgba(245, 158, 11, 0.35);
+  color: var(--warning-text);
 }
 .alert-danger {
   background: var(--danger-soft);
-  border: 1px solid #fca5a5;
-  color: #b91c1c;
+  border: 1px solid rgba(239, 68, 68, 0.35);
+  color: var(--danger-text);
 }
 
 /* CHECKBOX */
@@ -809,7 +812,7 @@ body.modal-open [data-tooltip]::after {
   animation: fadeUp 0.3s ease forwards;
 }
 .skeleton {
-  background: linear-gradient(90deg, #f1f5f9 25%, #e2e8f0 50%, #f1f5f9 75%);
+  background: linear-gradient(90deg, var(--surface-2) 25%, var(--surface-3) 50%, var(--surface-2) 75%);
   background-size: 200% 100%;
   animation: shimmer 1.5s infinite;
   border-radius: 4px;

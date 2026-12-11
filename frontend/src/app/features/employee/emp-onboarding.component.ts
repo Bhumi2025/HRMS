@@ -134,10 +134,6 @@ import { KeyGroupSelectComponent } from '../../shared/key-select.component';
                   <input class="form-control" placeholder="e.g. HDFC0001234" [value]="bank().ifscCode" (input)="patchB('ifscCode', $any($event.target).value)" />
                 </div>
                 <div>
-                  <label class="form-label">Swift Code</label>
-                  <input class="form-control" placeholder="EBILAEAD" [value]="bank().swift" (input)="patchB('swift', $any($event.target).value)" />
-                </div>
-                <div>
                   <label class="form-label">Branch</label>
                   <input class="form-control" placeholder="Dubai Marina" [value]="bank().branch" (input)="patchB('branch', $any($event.target).value)" />
                 </div>
@@ -739,8 +735,6 @@ export class EmpOnboardingComponent implements OnDestroy {
     accountName: '',
     accountNumber: '',
     ifscCode: '',
-    iban: '',
-    swift: '',
     branch: '',
   });
 
@@ -941,11 +935,8 @@ export class EmpOnboardingComponent implements OnDestroy {
             bankName: bank.bankName,
             accountName: bank.accountName,
             accountNumber: bank.accountNumber,
-            iban: bank.ifscCode || bank.iban,
-            ifscCode: bank.ifscCode || bank.iban,
-            swiftCode: bank.swift,
+            ifscCode: bank.ifscCode.trim() || employee.ifscCode,
             paymentMode: employee.paymentMode,
-            wpsId: employee.wpsId,
             passportNumber: employee.passportNumber,
             passportExpiry: employee.passportExpiry,
             visaNumber: employee.visaNumber,

@@ -42,12 +42,49 @@ public sealed record PayslipDto(
     string? Email = null,
     decimal ReductionPercent = 0m);
 
+public sealed record RunPayrollEmployeeOverrideRequest(
+    Guid EmployeeId,
+    [Range(0, 100000000)] decimal BasicSalary,
+    [Range(0, 100)] decimal ReductionPercent,
+    [Range(0, 100000000)] decimal Bonus = 0,
+    [Range(0, 100000000)] decimal ExtraDeductions = 0);
+
 public sealed record RunPayrollRequest(
     [Range(1, 12)] int Month,
     [Range(2000, 2100)] int Year,
-    DateOnly PayDate,
-    PaymentMode PaymentMethod,
-    decimal? ReductionPercent = 0);
+    DateOnly? PayDate = null,
+    PaymentMode PaymentMethod = PaymentMode.BankTransfer,
+    [Range(0, 100)] decimal? ReductionPercent = 0,
+    IReadOnlyList<RunPayrollEmployeeOverrideRequest>? Overrides = null);
+
+public sealed record PayrollRunPreviewRowDto(
+    Guid EmployeeId,
+    string EmployeeCode,
+    string EmployeeName,
+    string JobTitle,
+    string Department,
+    string? PayrollGroupName,
+    decimal BasicSalary,
+    decimal ReductionPercent,
+    int WorkingDays,
+    int PaidLeaveDays,
+    int UnpaidLeaveDays,
+    decimal UnpaidDeduction,
+    decimal GroupReductionAmount,
+    decimal Bonus,
+    decimal ExtraDeductions,
+    decimal TotalDeductions,
+    decimal NetSalary);
+
+public sealed record PayrollRunPreviewDto(
+    int Month,
+    int Year,
+    bool CanRun,
+    string? BlockReason,
+    int WorkingDaysInMonth,
+    int HolidayCount,
+    decimal DefaultReductionPercent,
+    IReadOnlyList<PayrollRunPreviewRowDto> Rows);
 
 public sealed record PayrollSummaryDto(
     decimal GrossPayroll,
@@ -75,3 +112,25 @@ public sealed record SendPayslipsResultDto(
     int TotalRequested,
     int SuccessfullySent,
     string Message);
+
+public sealed record PayrollGroupDto(
+    Guid Id,
+    string Name,
+    string Code,
+    string? Description,
+    decimal DefaultBasicSalary,
+    string PayFrequency,
+    bool IsActive,
+    int EmployeeCount = 0,
+    decimal DeductionPercent = 0m,
+    IReadOnlyList<Guid>? EmployeeIds = null);
+
+public sealed record SavePayrollGroupRequest(
+    [Required, MaxLength(100)] string Name,
+    [Required, MaxLength(30)] string Code,
+    [MaxLength(300)] string? Description,
+    [Range(0, 100000000)] decimal DefaultBasicSalary = 0,
+    [MaxLength(30)] string PayFrequency = "Monthly",
+    bool IsActive = true,
+    [Range(0, 100)] decimal DeductionPercent = 0,
+    IReadOnlyList<Guid>? EmployeeIds = null);

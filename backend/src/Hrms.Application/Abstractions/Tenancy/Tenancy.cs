@@ -97,10 +97,54 @@ public interface ITenantDatabaseService
 
     Task SetUserPasswordAsync(string databaseName, string email, string passwordHash, CancellationToken ct = default, string? plainPassword = null);
 
+    Task<bool> EmailExistsAsync(string databaseName, string email, CancellationToken ct = default);
+
+    Task SyncCompanyMetadataAsync(
+        string databaseName,
+        string oldAdminEmail,
+        string newAdminEmail,
+        string adminFullName,
+        string companyName,
+        string? contactEmail,
+        string? timeZone,
+        string? logoUrl,
+        bool isDefault,
+        string? resetPasswordHash = null,
+        CancellationToken ct = default);
+
     Task<int> CountUsersAsync(string databaseName, CancellationToken ct = default);
 
     Task<IReadOnlyList<CompanyEmployeeSummaryDto>> GetEmployeesAsync(string databaseName, CancellationToken ct = default);
 
     /// <summary>Safely drops a tenant database.</summary>
     Task DropDatabaseAsync(string databaseName, CancellationToken ct = default);
+}
+
+public enum EmailCheckScope
+{
+    /// <summary>Check all companies in the master registry and all tenant databases.</summary>
+    AllTenants = 0,
+
+    /// <summary>Check AdminEmail on all companies, plus ContactEmail and tenant databases for other companies.</summary>
+    ForEmployeeInTenant = 1,
+
+    /// <summary>Check master registry and tenant databases only for companies other than the excluded company.</summary>
+    OtherTenantsOnly = 2,
+}
+
+public sealed record GlobalEmailConflict(
+    string Email,
+    Guid? CompanyId,
+    string? CompanyCode,
+    string? CompanyName,
+    bool IsMasterAdminOrContact);
+
+/// <summary>Enforces email uniqueness across the master registry and all tenant databases.</summary>
+public interface IGlobalEmailUniquenessService
+{
+    Task<GlobalEmailConflict?> FindConflictAsync(
+        string email,
+        Guid? excludeCompanyId = null,
+        EmailCheckScope scope = EmailCheckScope.AllTenants,
+        CancellationToken ct = default);
 }

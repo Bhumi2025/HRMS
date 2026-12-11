@@ -98,6 +98,10 @@ public interface IUnitOfWork
 
     IRepository<OffboardingRecord> OffboardingRecords { get; }
 
+    IRepository<LeaveBalanceAdjustment> LeaveBalanceAdjustments { get; }
+
+    IRepository<PayrollGroup> PayrollGroups { get; }
+
     Task<int> SaveChangesAsync(CancellationToken ct = default);
 
     Task<IAsyncDisposable?> TryAcquireAppLockAsync(string lockKey, TimeSpan timeout, CancellationToken ct = default);

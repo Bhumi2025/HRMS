@@ -166,17 +166,13 @@
               <div class="header-title-box">
                 <h3 class="widget-title-nowrap">Attendance Overview</h3>
                 @if (hrEmployees().length > 1) {
-                <div class="hr-selector-badge">
-                  <select class="hr-dropdown" [value]="selectedHrEmployeeId()" (change)="onHrEmployeeChange($event)"
-                    title="Select HR Employee">
-                    @for (hr of hrEmployees(); track hr.id) {
-                    <option [value]="hr.id">{{ hr.firstName }} {{ hr.lastName }}</option>
-                    }
-                  </select>
-                  <svg class="chevron-icon" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                    stroke-width="2.5">
-                    <path d="M6 9l6 6 6-6" />
-                  </svg>
+                <div class="hr-selector-badge" title="Select HR Employee">
+                  <app-select
+                    [pill]="true"
+                    [options]="hrEmployeeSelectOptions()"
+                    [value]="selectedHrEmployeeId()"
+                    (valueChange)="onHrEmployeeChange($event)"
+                  />
                 </div>
                 } @else if (hrEmployees().length === 1) {
                 <div class="hr-badge-single" title="HR Attendance Overview">
@@ -184,17 +180,13 @@
                   <span>{{ hrEmployees()[0].firstName }} {{ hrEmployees()[0].lastName }}</span>
                 </div>
                 }
-                <div class="month-selector-badge">
-                  <select class="month-dropdown" [value]="selectedMonthKey()" (change)="onMonthChange($event)"
-                    title="Select Month & Year">
-                    @for (m of availableMonths(); track m.key) {
-                    <option [value]="m.key" [selected]="m.key === selectedMonthKey()">{{ m.label }}</option>
-                    }
-                  </select>
-                  <svg class="chevron-icon" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                    stroke-width="2.5">
-                    <path d="M6 9l6 6 6-6" />
-                  </svg>
+                <div class="month-selector-badge" title="Select Month & Year">
+                  <app-select
+                    [pill]="true"
+                    [options]="monthSelectOptions()"
+                    [value]="selectedMonthKey()"
+                    (valueChange)="onMonthChange($event)"
+                  />
                 </div>
               </div>
             </div>
@@ -624,7 +616,7 @@
               </div>
               <div class="holiday-details">
                 <div class="holiday-name">{{ h.name }}</div>
-                <div class="holiday-sub">{{ h.dayLabel }} · <span class="holiday-pill">{{ h.type }}</span></div>
+                <div class="holiday-sub">{{ h.dayLabel }}</div>
               </div>
             </a>
             } @empty {

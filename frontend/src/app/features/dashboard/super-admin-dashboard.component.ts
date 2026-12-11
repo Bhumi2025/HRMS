@@ -10,10 +10,11 @@ import { IconDirective } from '../../core/icons/icon.directive';
 import { ToastService } from '../../core/services/toast.service';
 import { TablePaginationComponent, paginateSlice } from '../../shared/table-pagination.component';
 import { NoAutofillDirective } from '../../shared/no-autofill.directive';
+import { SelectComponent, SelectOption } from '../../shared/select.component';
 
 @Component({
   selector: 'app-super-admin-dashboard',
-  imports: [CommonModule, FormsModule, IconDirective, DatePipe, TablePaginationComponent, NoAutofillDirective],
+  imports: [CommonModule, FormsModule, IconDirective, DatePipe, TablePaginationComponent, NoAutofillDirective, SelectComponent],
   template: `
     <div class="super-admin-dashboard">
       <!-- 4 Top KPI Cards for Super Admin Platform -->
@@ -382,48 +383,53 @@ import { NoAutofillDirective } from '../../shared/no-autofill.directive';
                 @let d = selectedCompanyDetail()!;
 
                 <!-- Company Details Grid Box (matches Image 2) -->
-                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 16px 24px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 18px 20px; margin-bottom: 22px;">
+                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 16px 24px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; padding: 18px 20px; margin-bottom: 22px;">
                   <div>
-                    <div style="font-size: 11px; font-weight: 700; color: #64748b; text-transform: uppercase; letter-spacing: 0.04em;">COMPANY CODE</div>
-                    <div style="font-weight: 700; font-size: 13.5px; color: #0f172a; margin-top: 2px;">{{ d.code }}</div>
+                    <div style="font-size: 11px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em;">COMPANY CODE</div>
+                    <div style="font-weight: 700; font-size: 13.5px; color: var(--text); margin-top: 2px;">{{ d.code }}</div>
                   </div>
                   <div>
-                    <div style="font-size: 11px; font-weight: 700; color: #64748b; text-transform: uppercase; letter-spacing: 0.04em;">STATUS</div>
+                    <div style="font-size: 11px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em;">STATUS</div>
                     <div style="margin-top: 2px;">
-                      <span class="badge" style="background: rgba(16, 185, 129, 0.15); color: #059669; font-weight: 700; font-size: 11px; padding: 2px 10px; border-radius: 12px;">
+                      <span
+                        class="badge"
+                        [style.background]="d.status === 'Active' ? 'var(--success-soft)' : 'var(--danger-soft)'"
+                        [style.color]="d.status === 'Active' ? 'var(--success-text)' : 'var(--danger-text)'"
+                        style="font-weight: 700; font-size: 11px; padding: 2px 10px; border-radius: 12px;"
+                      >
                         {{ d.status }}
                       </span>
                     </div>
                   </div>
                   <div>
-                    <div style="font-size: 11px; font-weight: 700; color: #64748b; text-transform: uppercase; letter-spacing: 0.04em;">DEDICATED DATABASE</div>
-                    <div style="font-family: monospace; font-size: 13px; font-weight: 600; color: #2563eb; margin-top: 2px;">{{ d.databaseName || '—' }}</div>
+                    <div style="font-size: 11px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em;">DEDICATED DATABASE</div>
+                    <div style="font-family: var(--font-mono); font-size: 13px; font-weight: 600; color: var(--p); margin-top: 2px;">{{ d.databaseName || '—' }}</div>
                   </div>
                   <div>
-                    <div style="font-size: 11px; font-weight: 700; color: #64748b; text-transform: uppercase; letter-spacing: 0.04em;">TIME ZONE</div>
-                    <div style="font-size: 13px; font-weight: 600; color: #0f172a; margin-top: 2px;">{{ d.timeZone || 'UTC' }}</div>
+                    <div style="font-size: 11px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em;">TIME ZONE</div>
+                    <div style="font-size: 13px; font-weight: 600; color: var(--text); margin-top: 2px;">{{ d.timeZone || 'UTC' }}</div>
                   </div>
                   <div>
-                    <div style="font-size: 11px; font-weight: 700; color: #64748b; text-transform: uppercase; letter-spacing: 0.04em;">ADMINISTRATOR</div>
-                    <div style="font-size: 13px; font-weight: 600; color: #0f172a; margin-top: 2px;">{{ d.adminFullName }}</div>
-                    <div style="font-size: 12px; color: #64748b;">{{ d.adminEmail }}</div>
+                    <div style="font-size: 11px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em;">ADMINISTRATOR</div>
+                    <div style="font-size: 13px; font-weight: 600; color: var(--text); margin-top: 2px;">{{ d.adminFullName }}</div>
+                    <div style="font-size: 12px; color: var(--muted);">{{ d.adminEmail }}</div>
                   </div>
                   <div>
-                    <div style="font-size: 11px; font-weight: 700; color: #64748b; text-transform: uppercase; letter-spacing: 0.04em;">TOTAL STAFF</div>
-                    <div style="font-size: 13px; font-weight: 700; color: #10b981; margin-top: 2px;">
+                    <div style="font-size: 11px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em;">TOTAL STAFF</div>
+                    <div style="font-size: 13px; font-weight: 700; color: var(--success); margin-top: 2px;">
                       {{ d.employees?.length || d.employeeCount || 0 }} Employees
                     </div>
-                    <div style="font-size: 11.5px; color: #64748b;">Live From Tenant Schema</div>
+                    <div style="font-size: 11.5px; color: var(--muted);">Live From Tenant Schema</div>
                   </div>
                   @if (d.contactName || d.contactEmail) {
                     <div>
-                      <div style="font-size: 11px; font-weight: 700; color: #64748b; text-transform: uppercase; letter-spacing: 0.04em;">CONTACT PERSON</div>
-                      <div style="font-size: 13px; color: #0f172a; margin-top: 2px;">{{ d.contactName || '—' }} ({{ d.contactEmail || '—' }})</div>
+                      <div style="font-size: 11px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em;">CONTACT PERSON</div>
+                      <div style="font-size: 13px; color: var(--text); margin-top: 2px;">{{ d.contactName || '—' }} ({{ d.contactEmail || '—' }})</div>
                     </div>
                   }
                   <div>
-                    <div style="font-size: 11px; font-weight: 700; color: #64748b; text-transform: uppercase; letter-spacing: 0.04em;">PROVISIONED AT</div>
-                    <div style="font-size: 12.5px; color: #0f172a; margin-top: 2px;">
+                    <div style="font-size: 11px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em;">PROVISIONED AT</div>
+                    <div style="font-size: 12.5px; color: var(--text); margin-top: 2px;">
                       {{ d.provisionedAtUtc ? (d.provisionedAtUtc | date: 'medium') : '—' }}
                     </div>
                   </div>
@@ -432,10 +438,10 @@ import { NoAutofillDirective } from '../../shared/no-autofill.directive';
                 <!-- Section: Company Employees (matches Image 2) -->
                 <div>
                   <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; flex-wrap: wrap; gap: 8px;">
-                    <div style="font-weight: 700; font-size: 14px; color: #0f172a; display: flex; align-items: center; gap: 8px;">
+                    <div style="font-weight: 700; font-size: 14px; color: var(--text); display: flex; align-items: center; gap: 8px;">
                       <span [appIcon]="'user'"></span>
                       <span>Company Employees</span>
-                      <span class="badge" style="background: rgba(37, 99, 235, 0.1); color: #2563eb; font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 4px;">
+                      <span class="badge" style="background: var(--p-soft); color: var(--p); font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 4px;">
                         {{ d.employees?.length || 0 }} Total
                       </span>
                     </div>
@@ -455,38 +461,38 @@ import { NoAutofillDirective } from '../../shared/no-autofill.directive';
 
                   @if (d.employees && d.employees.length > 0) {
                     @if (pagedModalEmployees().length > 0) {
-                      <div class="table-responsive" style="border: 1px solid #e2e8f0; border-radius: 8px; overflow: hidden;">
+                      <div class="table-responsive" style="border: 1px solid var(--border); border-radius: 8px; overflow: hidden;">
                         <table class="employees-mini-table" style="width: 100%; border-collapse: collapse; font-size: 13px;">
                           <thead>
-                            <tr style="background: #f8fafc; border-bottom: 1px solid #e2e8f0;">
-                              <th style="padding: 10px 12px; text-align: left; font-size: 11px; font-weight: 700; color: #64748b; text-transform: uppercase;">Code</th>
-                              <th style="padding: 10px 12px; text-align: left; font-size: 11px; font-weight: 700; color: #64748b; text-transform: uppercase;">Employee Name</th>
-                              <th style="padding: 10px 12px; text-align: left; font-size: 11px; font-weight: 700; color: #64748b; text-transform: uppercase;">Work Email</th>
-                              <th style="padding: 10px 12px; text-align: left; font-size: 11px; font-weight: 700; color: #64748b; text-transform: uppercase;">Department</th>
-                              <th style="padding: 10px 12px; text-align: left; font-size: 11px; font-weight: 700; color: #64748b; text-transform: uppercase;">Role</th>
-                              <th style="padding: 10px 12px; text-align: center; font-size: 11px; font-weight: 700; color: #64748b; text-transform: uppercase;">Status</th>
+                            <tr style="background: var(--surface-2); border-bottom: 1px solid var(--border);">
+                              <th style="padding: 10px 12px; text-align: left; font-size: 11px; font-weight: 700; color: var(--muted); text-transform: uppercase;">Code</th>
+                              <th style="padding: 10px 12px; text-align: left; font-size: 11px; font-weight: 700; color: var(--muted); text-transform: uppercase;">Employee Name</th>
+                              <th style="padding: 10px 12px; text-align: left; font-size: 11px; font-weight: 700; color: var(--muted); text-transform: uppercase;">Work Email</th>
+                              <th style="padding: 10px 12px; text-align: left; font-size: 11px; font-weight: 700; color: var(--muted); text-transform: uppercase;">Department</th>
+                              <th style="padding: 10px 12px; text-align: left; font-size: 11px; font-weight: 700; color: var(--muted); text-transform: uppercase;">Role</th>
+                              <th style="padding: 10px 12px; text-align: center; font-size: 11px; font-weight: 700; color: var(--muted); text-transform: uppercase;">Status</th>
                             </tr>
                           </thead>
                           <tbody>
                             @for (emp of pagedModalEmployees(); track emp.id) {
-                              <tr style="border-bottom: 1px solid #f1f5f9;">
-                                <td style="padding: 10px 12px; font-family: monospace; font-size: 12px; font-weight: 600;">
+                              <tr style="border-bottom: 1px solid var(--border);">
+                                <td style="padding: 10px 12px; font-family: var(--font-mono); font-size: 12px; font-weight: 600;">
                                   {{ emp.employeeCode }}
                                 </td>
-                                <td style="padding: 10px 12px; font-weight: 600; color: #0f172a;">
+                                <td style="padding: 10px 12px; font-weight: 600; color: var(--text);">
                                   {{ emp.fullName }}
                                 </td>
-                                <td style="padding: 10px 12px; color: #64748b; font-size: 12px;">
+                                <td style="padding: 10px 12px; color: var(--muted); font-size: 12px;">
                                   {{ emp.email }}
                                 </td>
                                 <td style="padding: 10px 12px;">
                                   @if (emp.department) {
-                                    <span class="badge" style="background: rgba(100, 116, 139, 0.1); color: #0f172a; font-size: 11px;">{{ emp.department }}</span>
+                                    <span class="badge" style="background: var(--surface-3); color: var(--text-2); font-size: 11px;">{{ emp.department }}</span>
                                   } @else {
-                                    <span style="color: #94a3b8;">—</span>
+                                    <span style="color: var(--muted);">—</span>
                                   }
                                 </td>
-                                <td style="padding: 10px 12px; color: #64748b; font-size: 12px;">
+                                <td style="padding: 10px 12px; color: var(--muted); font-size: 12px;">
                                   {{ emp.designation || 'Staff' }}
                                 </td>
                                 <td style="padding: 10px 12px; text-align: center;">
@@ -534,16 +540,16 @@ import { NoAutofillDirective } from '../../shared/no-autofill.directive';
                         </div>
                       </div>
                     } @else {
-                      <div style="text-align: center; padding: 24px; color: #64748b; background: #f8fafc; border-radius: 8px; border: 1px solid #e2e8f0;">
+                      <div style="text-align: center; padding: 24px; color: var(--muted); background: var(--surface-2); border-radius: 8px; border: 1px solid var(--border);">
                         No employees match "{{ empModalSearch() }}"
                       </div>
                     }
                   } @else {
                     <!-- Empty State matching Image 2 exactly -->
-                    <div style="text-align: center; padding: 40px 20px; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 8px;">
-                      <div style="font-size: 32px; color: #3b286d; margin-bottom: 8px;">👥</div>
-                      <div style="font-weight: 700; color: #0f172a; font-size: 14px;">No Employees In This Company Yet</div>
-                      <div style="font-size: 12.5px; color: #64748b; margin-top: 4px;">
+                    <div style="text-align: center; padding: 40px 20px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px;">
+                      <div style="font-size: 32px; color: var(--p); margin-bottom: 8px;">👥</div>
+                      <div style="font-weight: 700; color: var(--text); font-size: 14px;">No Employees In This Company Yet</div>
+                      <div style="font-size: 12.5px; color: var(--muted); margin-top: 4px;">
                         Employees Created By The Company Admin Will Appear Here With Live Data From The Tenant Database.
                       </div>
                     </div>
@@ -553,7 +559,7 @@ import { NoAutofillDirective } from '../../shared/no-autofill.directive';
             </div>
 
             <!-- Modal Footer -->
-            <div class="modal-footer" style="padding: 16px 24px; border-top: 1px solid #e2e8f0; display: flex; justify-content: space-between; align-items: center;">
+            <div class="modal-footer" style="padding: 16px 24px; border-top: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center;">
               @if (selectedCompanyListItem(); as item) {
                 @if (!item.isDefault) {
                   <button
@@ -600,11 +606,11 @@ import { NoAutofillDirective } from '../../shared/no-autofill.directive';
                 </div>
                 <div class="form-group">
                   <label class="form-label" style="display: block; font-size: 12.5px; font-weight: 700; margin-bottom: 6px;">Time Zone</label>
-                  <select class="form-input" [(ngModel)]="createOrgForm.timeZone" style="width: 100%; height: 38px;">
-                    @for (tz of standardTimezones; track tz.value) {
-                      <option [value]="tz.value">{{ tz.label }}</option>
-                    }
-                  </select>
+                  <app-select
+                    width="100%"
+                    [options]="standardTimezoneOptions"
+                    [(ngModel)]="createOrgForm.timeZone"
+                  />
                 </div>
               </div>
 
@@ -734,8 +740,8 @@ import { NoAutofillDirective } from '../../shared/no-autofill.directive';
       }
       .filter-pills {
         display: flex;
-        background: #f1f5f9;
-        border: 1px solid #e2e8f0;
+        background: var(--surface-3);
+        border: 1px solid var(--border);
         padding: 4px;
         border-radius: 10px;
         gap: 4px;
@@ -747,16 +753,16 @@ import { NoAutofillDirective } from '../../shared/no-autofill.directive';
         font-weight: 600;
         padding: 6px 14px;
         border-radius: 7px;
-        color: #64748b;
+        color: var(--muted);
         cursor: pointer;
         transition: all 0.15s ease-in-out;
       }
       .pill-btn:hover:not(.active) {
-        color: #0f172a;
-        background: rgba(255, 255, 255, 0.6);
+        color: var(--text);
+        background: var(--surface);
       }
       .pill-btn.active {
-        background: #2563eb;
+        background: var(--p);
         color: #ffffff;
         font-weight: 700;
         box-shadow: 0 2px 6px rgba(37, 99, 235, 0.28);
@@ -801,7 +807,7 @@ import { NoAutofillDirective } from '../../shared/no-autofill.directive';
         padding: 2px 4px;
       }
       .clear-search-btn:hover {
-        color: #0f172a;
+        color: var(--text);
       }
 
       .active-tenant-chip {
@@ -1037,7 +1043,7 @@ import { NoAutofillDirective } from '../../shared/no-autofill.directive';
         font-size: 11.5px;
         font-weight: 700;
         cursor: pointer;
-        background: #ffffff;
+        background: var(--surface);
         transition: all 0.15s ease;
       }
       .btn-status-outline.status-active {
@@ -1274,9 +1280,9 @@ import { NoAutofillDirective } from '../../shared/no-autofill.directive';
         align-items: center;
         gap: 6px;
       }
-      .stat-value.text-blue { color: #2563eb; }
-      .stat-value.text-emerald { color: #059669; }
-      .stat-value.text-slate { color: #1e293b; }
+      .stat-value.text-blue { color: var(--p); }
+      .stat-value.text-emerald { color: var(--success); }
+      .stat-value.text-slate { color: var(--text); }
       .stat-meta {
         font-size: 11px;
         color: var(--muted, #94a3b8);
@@ -1396,11 +1402,11 @@ import { NoAutofillDirective } from '../../shared/no-autofill.directive';
       .dept-badge {
         display: inline-block;
         padding: 2px 7px;
-        background: #f1f5f9;
+        background: var(--surface-3);
         border-radius: 4px;
         font-size: 11px;
         font-weight: 600;
-        color: #334155;
+        color: var(--text-2);
       }
 
       .empty-employees-box {
@@ -1515,10 +1521,10 @@ import { NoAutofillDirective } from '../../shared/no-autofill.directive';
         justify-content: center;
         flex-shrink: 0;
       }
-      .kpi-icon-wrap.icon-purple { background: #f3e8ff; color: #9333ea; }
-      .kpi-icon-wrap.icon-green { background: #dcfce7; color: #16a34a; }
-      .kpi-icon-wrap.icon-coral { background: #fee2e2; color: #dc2626; }
-      .kpi-icon-wrap.icon-amber { background: #fef3c7; color: #d97706; }
+      .kpi-icon-wrap.icon-purple { background: rgba(168, 85, 247, 0.15); color: #a855f7; }
+      .kpi-icon-wrap.icon-green { background: var(--success-soft); color: var(--success); }
+      .kpi-icon-wrap.icon-coral { background: var(--danger-soft); color: var(--danger); }
+      .kpi-icon-wrap.icon-amber { background: var(--warning-soft); color: var(--warning); }
       .kpi-card-val {
         font-size: 1.35rem;
         font-weight: 800;
@@ -1540,9 +1546,9 @@ import { NoAutofillDirective } from '../../shared/no-autofill.directive';
         padding: 2px 7px;
         border-radius: 10px;
       }
-      .meta-pill.positive { background: #ecfdf5; color: #059669; }
-      .meta-pill.neutral { background: #f1f5f9; color: #475569; }
-      .meta-pill.alert { background: #fff1f2; color: #e11d48; }
+      .meta-pill.positive { background: var(--success-soft); color: var(--success-text); }
+      .meta-pill.neutral { background: var(--surface-3); color: var(--text-2); }
+      .meta-pill.alert { background: var(--danger-soft); color: var(--danger-text); }
 
       /* Mobile Tenant Cards */
       .desktop-table-wrap {
@@ -1666,6 +1672,10 @@ export class SuperAdminDashboardComponent implements OnInit, OnDestroy, AfterVie
   private readonly session = inject(SessionService);
 
   protected readonly standardTimezones = STANDARD_TIMEZONES;
+  protected readonly standardTimezoneOptions: SelectOption[] = this.standardTimezones.map((tz) => ({
+    v: tz.value,
+    l: tz.label,
+  }));
   private pollTimer: ReturnType<typeof setInterval> | null = null;
 
   protected readonly isRefreshing = signal<boolean>(false);

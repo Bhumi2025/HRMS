@@ -1,11 +1,16 @@
 import { CommonModule } from '@angular/common';
-import { Component, OnInit, computed, inject, signal } from '@angular/core';
+import { Component, HostListener, OnInit, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ApiService } from '../../core/api/api.service';
 import { IconDirective } from '../../core/icons/icon.directive';
+import { ConfirmDialogService } from '../../core/services/confirm-dialog.service';
 import { PermissionService } from '../../core/services/permission.service';
 import { ToastService } from '../../core/services/toast.service';
+import { ModalBackdropTracker, extractApiError } from '../../core/utils/validation.util';
 import { TablePaginationComponent, paginateSlice } from '../../shared/table-pagination.component';
+import { Time12hPickerComponent, formatTime12h, normalizeTime24h } from '../../shared/time-12h-picker.component';
+
+const ALL_DAYS_OF_WEEK = [0, 1, 2, 3, 4, 5, 6];
 
 export interface ShiftTemplateItem {
   id: string;
@@ -22,7 +27,7 @@ export interface ShiftTemplateItem {
 
 @Component({
   selector: 'app-shift',
-  imports: [CommonModule, FormsModule, IconDirective, TablePaginationComponent],
+  imports: [CommonModule, FormsModule, IconDirective, TablePaginationComponent, Time12hPickerComponent],
   template: `
     <!-- SHIFT TEMPLATES CARD -->
     <div class="card">
@@ -61,7 +66,7 @@ export interface ShiftTemplateItem {
                   <span class="badge" style="background: var(--p-soft); color: var(--p); font-weight: 700;">{{ s.code }}</span>
                 </td>
                 <td style="font-size: 13px; font-weight: 600;">
-                  {{ s.startTime }} - {{ s.endTime }}
+                  {{ formatTimeDisplay(s.startTime) }} - {{ formatTimeDisplay(s.endTime) }}
                 </td>
                 <td style="font-size: 13px;">
                   <span style="font-weight: 700;">{{ s.fullDayHours }} hrs</span> (Half: {{ s.halfDayHours }}h)
@@ -70,7 +75,7 @@ export interface ShiftTemplateItem {
                   {{ s.gracePeriodMinutes }} mins
                 </td>
                 <td style="font-size: 13px;">
-                  <span class="badge" style="background: var(--bg); border: 1px solid var(--border);">{{ s.workingDays }}</span>
+                  <span class="badge" style="background: var(--bg); border: 1px solid var(--border);">{{ companyWeekPolicyLabel() }}</span>
                 </td>
                 <td>
                   <span class="badge badge-success">Active</span>
@@ -105,53 +110,52 @@ export interface ShiftTemplateItem {
 
     <!-- Modal: Add / Edit Shift Template -->
     @if (showShiftModal()) {
-      <div class="modal-overlay open" (click)="closeShiftModal()">
-        <div class="modal" style="max-width: 500px;" (click)="$event.stopPropagation()">
+      <div class="modal-overlay open" (mousedown)="backdrop.onPointerDown($event)" (click)="onOverlayClick($event)">
+        <div class="modal" style="max-width: 540px;" (click)="$event.stopPropagation()">
           <div class="modal-header">
             <div style="font-size: 1.1rem; font-weight: 700;">{{ editingShiftId() ? 'Edit Shift' : 'Add Shift' }}</div>
-            <button class="btn btn-ghost btn-sm" (click)="closeShiftModal()"><span [appIcon]="'x'"></span></button>
+            <button type="button" class="btn btn-ghost btn-sm" (click)="requestCloseShiftModal()"><span [appIcon]="'x'"></span></button>
           </div>
           <div class="modal-body">
             <div class="form-group">
               <label class="form-label">Shift Name <span style="color: var(--danger)">*</span></label>
-              <input class="form-control" type="text" [(ngModel)]="shiftForm.name" placeholder="e.g. Morning Shift" />
+              <input class="form-control" type="text" maxlength="80" [(ngModel)]="shiftForm.name" placeholder="e.g. Morning Shift" />
             </div>
             <div class="form-group">
               <label class="form-label">Shift Code <span style="color: var(--danger)">*</span></label>
-              <input class="form-control" type="text" [(ngModel)]="shiftForm.code" placeholder="e.g. MS, GS, NS, ES" />
+              <input class="form-control" type="text" maxlength="16" [(ngModel)]="shiftForm.code" placeholder="e.g. MS, GS, NS, ES" />
             </div>
             <div class="grid-2">
               <div class="form-group">
                 <label class="form-label">Start Time <span style="color: var(--danger)">*</span></label>
-                <input class="form-control" type="time" [(ngModel)]="shiftForm.startTime" />
+                <app-time-picker [(ngModel)]="shiftForm.startTime" />
               </div>
               <div class="form-group">
                 <label class="form-label">End Time <span style="color: var(--danger)">*</span></label>
-                <input class="form-control" type="time" [(ngModel)]="shiftForm.endTime" />
+                <app-time-picker [(ngModel)]="shiftForm.endTime" />
               </div>
             </div>
             <div class="grid-2">
               <div class="form-group">
                 <label class="form-label">Grace Period (Minutes)</label>
-                <input class="form-control" type="number" [(ngModel)]="shiftForm.gracePeriodMinutes" />
+                <input class="form-control" type="number" min="0" max="240" [(ngModel)]="shiftForm.gracePeriodMinutes" />
               </div>
               <div class="form-group">
                 <label class="form-label">Full Day Hours</label>
-                <input class="form-control" type="number" step="0.5" [(ngModel)]="shiftForm.fullDayHours" />
+                <input class="form-control" type="number" step="0.5" min="1" max="24" [(ngModel)]="shiftForm.fullDayHours" />
               </div>
             </div>
             <div class="form-group">
               <label class="form-label">Half Day Hours</label>
-              <input class="form-control" type="number" step="0.5" [(ngModel)]="shiftForm.halfDayHours" />
+              <input class="form-control" type="number" step="0.5" min="0.5" max="12" [(ngModel)]="shiftForm.halfDayHours" />
             </div>
-            <div class="form-group">
-              <label class="form-label">Working Days</label>
-              <input class="form-control" type="text" [(ngModel)]="shiftForm.workingDays" placeholder="e.g. Mon - Fri" />
+            <div style="font-size: 12px; color: var(--muted); background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px;">
+              Weekly Off schedule follows Company Policy (<strong>{{ companyWeekPolicyLabel() }}</strong>), configurable in <strong>Company &rarr; Company Profile</strong>.
             </div>
           </div>
           <div class="modal-footer">
-            <button class="btn btn-outline" (click)="closeShiftModal()">Cancel</button>
-            <button class="btn btn-primary" (click)="saveShiftTemplate()">Save Shift</button>
+            <button type="button" class="btn btn-outline" (click)="requestCloseShiftModal()">Cancel</button>
+            <button type="button" class="btn btn-primary" (click)="saveShiftTemplate()">Save Shift</button>
           </div>
         </div>
       </div>
@@ -161,13 +165,17 @@ export interface ShiftTemplateItem {
 export class ShiftComponent implements OnInit {
   private readonly api = inject(ApiService);
   private readonly toast = inject(ToastService);
+  private readonly confirmDialog = inject(ConfirmDialogService);
   protected readonly perms = inject(PermissionService);
+  protected readonly backdrop = new ModalBackdropTracker();
 
   protected readonly showShiftModal = signal(false);
   protected readonly editingShiftId = signal<string | null>(null);
   protected readonly templates = signal<ShiftTemplateItem[]>([]);
+  protected readonly workingDaysPerWeek = signal<number>(5.0);
   protected readonly page = signal(1);
   protected readonly paginatedTemplates = computed(() => paginateSlice(this.templates(), this.page()));
+  private initialSnapshot = '';
 
   protected shiftForm = {
     name: '',
@@ -177,11 +185,37 @@ export class ShiftComponent implements OnInit {
     gracePeriodMinutes: 15,
     halfDayHours: 4.5,
     fullDayHours: 9.0,
-    workingDays: 'Mon - Fri',
   };
 
+  @HostListener('document:keydown.escape')
+  onEscapeKey(): void {
+    if (this.showShiftModal() && !this.confirmDialog.state()) {
+      void this.requestCloseShiftModal();
+    }
+  }
+
   ngOnInit(): void {
+    this.api.company().subscribe({
+      next: (c) => {
+        if (c?.workingDaysPerWeek) {
+          this.workingDaysPerWeek.set(Number(c.workingDaysPerWeek) || 5.0);
+        }
+      },
+      error: () => { },
+    });
     this.loadShiftTemplates();
+  }
+
+  protected formatTimeDisplay(raw?: string | null): string {
+    return formatTime12h(raw);
+  }
+
+  protected companyWeekPolicyLabel(): string {
+    const wd = this.workingDaysPerWeek();
+    if (wd >= 7) return 'All 7 Days (No Week Off)';
+    if (wd >= 6) return 'Mon - Sat (Sun Week Off)';
+    if (wd >= 5.5) return '5.5 Days (Half Sat, Sun Week Off)';
+    return 'Mon - Fri (Sat & Sun Off)';
   }
 
   protected loadShiftTemplates(): void {
@@ -190,23 +224,16 @@ export class ShiftComponent implements OnInit {
         this.templates.set(
           (list || []).map((t: any) => {
             let code = t.code || '';
-            let workingDays = t.workingDays || '';
             if (t.description) {
-              const match = t.description.match(/Code:\s*([^|]+)(?:\s*\|\s*(.*))?/i);
-              if (match) {
-                if (!code) code = match[1].trim();
-                if (!workingDays && match[2]) workingDays = match[2].trim();
-              }
+              const match = t.description.match(/Code:\s*([^|]+)/i);
+              if (match && !code) code = match[1].trim();
             }
             if (!code) {
               code = t.name ? t.name.split(' ').map((w: string) => w[0]).join('').toUpperCase() : 'GEN';
             }
-            if (!workingDays) workingDays = 'Mon - Fri';
 
-            let rawStart = t.startTime || t.shiftdays?.[0]?.startTime || '09:00';
-            let rawEnd = t.endTime || t.shiftdays?.[0]?.endTime || '18:00';
-            if (typeof rawStart === 'string' && rawStart.length > 5) rawStart = rawStart.slice(0, 5);
-            if (typeof rawEnd === 'string' && rawEnd.length > 5) rawEnd = rawEnd.slice(0, 5);
+            const rawStart = normalizeTime24h(t.startTime || t.shiftdays?.[0]?.startTime) || '09:00';
+            const rawEnd = normalizeTime24h(t.endTime || t.shiftdays?.[0]?.endTime) || '18:00';
 
             return {
               id: t.id,
@@ -217,7 +244,7 @@ export class ShiftComponent implements OnInit {
               gracePeriodMinutes: t.gracePeriodMinutes ?? 15,
               halfDayHours: t.halfDayHours ?? 4.5,
               fullDayHours: t.fullDayHours ?? 9.0,
-              workingDays,
+              workingDays: this.companyWeekPolicyLabel(),
               isActive: t.isActive ?? true,
             };
           })
@@ -239,8 +266,8 @@ export class ShiftComponent implements OnInit {
       gracePeriodMinutes: 15,
       halfDayHours: 4.5,
       fullDayHours: 9.0,
-      workingDays: 'Mon - Fri',
     };
+    this.initialSnapshot = this.captureSnapshot();
     this.showShiftModal.set(true);
   }
 
@@ -249,14 +276,31 @@ export class ShiftComponent implements OnInit {
     this.shiftForm = {
       name: s.name,
       code: s.code,
-      startTime: s.startTime,
-      endTime: s.endTime,
+      startTime: normalizeTime24h(s.startTime) || '09:00',
+      endTime: normalizeTime24h(s.endTime) || '18:00',
       gracePeriodMinutes: s.gracePeriodMinutes,
       halfDayHours: s.halfDayHours,
       fullDayHours: s.fullDayHours,
-      workingDays: s.workingDays,
     };
+    this.initialSnapshot = this.captureSnapshot();
     this.showShiftModal.set(true);
+  }
+
+  private captureSnapshot(): string {
+    return JSON.stringify(this.shiftForm);
+  }
+
+  protected onOverlayClick(event: MouseEvent): void {
+    if (!this.backdrop.shouldCloseOnClick(event)) return;
+    void this.requestCloseShiftModal();
+  }
+
+  protected async requestCloseShiftModal(): Promise<void> {
+    if (this.captureSnapshot() !== this.initialSnapshot) {
+      const discard = await this.confirmDialog.confirmDiscardChanges('Shift');
+      if (!discard) return;
+    }
+    this.closeShiftModal();
   }
 
   protected closeShiftModal(): void {
@@ -270,21 +314,33 @@ export class ShiftComponent implements OnInit {
       return;
     }
 
-    const start = this.shiftForm.startTime || '09:00';
-    const end = this.shiftForm.endTime || '18:00';
+    const start = normalizeTime24h(this.shiftForm.startTime);
+    const end = normalizeTime24h(this.shiftForm.endTime);
+    if (!start || !end) {
+      this.toast.show('Please select valid Start Time and End Time.', 'warning');
+      return;
+    }
+
+    const wd = this.workingDaysPerWeek();
+    const isWeekOff = (dow: number): boolean => {
+      if (wd >= 7) return false;
+      if (wd >= 5.5) return dow === 0;
+      return dow === 0 || dow === 6;
+    };
+
     const payload = {
       name: this.shiftForm.name.trim(),
-      description: `Code: ${this.shiftForm.code.trim()} | ${this.shiftForm.workingDays || 'Mon - Fri'}`,
+      description: `Code: ${this.shiftForm.code.trim()} | ${this.companyWeekPolicyLabel()}`,
       gracePeriodMinutes: Number(this.shiftForm.gracePeriodMinutes) || 15,
       halfDayHours: Number(this.shiftForm.halfDayHours) || 4.5,
       fullDayHours: Number(this.shiftForm.fullDayHours) || 9.0,
       isDefault: false,
       isNightShift: this.shiftForm.name.toLowerCase().includes('night'),
-      shiftdays: [1, 2, 3, 4, 5].map((d) => ({
-        dayOfWeek: d,
-        startTime: start.length === 5 ? `${start}:00` : start,
-        endTime: end.length === 5 ? `${end}:00` : end,
-        isWeekOff: false,
+      shiftdays: ALL_DAYS_OF_WEEK.map((dow) => ({
+        dayOfWeek: dow,
+        startTime: `${start}:00`,
+        endTime: `${end}:00`,
+        isWeekOff: isWeekOff(dow),
         breakMinutes: 60,
       })),
     };
@@ -298,7 +354,7 @@ export class ShiftComponent implements OnInit {
           this.closeShiftModal();
         },
         error: (err) => {
-          this.toast.show(err?.error?.title ?? 'Failed to update shift', 'danger');
+          this.toast.show(extractApiError(err, 'Failed to update shift'), 'danger');
         },
       });
     } else {
@@ -309,23 +365,28 @@ export class ShiftComponent implements OnInit {
           this.closeShiftModal();
         },
         error: (err) => {
-          this.toast.show(err?.error?.title ?? 'Failed to create shift', 'danger');
+          this.toast.show(extractApiError(err, 'Failed to create shift'), 'danger');
         },
       });
     }
   }
 
-  protected deleteShift(id: string): void {
-    if (!confirm('Are you sure you want to delete this shift?')) {
-      return;
-    }
+  protected async deleteShift(id: string): Promise<void> {
+    const ok = await this.confirmDialog.confirm({
+      title: 'Delete Shift',
+      message: 'Are you sure you want to delete this shift template?',
+      confirmText: 'Delete',
+      tone: 'danger',
+    });
+    if (!ok) return;
+
     this.api.deleteShiftTemplate(id).subscribe({
       next: () => {
         this.toast.show('Shift deleted successfully', 'success');
         this.loadShiftTemplates();
       },
       error: (err) => {
-        this.toast.show(err?.error?.title ?? 'Failed to delete shift', 'danger');
+        this.toast.show(extractApiError(err, 'Failed to delete shift'), 'danger');
       },
     });
   }

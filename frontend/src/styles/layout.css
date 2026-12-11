@@ -191,6 +191,93 @@
   min-width: 0;
 }
 
+.tenant-btn {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 4px 12px 4px 6px;
+  color: var(--text);
+  text-decoration: none;
+  transition: border-color 0.16s ease, background-color 0.16s ease, transform 0.16s ease;
+}
+
+.tenant-btn.is-clickable {
+  cursor: pointer;
+}
+
+.tenant-btn.is-clickable:hover {
+  border-color: var(--p);
+  background: var(--surface-2);
+}
+
+.tenant-logo-img {
+  width: 36px;
+  height: 36px;
+  object-fit: contain;
+  border-radius: 8px;
+  background: #ffffff;
+  border: 1px solid var(--border);
+  padding: 2px;
+  flex-shrink: 0;
+}
+
+.tenant-title-text {
+  font-size: 12.5px;
+  font-weight: 700;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.greet-text {
+  font-family: var(--font-display);
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text);
+  line-height: 1.25;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: baseline;
+}
+
+.greet-char {
+  display: inline-block;
+  white-space: pre;
+}
+
+.greet-text.is-animating .greet-char {
+  opacity: 0;
+  animation: greetCharReveal 0.36s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  animation-delay: calc(var(--char-idx, 0) * 32ms);
+}
+
+@keyframes greetCharReveal {
+  0% {
+    opacity: 0;
+    transform: translateY(7px) scale(0.88);
+    filter: blur(2px);
+  }
+  65% {
+    opacity: 1;
+    transform: translateY(-1px) scale(1.02);
+    filter: blur(0);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+    filter: blur(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .greet-text.is-animating .greet-char {
+    opacity: 1;
+    animation: none;
+  }
+}
+
 .header-search {
   display: flex;
   align-items: center;
@@ -205,7 +292,7 @@
 
 .header-search:focus-within {
   border-color: var(--p);
-  background: #fff;
+  background: var(--surface);
 }
 
 .header-search input {
@@ -595,10 +682,17 @@
   }
 
   .tenant-btn {
-    padding: 4px 10px !important;
-    font-size: 12px !important;
-    max-width: 210px !important;
-    height: 32px !important;
+    padding: 3px 10px 3px 5px !important;
+    font-size: 11.5px !important;
+    max-width: 220px !important;
+    height: 36px !important;
+    gap: 7px !important;
+  }
+
+  .tenant-logo-img {
+    width: 26px !important;
+    height: 26px !important;
+    border-radius: 6px !important;
   }
 
   .tenant-btn span {

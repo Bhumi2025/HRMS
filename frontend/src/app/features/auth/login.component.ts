@@ -11,6 +11,7 @@ import { SessionService } from '../../core/services/session.service';
 import { ToastService } from '../../core/services/toast.service';
 import { CurrencyService } from '../../core/services/currency.service';
 import { SafeHtmlPipe } from '../../shared/safe-html.pipe';
+import { ThemeToggleBtnComponent } from '../../shared/theme-toggle-btn.component';
 import { environment } from '../../../environments/environment';
 import { FaceMatchEvaluation, FaceRecognitionService } from '../../core/services/face-recognition.service';
 
@@ -28,7 +29,7 @@ interface Slide {
  */
 @Component({
   selector: 'app-login',
-  imports: [CommonModule, FormsModule, RouterLink, IconDirective, SafeHtmlPipe],
+  imports: [CommonModule, FormsModule, RouterLink, IconDirective, SafeHtmlPipe, ThemeToggleBtnComponent],
   templateUrl: './login.component.html',
   styleUrls: ['./login-face.component.css'],
 })
@@ -51,7 +52,7 @@ export class LoginComponent implements OnInit, OnDestroy {
 
   /** Seeded backend accounts used to prefill credentials. */
   protected readonly demoAccounts: { role: Role; label: string; email: string; password: string; companyCode?: string }[] = [
-    { role: 'Super Admin', label: 'Super Admin', email: 'admin@hrnexus.com', password: 'Admin@123' },
+    { role: 'Super Admin', label: 'Super Admin', email: 'admin@hrnexus.com', password: 'Admin@12345' },
     { role: 'Company Admin', label: 'Company Admin', email: 'companyadmin@hrnexus.com', password: 'Admin@123' },
     { role: 'HR Manager', label: 'HR Manager', email: 'hr@hrnexus.com', password: 'Hr@12345' },
     { role: 'Employee', label: 'James Okafor', email: 'james@hrnexus.com', password: 'Employee@123' },

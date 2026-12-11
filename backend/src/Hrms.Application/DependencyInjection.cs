@@ -1,4 +1,5 @@
 using Hrms.Application.Abstractions.Services;
+using Hrms.Application.Abstractions.Tenancy;
 using Hrms.Application.Services;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -9,6 +10,7 @@ public static class DependencyInjection
 {
     public static IServiceCollection AddApplication(this IServiceCollection services)
     {
+        services.AddScoped<IGlobalEmailUniquenessService, GlobalEmailUniquenessService>();
         services.AddScoped<IAuthService, AuthService>();
         services.AddScoped<IEmployeeService, EmployeeService>();
         services.AddScoped<INotificationService, NotificationService>();

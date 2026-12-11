@@ -24,6 +24,7 @@ public sealed class EmployeeService : IEmployeeService
     private readonly ILogger<EmployeeService>? _logger;
     private readonly IJwtTokenService? _tokenService;
     private readonly AppOptions _appOptions;
+    private readonly IGlobalEmailUniquenessService? _emailUniqueness;
 
     public EmployeeService(
         IUnitOfWork uow,
@@ -33,7 +34,8 @@ public sealed class EmployeeService : IEmployeeService
         ITenantContext? tenantContext = null,
         ILogger<EmployeeService>? logger = null,
         IJwtTokenService? tokenService = null,
-        IOptions<AppOptions>? appOptions = null)
+        IOptions<AppOptions>? appOptions = null,
+        IGlobalEmailUniquenessService? emailUniqueness = null)
     {
         _uow = uow;
         _currentUser = currentUser;
@@ -43,6 +45,7 @@ public sealed class EmployeeService : IEmployeeService
         _logger = logger;
         _tokenService = tokenService;
         _appOptions = appOptions?.Value ?? new AppOptions();
+        _emailUniqueness = emailUniqueness;
     }
 
     public async Task<PagedResult<EmployeeListItemDto>> SearchAsync(EmployeeQuery query, CancellationToken ct = default)
@@ -108,28 +111,69 @@ public sealed class EmployeeService : IEmployeeService
         return new PagedResult<EmployeeListItemDto>(dtos, total, page, pageSize);
     }
 
-    public async Task<bool> IsEmailAvailableAsync(string email, Guid? excludeEmployeeId = null, CancellationToken ct = default)
+    public async Task<bool> IsEmailAvailableAsync(string email, Guid? excludeEmployeeId = null, CancellationToken ct = default) =>
+        (await CheckEmailAvailabilityAsync(email, excludeEmployeeId, ct)).Available;
+
+    public async Task<EmailAvailabilityResult> CheckEmailAvailabilityAsync(string email, Guid? excludeEmployeeId = null, CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(email))
         {
-            return false;
+            return new EmailAvailabilityResult(false, "Please provide a valid email address.");
         }
 
         var lowerEmail = email.Trim().ToLowerInvariant();
+        if (!IsValidEmailFormat(lowerEmail))
+        {
+            return new EmailAvailabilityResult(false, "Please provide a valid email address (e.g. name@company.com).");
+        }
         var normEmail = lowerEmail.ToUpperInvariant();
 
+        string? existingEmpEmail = null;
+        if (excludeEmployeeId.HasValue)
+        {
+            var currentEmp = await _uow.Employees.GetByIdAsync(excludeEmployeeId.Value, ct);
+            existingEmpEmail = currentEmp?.Email?.Trim().ToLowerInvariant();
+        }
+        var isUnchangedEmail = excludeEmployeeId.HasValue &&
+                               !string.IsNullOrWhiteSpace(existingEmpEmail) &&
+                               string.Equals(existingEmpEmail, lowerEmail, StringComparison.OrdinalIgnoreCase);
+
         var userExists = await _uow.Users.AnyAsync(
-            _uow.Users.Query().Where(u => u.NormalizedEmail == normEmail && (!excludeEmployeeId.HasValue || u.EmployeeId != excludeEmployeeId.Value)),
+            _uow.Users.Query().Where(u =>
+                (u.NormalizedEmail == normEmail || u.Email.ToLower() == lowerEmail) &&
+                (!excludeEmployeeId.HasValue ||
+                    (u.EmployeeId != null && u.EmployeeId != excludeEmployeeId.Value) ||
+                    (u.EmployeeId == null && (!isUnchangedEmail || u.Email.ToLower() != existingEmpEmail)))),
             ct);
         if (userExists)
         {
-            return false;
+            return new EmailAvailabilityResult(false, $"A user with email '{lowerEmail}' already exists in this company. Email ID must be unique.");
         }
 
         var empExists = await _uow.Employees.AnyAsync(
             _uow.Employees.Query().Where(e => e.Email.ToLower() == lowerEmail && (!excludeEmployeeId.HasValue || e.Id != excludeEmployeeId.Value)),
             ct);
-        return !empExists;
+        if (empExists)
+        {
+            return new EmailAvailabilityResult(false, $"A user with email '{lowerEmail}' already exists in this company. Email ID must be unique.");
+        }
+
+        if (!isUnchangedEmail && _emailUniqueness is not null)
+        {
+            var conflict = await _emailUniqueness.FindConflictAsync(
+                lowerEmail,
+                _tenantContext?.CompanyId,
+                EmailCheckScope.ForEmployeeInTenant,
+                ct);
+            if (conflict is not null)
+            {
+                return new EmailAvailabilityResult(
+                    false,
+                    $"Email '{lowerEmail}' is already registered in the system. Each email must be unique across all tenants and associated with one role only.");
+            }
+        }
+
+        return new EmailAvailabilityResult(true, null);
     }
 
     public async Task<EmployeeDetailDto> GetAsync(Guid id, CancellationToken ct = default)
@@ -159,15 +203,9 @@ public sealed class EmployeeService : IEmployeeService
 
     public async Task<EmployeeDetailDto> CreateAsync(CreateEmployeeRequest request, CancellationToken ct = default)
     {
-        if (string.IsNullOrWhiteSpace(request.FirstName) || request.FirstName.Trim().Length < 2)
-        {
-            throw new ValidationException("First name is required and must be at least 2 characters.");
-        }
-
-        if (string.IsNullOrWhiteSpace(request.LastName))
-        {
-            throw new ValidationException("Last name is required.");
-        }
+        var firstName = ValidatePersonName(request.FirstName, "First name", required: true, minLetters: 2)!;
+        var middleName = ValidatePersonName(request.MiddleName, "Middle name", required: false, minLetters: 1);
+        var lastName = ValidatePersonName(request.LastName, "Last name", required: true, minLetters: 1)!;
 
         if (string.IsNullOrWhiteSpace(request.JobTitle))
         {
@@ -185,7 +223,7 @@ public sealed class EmployeeService : IEmployeeService
         }
 
         var email = request.Email.Trim().ToLowerInvariant();
-        if (!System.Text.RegularExpressions.Regex.IsMatch(email, @"^[^@\s]+@[^@\s]+\.[^@\s]+$"))
+        if (!IsValidEmailFormat(email))
         {
             throw new ValidationException("Please provide a valid email address.");
         }
@@ -203,6 +241,19 @@ public sealed class EmployeeService : IEmployeeService
             await _uow.Employees.AnyAsync(_uow.Employees.Query().Where(e => e.Email.ToLower() == email), ct))
         {
             throw new ConflictException($"A user with email '{email}' already exists in this company. Email ID must be unique.");
+        }
+
+        if (_emailUniqueness is not null)
+        {
+            var conflict = await _emailUniqueness.FindConflictAsync(
+                email,
+                _tenantContext?.CompanyId,
+                EmailCheckScope.ForEmployeeInTenant,
+                ct);
+            if (conflict is not null)
+            {
+                throw new ConflictException($"Email '{email}' is already registered in the system. Each email must be unique across all tenants and associated with one role only.");
+            }
         }
 
         var department = await _uow.Departments.GetByIdAsync(request.DepartmentId, ct)
@@ -225,9 +276,9 @@ public sealed class EmployeeService : IEmployeeService
         {
             EmployeeCode = $"EMP-{nextNum}",
             Salutation = string.IsNullOrWhiteSpace(request.Salutation) ? null : request.Salutation.Trim(),
-            FirstName = request.FirstName.Trim(),
-            MiddleName = string.IsNullOrWhiteSpace(request.MiddleName) ? null : request.MiddleName.Trim(),
-            LastName = request.LastName.Trim(),
+            FirstName = firstName,
+            MiddleName = middleName,
+            LastName = lastName,
             Email = email,
             Phone = string.IsNullOrWhiteSpace(request.Phone) ? null : request.Phone.Trim(),
             DepartmentId = department.Id,
@@ -235,6 +286,7 @@ public sealed class EmployeeService : IEmployeeService
             BranchId = request.BranchId,
             ShiftId = request.ShiftId,
             ReportingManagerId = request.ReportingManagerId,
+            PayrollGroupId = request.PayrollGroupId,
             JobTitle = request.JobTitle.Trim(),
             Grade = string.IsNullOrWhiteSpace(request.Grade) ? string.Empty : request.Grade.Trim(),
             EmploymentType = request.EmploymentType,
@@ -259,8 +311,7 @@ public sealed class EmployeeService : IEmployeeService
             BankName = string.IsNullOrWhiteSpace(request.BankName) ? null : request.BankName.Trim(),
             AccountName = string.IsNullOrWhiteSpace(request.AccountName) ? null : request.AccountName.Trim(),
             AccountNumber = string.IsNullOrWhiteSpace(request.AccountNumber) ? null : request.AccountNumber.Trim(),
-            Iban = string.IsNullOrWhiteSpace(request.Iban) ? request.IfscCode?.Trim() : request.Iban.Trim(),
-            IfscCode = string.IsNullOrWhiteSpace(request.IfscCode) ? request.Iban?.Trim() : request.IfscCode.Trim(),
+            IfscCode = string.IsNullOrWhiteSpace(request.IfscCode) ? null : request.IfscCode.Trim(),
             PaymentMode = request.PaymentMode ?? PaymentMode.BankTransfer,
             Password = string.IsNullOrWhiteSpace(request.Password) ? null : request.Password.Trim(),
         };
@@ -280,8 +331,8 @@ public sealed class EmployeeService : IEmployeeService
 
         role ??= await ResolveRoleAsync("Employee", ct) ?? (await _uow.Roles.ListAsync(ct)).First();
 
-        var firstInitial = request.FirstName.Trim().Length > 0 ? request.FirstName.Trim()[0] : 'E';
-        var lastInitial = request.LastName.Trim().Length > 0 ? request.LastName.Trim()[0] : 'M';
+        var firstInitial = firstName.Length > 0 ? firstName[0] : 'E';
+        var lastInitial = lastName.Length > 0 ? lastName[0] : 'M';
         var initials = $"{firstInitial}{lastInitial}".Trim().ToUpperInvariant();
 
         var user = new User
@@ -289,7 +340,7 @@ public sealed class EmployeeService : IEmployeeService
             Email = email,
             NormalizedEmail = email.ToUpperInvariant(),
             PasswordHash = _passwordHasher.Hash(passwordToHash),
-            FullName = $"{request.FirstName.Trim()} {request.LastName.Trim()}".Trim(),
+            FullName = $"{firstName} {lastName}".Trim(),
             Initials = string.IsNullOrWhiteSpace(initials) ? "EM" : initials,
             RoleId = role.Id,
             EmployeeId = employee.Id,
@@ -300,12 +351,19 @@ public sealed class EmployeeService : IEmployeeService
 
         await _uow.SaveChangesAsync(ct);
 
+        var emailStatus = (Sent: false, Error: (string?)null, SetPasswordUrl: (string?)null);
         if (request.SendWelcomeEmail)
         {
-            await SendOnboardingWelcomeEmailAsync(employee, linkedUserId, role.Name, ct);
+            emailStatus = await SendOnboardingWelcomeEmailAsync(employee, linkedUserId, role.Name, ct);
         }
 
-        return await GetAsync(employee.Id, ct);
+        var detail = await GetAsync(employee.Id, ct);
+        return detail with
+        {
+            WelcomeEmailSent = emailStatus.Sent,
+            WelcomeEmailError = emailStatus.Error,
+            SetPasswordUrl = emailStatus.SetPasswordUrl,
+        };
     }
 
         public async Task<EmployeeDetailDto> UpdateAsync(Guid id, UpdateEmployeeRequest request, CancellationToken ct = default)
@@ -315,8 +373,12 @@ public sealed class EmployeeService : IEmployeeService
 
             await EnsureCallerCanEditEmployeeAsync(employee, ct);
 
+            var firstName = ValidatePersonName(request.FirstName, "First name", required: true, minLetters: 2)!;
+            var middleName = ValidatePersonName(request.MiddleName, "Middle name", required: false, minLetters: 1);
+            var lastName = ValidatePersonName(request.LastName, "Last name", required: true, minLetters: 1)!;
+
             var email = request.Email.Trim().ToLowerInvariant();
-            if (!System.Text.RegularExpressions.Regex.IsMatch(email, @"^[^@\s]+@[^@\s]+\.[^@\s]+$"))
+            if (!IsValidEmailFormat(email))
             {
                 throw new ValidationException("Please provide a valid email address.");
             }
@@ -331,10 +393,29 @@ public sealed class EmployeeService : IEmployeeService
             }
 
             var normEmail = email.ToUpperInvariant();
+            var previousEmailLower = (employee.Email ?? string.Empty).Trim().ToLowerInvariant();
+            var emailChanged = !string.Equals(previousEmailLower, email, StringComparison.OrdinalIgnoreCase);
+
             if (await _uow.Employees.AnyAsync(_uow.Employees.Query().Where(e => e.Email.ToLower() == email && e.Id != id), ct) ||
-                await _uow.Users.AnyAsync(_uow.Users.Query().Where(u => u.NormalizedEmail == normEmail && u.EmployeeId != id), ct))
+                await _uow.Users.AnyAsync(_uow.Users.Query().Where(u =>
+                    (u.NormalizedEmail == normEmail || u.Email.ToLower() == email) &&
+                    ((u.EmployeeId != null && u.EmployeeId != id) ||
+                     (u.EmployeeId == null && (emailChanged || u.Email.ToLower() != previousEmailLower)))), ct))
             {
                 throw new ConflictException($"A user with email '{email}' already exists in this company. Email ID must be unique.");
+            }
+
+            if (emailChanged && _emailUniqueness is not null)
+            {
+                var conflict = await _emailUniqueness.FindConflictAsync(
+                    email,
+                    _tenantContext?.CompanyId,
+                    EmailCheckScope.ForEmployeeInTenant,
+                    ct);
+                if (conflict is not null)
+                {
+                    throw new ConflictException($"Email '{email}' is already registered in the system. Each email must be unique across all tenants and associated with one role only.");
+                }
             }
 
             _ = await _uow.Departments.GetByIdAsync(request.DepartmentId, ct)
@@ -342,15 +423,18 @@ public sealed class EmployeeService : IEmployeeService
 
             var previousEmail = employee.Email;
             employee.Salutation = string.IsNullOrWhiteSpace(request.Salutation) ? null : request.Salutation.Trim();
-            employee.FirstName = request.FirstName.Trim();
-            employee.MiddleName = request.MiddleName?.Trim();
-            employee.LastName = request.LastName.Trim();
+            employee.FirstName = firstName;
+            employee.MiddleName = middleName;
+            employee.LastName = lastName;
             employee.Email = email;
             employee.Phone = request.Phone;
             employee.DepartmentId = request.DepartmentId;
             employee.DesignationId = request.DesignationId;
             employee.BranchId = request.BranchId;
             employee.ReportingManagerId = request.ReportingManagerId;
+            employee.PayrollGroupId = (request.PayrollGroupId is null || request.PayrollGroupId == Guid.Empty)
+                ? null
+                : request.PayrollGroupId.Value;
             employee.JobTitle = request.JobTitle.Trim();
             employee.Grade = string.IsNullOrWhiteSpace(request.Grade) ? string.Empty : request.Grade.Trim();
 
@@ -376,11 +460,11 @@ public sealed class EmployeeService : IEmployeeService
             employee.BankName = !string.IsNullOrWhiteSpace(request.BankName) ? request.BankName.Trim() : (employee.BankName ?? "Emirates NBD");
             employee.AccountName = !string.IsNullOrWhiteSpace(request.AccountName) ? request.AccountName.Trim() : (employee.AccountName ?? $"{employee.FirstName} {employee.LastName}".Trim());
             employee.AccountNumber = !string.IsNullOrWhiteSpace(request.AccountNumber) ? request.AccountNumber.Trim() : employee.AccountNumber;
-            employee.Iban = !string.IsNullOrWhiteSpace(request.Iban) ? request.Iban.Trim() : employee.Iban;
-            employee.IfscCode = !string.IsNullOrWhiteSpace(request.IfscCode) ? request.IfscCode.Trim() : employee.IfscCode;
-            employee.SwiftCode = !string.IsNullOrWhiteSpace(request.SwiftCode) ? request.SwiftCode.Trim() : employee.SwiftCode;
+            employee.Iban = null;
+            employee.IfscCode = request.IfscCode is null ? employee.IfscCode : (string.IsNullOrWhiteSpace(request.IfscCode) ? null : request.IfscCode.Trim());
+            employee.SwiftCode = null;
             employee.PaymentMode = request.PaymentMode;
-            employee.WpsId = request.WpsId;
+            employee.WpsId = null;
             employee.PassportNumber = request.PassportNumber;
             employee.PassportExpiry = request.PassportExpiry;
             employee.VisaNumber = request.VisaNumber;
@@ -422,7 +506,7 @@ public sealed class EmployeeService : IEmployeeService
         }
 
         // Keep dedicated EmployeeBanks table in sync with primary employee bank details
-        if (!string.IsNullOrWhiteSpace(employee.AccountNumber) || !string.IsNullOrWhiteSpace(employee.BankName) || !string.IsNullOrWhiteSpace(employee.Iban))
+        if (!string.IsNullOrWhiteSpace(employee.AccountNumber) || !string.IsNullOrWhiteSpace(employee.BankName) || !string.IsNullOrWhiteSpace(employee.IfscCode))
         {
             var primaryBank = await _uow.EmployeeBanks.FirstOrDefaultAsync(
                 _uow.EmployeeBanks.Query().Where(b => b.EmployeeId == employee.Id && b.IsPrimary), ct);
@@ -435,15 +519,15 @@ public sealed class EmployeeService : IEmployeeService
 
             var resolvedBankName = !string.IsNullOrWhiteSpace(employee.BankName) ? employee.BankName : "Emirates NBD";
             var resolvedAccountHolder = !string.IsNullOrWhiteSpace(employee.AccountName) ? employee.AccountName : $"{employee.FirstName} {employee.LastName}".Trim();
-            var resolvedAccountNo = !string.IsNullOrWhiteSpace(employee.AccountNumber) ? employee.AccountNumber : (employee.Iban ?? "Not Set");
-            var resolvedIfscOrSwift = employee.SwiftCode ?? employee.IfscCode ?? employee.Iban;
+            var resolvedAccountNo = !string.IsNullOrWhiteSpace(employee.AccountNumber) ? employee.AccountNumber : "Not Set";
+            var resolvedIfsc = employee.IfscCode;
 
             if (primaryBank != null)
             {
                 primaryBank.BankName = resolvedBankName;
                 primaryBank.AccountHolderName = resolvedAccountHolder;
                 primaryBank.AccountNumber = resolvedAccountNo;
-                primaryBank.IfscOrSwiftCode = resolvedIfscOrSwift;
+                primaryBank.IfscOrSwiftCode = resolvedIfsc;
                 primaryBank.IsPrimary = true;
                 _uow.EmployeeBanks.Update(primaryBank);
             }
@@ -455,7 +539,7 @@ public sealed class EmployeeService : IEmployeeService
                     BankName = resolvedBankName,
                     AccountHolderName = resolvedAccountHolder,
                     AccountNumber = resolvedAccountNo,
-                    IfscOrSwiftCode = resolvedIfscOrSwift,
+                    IfscOrSwiftCode = resolvedIfsc,
                     IsPrimary = true,
                 };
                 await _uow.EmployeeBanks.AddAsync(primaryBank, ct);
@@ -621,7 +705,9 @@ public sealed class EmployeeService : IEmployeeService
         e.IsFaceEnrolled,
         e.FacePhotoUrl,
         roleCode,
-        roleName);
+        roleName,
+        e.PayrollGroupId,
+        e.PayrollGroup?.Name);
 
     private static EmployeeDetailDto ToDetailDto(Employee e, string? roleCode = null, string? roleName = null, bool hasPassword = false) => new(
         e.Id,
@@ -665,11 +751,8 @@ public sealed class EmployeeService : IEmployeeService
         e.BankName,
         e.AccountName,
         e.AccountNumber,
-        e.Iban,
         e.IfscCode,
-        e.SwiftCode,
         e.PaymentMode.ToString(),
-        e.WpsId,
         e.PassportNumber,
         e.PassportExpiry,
         e.VisaNumber,
@@ -682,7 +765,72 @@ public sealed class EmployeeService : IEmployeeService
         e.EmergencyContactName,
         e.EmergencyContactPhone,
         e.Password,
-        hasPassword || !string.IsNullOrWhiteSpace(e.Password));
+        hasPassword || !string.IsNullOrWhiteSpace(e.Password),
+        e.PayrollGroupId,
+        e.PayrollGroup?.Name);
+
+    public async Task<ResendWelcomeEmailResponse> ResendWelcomeEmailAsync(Guid id, CancellationToken ct = default)
+    {
+        var employee = await _uow.Employees.GetWithDetailsAsync(id, ct)
+                       ?? throw NotFoundException.For("Employee", id);
+
+        var normEmail = employee.Email.Trim().ToUpperInvariant();
+        var linkedUser = await _uow.Users.FirstOrDefaultAsync(
+            _uow.Users.Query().Where(u => u.EmployeeId == id || u.NormalizedEmail == normEmail || u.Email == employee.Email),
+            ct);
+        var userId = linkedUser?.Id ?? employee.Id;
+        var roleName = "Employee";
+        if (linkedUser is not null)
+        {
+            var role = await _uow.Roles.GetByIdAsync(linkedUser.RoleId, ct);
+            if (!string.IsNullOrWhiteSpace(role?.Name)) roleName = role.Name;
+        }
+
+        var (sent, error, url) = await SendOnboardingWelcomeEmailAsync(employee, userId, roleName, ct);
+        return new ResendWelcomeEmailResponse(sent, url, error);
+    }
+
+    private static string? ValidatePersonName(string? value, string fieldLabel, bool required, int minLetters)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            if (required)
+            {
+                throw new ValidationException($"{fieldLabel} is required.");
+            }
+            return null;
+        }
+
+        var clean = System.Text.RegularExpressions.Regex.Replace(value.Trim(), @"\s+", " ");
+        if (clean.Length > 50)
+        {
+            throw new ValidationException($"{fieldLabel} cannot exceed 50 characters.");
+        }
+
+        if (!System.Text.RegularExpressions.Regex.IsMatch(clean, @"^[\p{L}][\p{L}\s'\-.]*$"))
+        {
+            throw new ValidationException($"{fieldLabel} can only contain letters, spaces, hyphens, apostrophes, and periods (no numbers or symbols).");
+        }
+
+        var letterCount = clean.Count(char.IsLetter);
+        if (letterCount < minLetters)
+        {
+            throw new ValidationException($"{fieldLabel} must contain at least {minLetters} letter(s).");
+        }
+
+        return clean;
+    }
+
+    private static bool IsValidEmailFormat(string email)
+    {
+        if (string.IsNullOrWhiteSpace(email) || email.Contains("..", StringComparison.Ordinal))
+        {
+            return false;
+        }
+        return System.Text.RegularExpressions.Regex.IsMatch(
+            email,
+            @"^[A-Za-z0-9][A-Za-z0-9._%+\-]*@[A-Za-z0-9][A-Za-z0-9.\-]*\.[A-Za-z]{2,}$");
+    }
 
     private static decimal Gross(Employee e) =>
         e.BasicSalary + e.HousingAllowance + e.TransportAllowance + e.MobileAllowance + e.OtherAllowances;
@@ -763,13 +911,18 @@ public sealed class EmployeeService : IEmployeeService
         _uow.Users.Update(linkedUser);
     }
 
-    private async Task SendOnboardingWelcomeEmailAsync(Employee employee, Guid userId, string roleName, CancellationToken ct)
+    private async Task<(bool Sent, string? Error, string? SetPasswordUrl)> SendOnboardingWelcomeEmailAsync(
+        Employee employee,
+        Guid userId,
+        string roleName,
+        CancellationToken ct)
     {
-        if (_emailSender is null || string.IsNullOrWhiteSpace(employee.Email))
+        if (string.IsNullOrWhiteSpace(employee.Email))
         {
-            return;
+            return (false, "Employee email is missing.", null);
         }
 
+        string? setPasswordUrl = null;
         try
         {
             var companySettings = await _uow.CompanySettings.FirstOrDefaultAsync(
@@ -798,9 +951,14 @@ public sealed class EmployeeService : IEmployeeService
                     companyName),
                 TimeSpan.FromHours(expiryHours)) ?? string.Empty;
 
-            var setPasswordUrl = string.IsNullOrEmpty(token)
+            setPasswordUrl = string.IsNullOrEmpty(token)
                 ? $"{baseUrl}/set-password"
                 : $"{baseUrl}/set-password?token={Uri.EscapeDataString(token)}";
+
+            if (_emailSender is null)
+            {
+                return (false, "Email sender is not configured.", setPasswordUrl);
+            }
 
             var resolvedRole = string.IsNullOrWhiteSpace(roleName) ? "Employee" : roleName.Trim();
             var safeCompany = WebUtility.HtmlEncode(companyName);
@@ -866,11 +1024,15 @@ public sealed class EmployeeService : IEmployeeService
             if (!result.Delivered && !result.Simulated)
             {
                 _logger?.LogWarning("Onboarding email delivery failed for {EmployeeCode}: {Error}", employee.EmployeeCode, result.Error);
+                return (false, result.Error ?? "Email delivery failed.", setPasswordUrl);
             }
+
+            return (true, null, setPasswordUrl);
         }
         catch (Exception ex)
         {
             _logger?.LogWarning(ex, "Unexpected error sending onboarding email for {EmployeeCode}.", employee.EmployeeCode);
+            return (false, ex.Message, setPasswordUrl);
         }
     }
 }

@@ -77,8 +77,11 @@ public sealed class AttendanceController : ControllerBase
     [HttpPost("regularizations/{id:guid}/reject")]
     [Authorize(Policy = "HrAdmin")]
     [ProducesResponseType(typeof(RegularizationDto), StatusCodes.Status200OK)]
-    public async Task<ActionResult<RegularizationDto>> RejectRegularization(Guid id, CancellationToken ct) =>
-        Ok(await _attendance.DecideRegularizationAsync(id, false, ct));
+    public async Task<ActionResult<RegularizationDto>> RejectRegularization(
+        Guid id,
+        [FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] RegularizationDecisionRequest? request,
+        CancellationToken ct) =>
+        Ok(await _attendance.DecideRegularizationAsync(id, false, ct, request?.Note));
 
     [HttpPost("punch")]
     [Authorize]

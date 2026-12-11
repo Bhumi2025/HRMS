@@ -4,6 +4,7 @@ import { FormsModule } from '@angular/forms';
 import { ApiService } from '../../core/api/api.service';
 import { SessionService } from '../../core/services/session.service';
 import { ToastService } from '../../core/services/toast.service';
+import { SelectComponent, SelectOption } from '../../shared/select.component';
 
 interface Announcement {
   id?: string;
@@ -13,30 +14,32 @@ interface Announcement {
   time: string;
   tag: string;
   rawSeverity?: string;
+  expiresAtUtc?: string | null;
+  isExpired?: boolean;
 }
 
 /** Announcements & Notices management. */
 @Component({
   selector: 'app-emp-announcements',
-  imports: [CommonModule, FormsModule],
+  imports: [CommonModule, FormsModule, SelectComponent],
   template: `
     <div class="announcements-container" style="display: flex; flex-direction: column; flex: 1; height: 100%; min-height: 0;">
       <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 22px; flex-wrap: wrap; gap: 12px; flex-shrink: 0">
         <!-- Filter Tabs / Header Info -->
-        @if (!isHrManager()) {
-          <div style="display: flex; align-items: center; gap: 4px; background: var(--surface); padding: 4px; border-radius: 10px; border: 1px solid var(--border)">
+        <div style="display: flex; align-items: center; gap: 4px; background: var(--surface); padding: 4px; border-radius: 10px; border: 1px solid var(--border); flex-wrap: wrap">
+          <button
+            type="button"
+            (click)="setFilter('active')"
+            [style.background]="activeFilter() === 'active' ? 'var(--p)' : 'transparent'"
+            [style.color]="activeFilter() === 'active' ? '#fff' : 'var(--text)'"
+            style="border: none; border-radius: 7px; padding: 6px 14px; font-size: 13px; font-weight: 600; cursor: pointer; transition: all 0.15s"
+          >
+            Active ({{ activeCount() }})
+          </button>
+          @if (!isHrManager()) {
             <button
               type="button"
-              (click)="activeFilter.set('all')"
-              [style.background]="activeFilter() === 'all' ? 'var(--p)' : 'transparent'"
-              [style.color]="activeFilter() === 'all' ? '#fff' : 'var(--text)'"
-              style="border: none; border-radius: 7px; padding: 6px 14px; font-size: 13px; font-weight: 600; cursor: pointer; transition: all 0.15s"
-            >
-              All ({{ announcements().length }})
-            </button>
-            <button
-              type="button"
-              (click)="activeFilter.set('unread')"
+              (click)="setFilter('unread')"
               [style.background]="activeFilter() === 'unread' ? 'var(--p)' : 'transparent'"
               [style.color]="activeFilter() === 'unread' ? '#fff' : 'var(--text)'"
               style="border: none; border-radius: 7px; padding: 6px 14px; font-size: 13px; font-weight: 600; cursor: pointer; transition: all 0.15s"
@@ -45,20 +48,33 @@ interface Announcement {
             </button>
             <button
               type="button"
-              (click)="activeFilter.set('read')"
+              (click)="setFilter('read')"
               [style.background]="activeFilter() === 'read' ? 'var(--p)' : 'transparent'"
               [style.color]="activeFilter() === 'read' ? '#fff' : 'var(--text)'"
               style="border: none; border-radius: 7px; padding: 6px 14px; font-size: 13px; font-weight: 600; cursor: pointer; transition: all 0.15s"
             >
               Read ({{ readCount() }})
             </button>
-          </div>
-        } @else {
-          <div>
-            <h2 style="font-size: 1.25rem; font-weight: 800; color: var(--text); margin: 0 0 4px 0;">Announcements</h2>
-            <p style="font-size: 13px; color: var(--muted); margin: 0;">Total Announcements: {{ announcements().length }}</p>
-          </div>
-        }
+          }
+          <button
+            type="button"
+            (click)="setFilter('expired')"
+            [style.background]="activeFilter() === 'expired' ? 'var(--p)' : 'transparent'"
+            [style.color]="activeFilter() === 'expired' ? '#fff' : 'var(--text)'"
+            style="border: none; border-radius: 7px; padding: 6px 14px; font-size: 13px; font-weight: 600; cursor: pointer; transition: all 0.15s"
+          >
+            Expired ({{ expiredCount() }})
+          </button>
+          <button
+            type="button"
+            (click)="setFilter('all')"
+            [style.background]="activeFilter() === 'all' ? 'var(--p)' : 'transparent'"
+            [style.color]="activeFilter() === 'all' ? '#fff' : 'var(--text)'"
+            style="border: none; border-radius: 7px; padding: 6px 14px; font-size: 13px; font-weight: 600; cursor: pointer; transition: all 0.15s"
+          >
+            All ({{ announcements().length }})
+          </button>
+        </div>
 
         <!-- Header Actions -->
         <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap">
@@ -86,15 +102,38 @@ interface Announcement {
             class="news-card"
             (click)="readNews(a)"
             style="background: var(--surface); border-radius: 14px; border: 1px solid var(--border); box-shadow: var(--shadow); overflow: hidden; cursor: pointer; transition: transform 0.15s ease, box-shadow 0.15s ease;"
-            [style.opacity]="!isHrManager() && isRead(a) ? '0.88' : '1'"
+            [style.opacity]="a.isExpired ? '0.78' : (!isHrManager() && isRead(a) ? '0.88' : '1')"
           >
-            <div [style.background]="barColor(a.type)" [style.height]="!isHrManager() && isRead(a) ? '2px' : '4px'"></div>
+            <div [style.background]="a.isExpired ? 'var(--border-strong)' : barColor(a.type)" [style.height]="a.isExpired || (!isHrManager() && isRead(a)) ? '2px' : '4px'"></div>
             <div style="padding: 16px 20px">
               <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; flex-wrap: wrap; gap: 8px">
                 <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap">
                   <span class="badge" [class]="badgeClass(a.type)">{{ a.tag }}</span>
+
+                  @if (a.isExpired) {
+                    <span
+                      class="badge"
+                      style="font-size: 11px; padding: 3px 8px; border-radius: 12px; background: var(--surface-3); color: var(--muted); border: 1px solid var(--border); font-weight: 600;"
+                    >
+                      Expired · Hidden from Dashboard
+                    </span>
+                  } @else if (a.expiresAtUtc) {
+                    <span
+                      class="badge"
+                      style="font-size: 11px; padding: 3px 8px; border-radius: 12px; background: var(--info-soft); color: var(--info-text); font-weight: 600;"
+                    >
+                      Expires {{ formatExpiryDate(a.expiresAtUtc) }}
+                    </span>
+                  } @else {
+                    <span
+                      class="badge"
+                      style="font-size: 11px; padding: 3px 8px; border-radius: 12px; background: var(--p-soft); color: var(--p); font-weight: 600;"
+                    >
+                      Pinned · No Expiry
+                    </span>
+                  }
                   
-                  @if (!isHrManager()) {
+                  @if (!isHrManager() && !a.isExpired) {
                     @if (isRead(a)) {
                       <span
                         class="badge"
@@ -179,15 +218,19 @@ interface Announcement {
           <div style="text-align: center; padding: 48px; background: var(--surface); border-radius: 14px; border: 1px dashed var(--border)">
             <p style="color: var(--muted); margin-bottom: 14px">
               @if (activeFilter() === 'unread') {
-                No unread news. You are all caught up! 🎉
+                No unread active notices. You are all caught up! 🎉
               } @else if (activeFilter() === 'read') {
-                No read news yet.
+                No read notices yet.
+              } @else if (activeFilter() === 'expired') {
+                No expired announcements in archive.
+              } @else if (activeFilter() === 'active') {
+                No active notices on the Dashboard right now.
               } @else {
-                No active announcements right now.
+                No announcements found.
               }
             </p>
-            @if (canManage()) {
-              <button class="btn btn-primary btn-sm" (click)="openCreateModal()">+ Post the First Announcement</button>
+            @if (canManage() && activeFilter() !== 'expired') {
+              <button class="btn btn-primary btn-sm" (click)="openCreateModal()">+ Post Announcement</button>
             }
           </div>
         }
@@ -300,12 +343,11 @@ interface Announcement {
               </div>
               <div>
                 <label class="form-label" style="display: block; font-size: 13px; font-weight: 600; margin-bottom: 6px; color: var(--text)">Severity Level</label>
-                <select class="form-control" [(ngModel)]="formSeverity" style="width: 100%">
-                  <option value="Info">Info (Blue)</option>
-                  <option value="Success">Success (Green)</option>
-                  <option value="Warning">Warning (Amber)</option>
-                  <option value="Danger">Danger / Urgent (Red)</option>
-                </select>
+                <app-select
+                  width="100%"
+                  [options]="severityOptions"
+                  [(ngModel)]="formSeverity"
+                />
               </div>
             </div>
 
@@ -322,6 +364,30 @@ interface Announcement {
                     {{ tag }}
                   </button>
                 }
+              </div>
+            </div>
+
+            <div>
+              <label class="form-label" style="display: block; font-size: 13px; font-weight: 600; margin-bottom: 6px; color: var(--text)">Dashboard Auto-Expiry</label>
+              <div style="display: grid; grid-template-columns: 1fr auto; gap: 10px; align-items: center">
+                <app-select
+                  width="100%"
+                  [options]="expiryModeOptions"
+                  [(ngModel)]="formExpiryMode"
+                  (ngModelChange)="onExpiryModeChange($event)"
+                />
+                @if (formExpiryMode === 'custom') {
+                  <input
+                    type="date"
+                    class="form-control"
+                    [min]="todayIso"
+                    [(ngModel)]="formExpiryDate"
+                    style="width: 165px"
+                  />
+                }
+              </div>
+              <div style="font-size: 11.5px; color: var(--muted); margin-top: 4px">
+                Expired notices are automatically hidden from the Dashboard Notice Board and kept in the Expired archive.
               </div>
             </div>
 
@@ -469,7 +535,7 @@ export class EmpAnnouncementsComponent implements OnInit {
   protected readonly showModal = signal(false);
   protected readonly isSubmitting = signal(false);
   protected readonly readIds = signal<Set<string>>(new Set());
-  protected readonly activeFilter = signal<'all' | 'unread' | 'read'>('all');
+  protected readonly activeFilter = signal<'active' | 'unread' | 'read' | 'expired' | 'all'>('active');
   protected readonly readingItem = signal<Announcement | null>(null);
 
   // Pagination state for announcements
@@ -480,9 +546,30 @@ export class EmpAnnouncementsComponent implements OnInit {
   protected formTag = 'HR Update';
   protected formSeverity = 'Info';
   protected formMessage = '';
+  protected formExpiryMode: '7' | '14' | '30' | 'custom' | 'never' = '14';
+  protected formExpiryDate = '';
   protected editingId: string | null = null;
+  protected readonly todayIso = EmpAnnouncementsComponent.toLocalIsoDate(new Date());
 
   protected readonly quickTags = ['HR Update', 'Notice', 'Company Event', 'Holiday', 'IT Notice', 'Policy', 'Urgent'];
+  protected readonly severityOptions: SelectOption[] = [
+    { v: 'Info', l: 'Info (Blue)' },
+    { v: 'Success', l: 'Success (Green)' },
+    { v: 'Warning', l: 'Warning (Amber)' },
+    { v: 'Danger', l: 'Danger / Urgent (Red)' },
+  ];
+  protected readonly expiryModeOptions: SelectOption[] = [
+    { v: '7', l: 'Auto-expire after 7 days' },
+    { v: '14', l: 'Auto-expire after 14 days (Recommended)' },
+    { v: '30', l: 'Auto-expire after 30 days' },
+    { v: 'custom', l: 'Custom expiry date' },
+    { v: 'never', l: 'Never expire (Keep pinned on Dashboard)' },
+  ];
+
+  protected setFilter(filter: 'active' | 'unread' | 'read' | 'expired' | 'all'): void {
+    this.activeFilter.set(filter);
+    this.currentPage.set(1);
+  }
 
   private get storageKey(): string {
     const user = this.session.user();
@@ -495,28 +582,41 @@ export class EmpAnnouncementsComponent implements OnInit {
     return this.readIds().has(key);
   }
 
+  protected readonly activeCount = computed(() =>
+    this.announcements().filter((a) => !a.isExpired).length,
+  );
+
+  protected readonly expiredCount = computed(() =>
+    this.announcements().filter((a) => !!a.isExpired).length,
+  );
+
   protected readonly unreadCount = computed(() => {
     const read = this.readIds();
-    return this.announcements().filter((a) => !read.has(a.id || a.title)).length;
+    return this.announcements().filter((a) => !a.isExpired && !read.has(a.id || a.title)).length;
   });
 
   protected readonly readCount = computed(() => {
     const read = this.readIds();
-    return this.announcements().filter((a) => read.has(a.id || a.title)).length;
+    return this.announcements().filter((a) => !a.isExpired && read.has(a.id || a.title)).length;
   });
 
   protected readonly filteredAnnouncements = computed(() => {
     const filter = this.activeFilter();
     const items = this.announcements();
     const read = this.readIds();
-    if (this.isHrManager()) {
-      return items;
+    if (filter === 'active') {
+      return items.filter((a) => !a.isExpired);
     }
-    if (filter === 'unread') {
-      return items.filter((a) => !read.has(a.id || a.title));
+    if (filter === 'expired') {
+      return items.filter((a) => !!a.isExpired);
     }
-    if (filter === 'read') {
-      return items.filter((a) => read.has(a.id || a.title));
+    if (!this.isHrManager()) {
+      if (filter === 'unread') {
+        return items.filter((a) => !a.isExpired && !read.has(a.id || a.title));
+      }
+      if (filter === 'read') {
+        return items.filter((a) => !a.isExpired && read.has(a.id || a.title));
+      }
     }
     return items;
   });
@@ -593,12 +693,12 @@ export class EmpAnnouncementsComponent implements OnInit {
 
   protected markAllAsRead(): void {
     const current = new Set(this.readIds());
-    for (const a of this.announcements()) {
+    for (const a of this.announcements().filter((x) => !x.isExpired)) {
       current.add(a.id || a.title);
     }
     this.readIds.set(current);
     this.saveReadState();
-    this.toast.show('All news marked as read.', 'success');
+    this.toast.show('All active notices marked as read.', 'success');
   }
 
   private saveReadState(): void {
@@ -637,6 +737,8 @@ export class EmpAnnouncementsComponent implements OnInit {
               time: a.publishedLabel,
               tag: a.tag,
               rawSeverity: a.severity || 'Info',
+              expiresAtUtc: a.expiresAtUtc ?? null,
+              isExpired: Boolean(a.isExpired),
             };
           }),
         ),
@@ -653,6 +755,8 @@ export class EmpAnnouncementsComponent implements OnInit {
     this.formTag = 'HR Update';
     this.formSeverity = 'Info';
     this.formMessage = '';
+    this.formExpiryMode = '14';
+    this.formExpiryDate = this.addDaysIso(14);
     this.showModal.set(true);
   }
 
@@ -663,7 +767,60 @@ export class EmpAnnouncementsComponent implements OnInit {
     this.formTag = a.tag;
     this.formSeverity = a.rawSeverity || 'Info';
     this.formMessage = a.msg;
+    if (!a.expiresAtUtc) {
+      this.formExpiryMode = 'never';
+      this.formExpiryDate = this.addDaysIso(14);
+    } else {
+      this.formExpiryMode = 'custom';
+      this.formExpiryDate = EmpAnnouncementsComponent.toLocalIsoDate(new Date(a.expiresAtUtc));
+    }
     this.showModal.set(true);
+  }
+
+  protected onExpiryModeChange(mode: '7' | '14' | '30' | 'custom' | 'never'): void {
+    if (mode === '7' || mode === '14' || mode === '30') {
+      this.formExpiryDate = this.addDaysIso(Number(mode));
+    } else if (mode === 'custom' && !this.formExpiryDate) {
+      this.formExpiryDate = this.addDaysIso(14);
+    }
+  }
+
+  protected formatExpiryDate(iso: string): string {
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return '';
+    return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+  }
+
+  private static toLocalIsoDate(d: Date): string {
+    if (Number.isNaN(d.getTime())) return '';
+    const yyyy = d.getFullYear();
+    const mm = String(d.getMonth() + 1).padStart(2, '0');
+    const dd = String(d.getDate()).padStart(2, '0');
+    return `${yyyy}-${mm}-${dd}`;
+  }
+
+  private addDaysIso(days: number): string {
+    const d = new Date();
+    d.setDate(d.getDate() + days);
+    return EmpAnnouncementsComponent.toLocalIsoDate(d);
+  }
+
+  private resolvePayloadExpiry(): { expiresAtUtc: string | null; neverExpire: boolean } {
+    if (this.formExpiryMode === 'never') {
+      return { expiresAtUtc: null, neverExpire: true };
+    }
+    const targetDate =
+      this.formExpiryMode === 'custom'
+        ? this.formExpiryDate
+        : this.addDaysIso(Number(this.formExpiryMode));
+    if (!targetDate) {
+      return { expiresAtUtc: null, neverExpire: false };
+    }
+    const localEndOfDay = new Date(`${targetDate}T23:59:59`);
+    return {
+      expiresAtUtc: Number.isNaN(localEndOfDay.getTime()) ? null : localEndOfDay.toISOString(),
+      neverExpire: false,
+    };
   }
 
   closeCreateModal(): void {
@@ -681,13 +838,20 @@ export class EmpAnnouncementsComponent implements OnInit {
       this.toast.show('Please enter the announcement message.', 'warning');
       return;
     }
+    if (this.formExpiryMode === 'custom' && !this.formExpiryDate) {
+      this.toast.show('Please choose an expiry date.', 'warning');
+      return;
+    }
 
+    const expiry = this.resolvePayloadExpiry();
     this.isSubmitting.set(true);
     const payload = {
       title: this.formTitle.trim(),
       message: this.formMessage.trim(),
       tag: this.formTag.trim() || 'HR Update',
       severity: this.formSeverity,
+      expiresAtUtc: expiry.expiresAtUtc,
+      neverExpire: expiry.neverExpire,
     };
 
     const action$ = this.editingId

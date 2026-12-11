@@ -103,6 +103,7 @@ public sealed class ApprovalService : IApprovalService
         _ = await _uow.Employees.GetByIdAsync(employeeId, ct)
             ?? throw NotFoundException.For("Employee", employeeId);
 
+        var isHrDirect = _currentUser.IsHrOrAdmin();
         var approval = new ApprovalRequest
         {
             EmployeeId = employeeId,
@@ -110,19 +111,37 @@ public sealed class ApprovalService : IApprovalService
             Title = request.Title.Trim(),
             Details = request.Details.Trim(),
             Priority = request.Priority,
-            Status = ApprovalStatus.Pending,
+            Status = isHrDirect ? ApprovalStatus.Approved : ApprovalStatus.Pending,
             SubmittedAtUtc = DateTime.UtcNow,
+            DecidedAtUtc = isHrDirect ? DateTime.UtcNow : null,
+            DecidedByUserId = isHrDirect ? _currentUser.UserId : null,
+            DecisionNote = isHrDirect ? "Applied directly by HR / Admin" : null,
         };
 
         await _uow.Approvals.AddAsync(approval, ct);
 
         var emp = await _uow.Employees.GetByIdAsync(employeeId, ct);
         var empName = emp != null ? $"{emp.FirstName} {emp.LastName}".Trim() : "Employee";
+
+        Guid? targetUserId = null;
+        if (isHrDirect)
+        {
+            var empUser = await _uow.Users.FirstOrDefaultAsync(_uow.Users.Query().Where(u => u.EmployeeId == employeeId), ct);
+            if (empUser == null && emp != null && !string.IsNullOrWhiteSpace(emp.Email))
+            {
+                empUser = await _uow.Users.FirstOrDefaultAsync(_uow.Users.Query().Where(u => u.Email == emp.Email), ct);
+            }
+            targetUserId = empUser?.Id;
+        }
+
         await _uow.Notifications.AddAsync(new Notification
         {
-            IconKey = "documents",
-            Title = "New Approval Request",
-            Message = $"{empName} submitted {approval.Title}: {approval.Details}",
+            UserId = targetUserId,
+            IconKey = isHrDirect ? "check" : "documents",
+            Title = isHrDirect ? $"{approval.Title} Recorded" : "New Approval Request",
+            Message = isHrDirect
+                ? $"HR recorded {approval.Title} for {empName}: {approval.Details}"
+                : $"{empName} submitted {approval.Title}: {approval.Details}",
             TimeLabel = "Just now",
             IsRead = false,
             CreatedAtUtc = DateTime.UtcNow,
@@ -181,7 +200,7 @@ public sealed class ApprovalService : IApprovalService
         var reg = await _uow.Regularizations.GetWithEmployeeAsync(id, ct);
         if (reg != null)
         {
-            var decided = await _attendance.DecideRegularizationAsync(id, approved, ct);
+            var decided = await _attendance.DecideRegularizationAsync(id, approved, ct, request?.Note);
             return ToDto(reg, decided.Status);
         }
 

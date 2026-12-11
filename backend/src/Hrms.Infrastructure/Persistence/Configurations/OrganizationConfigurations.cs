@@ -60,6 +60,7 @@ public sealed class HolidayConfiguration : IEntityTypeConfiguration<Holiday>
     {
         builder.ToTable("Holidays");
         builder.Property(h => h.Name).HasMaxLength(120).IsRequired();
+        builder.Property(h => h.EndDate);
         builder.Property(h => h.Type).HasConversion<string>().HasMaxLength(20).IsRequired();
         builder.HasIndex(h => h.Date);
     }

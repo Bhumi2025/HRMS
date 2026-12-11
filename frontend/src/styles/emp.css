@@ -44,21 +44,21 @@
 }
 .status-pill.present {
   background: var(--success-soft);
-  color: #15803d;
+  color: var(--success-text);
 }
 .status-pill.present::before {
   background: var(--success);
 }
 .status-pill.absent {
   background: var(--danger-soft);
-  color: #b91c1c;
+  color: var(--danger-text);
 }
 .status-pill.absent::before {
   background: var(--danger);
 }
 .status-pill.late {
   background: var(--warning-soft);
-  color: #b45309;
+  color: var(--warning-text);
 }
 .status-pill.late::before {
   background: var(--warning);
@@ -180,7 +180,7 @@
 
 /* PROFILE BANNER */
 .profile-banner {
-  background: #fff;
+  background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--r);
   padding: 14px 16px;
@@ -232,8 +232,8 @@
 }
 .profile-badge.active {
   background: var(--success-soft);
-  color: #15803d;
-  border-color: #86efac;
+  color: var(--success-text);
+  border-color: rgba(16, 185, 129, 0.35);
 }
 .profile-badge.active::before {
   content: "";

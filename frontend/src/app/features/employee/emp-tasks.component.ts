@@ -2,6 +2,7 @@ import { CommonModule } from '@angular/common';
 import { Component, OnInit, computed, inject, signal } from '@angular/core';
 import { ApiService } from '../../core/api/api.service';
 import { IconDirective } from '../../core/icons/icon.directive';
+import { SelectComponent, SelectOption } from '../../shared/select.component';
 
 interface Task {
   id?: string;
@@ -15,16 +16,16 @@ interface Task {
 /** My Tasks — ported from pages/emp-tasks.html. */
 @Component({
   selector: 'app-emp-tasks',
-  imports: [CommonModule, IconDirective],
+  imports: [CommonModule, IconDirective, SelectComponent],
   template: `
     <div class="flex justify-end items-center" style="margin-bottom: 24px">
       <div style="display: flex; gap: 8px">
-        <select class="form-control form-select" style="width: 140px; font-size: 0.82rem" [value]="filter()" (change)="filter.set($any($event.target).value)">
-          <option value="">All Tasks</option>
-          <option value="Pending">Pending</option>
-          <option value="In Progress">In Progress</option>
-          <option value="Completed">Completed</option>
-        </select>
+        <app-select
+          width="146px"
+          [options]="taskFilterOptions"
+          [value]="filter()"
+          (valueChange)="filter.set($event)"
+        />
       </div>
     </div>
 
@@ -62,6 +63,12 @@ export class EmpTasksComponent implements OnInit {
   private readonly api = inject(ApiService);
 
   protected readonly filter = signal('');
+  protected readonly taskFilterOptions: SelectOption[] = [
+    { v: '', l: 'All Tasks' },
+    { v: 'Pending', l: 'Pending' },
+    { v: 'In Progress', l: 'In Progress' },
+    { v: 'Completed', l: 'Completed' },
+  ];
 
   protected readonly tasks = signal<Task[]>([]);
 

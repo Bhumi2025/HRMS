@@ -28,16 +28,37 @@ public sealed class ReportsController : ControllerBase
     public async Task<ActionResult<IReadOnlyList<AttendanceReportRowDto>>> Attendance(
         [FromQuery] int? year,
         [FromQuery] int? month,
+        [FromQuery] Guid? employeeId,
         CancellationToken ct) =>
-        Ok(await _reports.AttendanceAsync(year, month, ct));
+        Ok(await _reports.AttendanceAsync(year, month, ct, employeeId));
 
     [HttpGet("leave")]
     [ProducesResponseType(typeof(IReadOnlyList<LeaveReportRowDto>), StatusCodes.Status200OK)]
-    public async Task<ActionResult<IReadOnlyList<LeaveReportRowDto>>> Leave(CancellationToken ct) =>
-        Ok(await _reports.LeaveAsync(ct));
+    public async Task<ActionResult<IReadOnlyList<LeaveReportRowDto>>> Leave(
+        [FromQuery] int? year,
+        [FromQuery] Guid? employeeId,
+        CancellationToken ct) =>
+        Ok(await _reports.LeaveAsync(ct, year, employeeId));
 
     [HttpGet("overtime")]
     [ProducesResponseType(typeof(IReadOnlyList<OvertimeReportRowDto>), StatusCodes.Status200OK)]
     public async Task<ActionResult<IReadOnlyList<OvertimeReportRowDto>>> Overtime(CancellationToken ct) =>
         Ok(await _reports.OvertimeAsync(ct));
+
+    [HttpGet("daily-punches")]
+    [ProducesResponseType(typeof(IReadOnlyList<DailyPunchReportRowDto>), StatusCodes.Status200OK)]
+    public async Task<ActionResult<IReadOnlyList<DailyPunchReportRowDto>>> DailyPunches(
+        [FromQuery] DateOnly? date,
+        [FromQuery] Guid? employeeId,
+        CancellationToken ct) =>
+        Ok(await _reports.DailyPunchesAsync(date, employeeId, ct));
+
+    [HttpGet("muster")]
+    [ProducesResponseType(typeof(IReadOnlyList<MusterReportRowDto>), StatusCodes.Status200OK)]
+    public async Task<ActionResult<IReadOnlyList<MusterReportRowDto>>> Muster(
+        [FromQuery] int? year,
+        [FromQuery] int? month,
+        [FromQuery] Guid? employeeId,
+        CancellationToken ct) =>
+        Ok(await _reports.MusterSummaryAsync(year, month, employeeId, ct));
 }

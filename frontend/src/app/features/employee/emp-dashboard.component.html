@@ -120,13 +120,22 @@
             @if (leaveBalances().length > 0) {
             <div class="leave-grid">
               @for (l of leaveBalances(); track l.t) {
-              <div class="leave-bal-box">
-                <div class="leave-num" [style.color]="l.c">{{ l.n }}</div>
+              <div
+                class="leave-bal-box"
+                [style.background]="l.exhausted ? 'var(--danger-soft)' : 'var(--success-soft)'"
+                [style.border-color]="l.exhausted ? 'rgba(239, 68, 68, 0.35)' : 'rgba(16, 185, 129, 0.35)'"
+                style="border: 1px solid;"
+              >
+                <div class="leave-num" [style.color]="l.exhausted ? 'var(--danger-text)' : 'var(--success-text)'" [style.font-size]="l.isUnlimited ? '14px' : null">
+                  {{ l.n }}
+                </div>
                 <div class="leave-name">{{ l.t }}</div>
-                <div class="leave-total">{{ l.total ? 'of ' + l.total + ' d' : '--' }}</div>
-                @if (l.total) {
+                <div class="leave-total" [style.color]="l.exhausted ? 'var(--danger-text)' : 'var(--success-text)'">
+                  {{ l.isUnlimited ? 'No limit (Salary cut/day)' : ('of ' + l.total + ' d') }}
+                </div>
+                @if (!l.isUnlimited && l.total) {
                 <div class="progress-bar-bg">
-                  <div class="progress-bar-fill" [style.width.%]="ratio(l)" [style.background]="l.c"></div>
+                  <div class="progress-bar-fill" [style.width.%]="ratio(l)" [style.background]="l.exhausted ? 'var(--danger)' : 'var(--success)'"></div>
                 </div>
                 }
               </div>
@@ -204,7 +213,7 @@
               <h3>Working Hours</h3>
             </div>
             <div class="header-actions">
-              <span class="count-pill purple" style="background: #ede9fe; color: #7c3aed;">{{ workingHours() }} hrs this
+              <span class="count-pill purple" style="background: rgba(139, 92, 246, 0.16); color: #8b5cf6;">{{ workingHours() }} hrs this
                 week</span>
             </div>
           </div>
@@ -229,7 +238,7 @@
               <span class="widget-indicator blue"></span>
               <h3>Notice Board</h3>
               @if (announcements().length > 0) {
-              <span class="count-pill blue" style="background: #eff6ff; color: #2563eb;">{{ announcements().length
+              <span class="count-pill blue" style="background: var(--info-soft); color: var(--info-text);">{{ announcements().length
                 }}</span>
               }
             </div>
@@ -388,7 +397,7 @@
               </div>
               <div class="holiday-details">
                 <div class="holiday-name">{{ h.name }}</div>
-                <div class="holiday-sub"><span class="holiday-pill">{{ h.type }}</span></div>
+                <div class="holiday-sub">{{ h.dayLabel }}</div>
               </div>
             </div>
             } @empty {

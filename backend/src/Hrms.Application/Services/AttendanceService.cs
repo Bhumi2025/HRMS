@@ -56,6 +56,9 @@ public sealed class AttendanceService : IAttendanceService
         CancellationToken ct = default)
     {
         var (tz, _, maxPunchDurationHours) = await GetCompanyTimeZoneAsync(ct);
+        var settings = await _uow.CompanySettings.FirstOrDefaultAsync(
+            _uow.CompanySettings.Query().OrderBy(c => c.CreatedAtUtc), ct);
+        var workingDaysPerWeek = settings?.WorkingDaysPerWeek ?? 5.0m;
         var first = new DateOnly(year, month, 1);
         var daysInMonth = DateTime.DaysInMonth(year, month);
         var lastDay = new DateOnly(year, month, daysInMonth);
@@ -67,20 +70,34 @@ public sealed class AttendanceService : IAttendanceService
             _uow.LeaveRequests.Query().Where(l => l.EmployeeId == employeeId && l.Status == LeaveStatus.Approved && l.FromDate <= lastDay && l.ToDate >= first),
             ct);
 
-        var holidays = await _uow.Holidays.ToListAsync(
-            _uow.Holidays.Query().Where(h => h.Date >= first && h.Date <= lastDay && h.Type != HolidayType.Optional),
-            ct);
-        var holidayByDate = holidays.ToDictionary(h => h.Date);
-
-        var monthStartUtc = TimeZoneInfo.ConvertTimeToUtc(first.ToDateTime(TimeOnly.MinValue), tz);
-        var monthEndUtc = TimeZoneInfo.ConvertTimeToUtc(lastDay.AddDays(1).ToDateTime(TimeOnly.MinValue), tz);
-
         var emp = await _uow.Employees.GetWithDetailsAsync(employeeId, ct)
                ?? await _uow.Employees.GetByIdAsync(employeeId, ct);
         var empName = emp is null ? "—" : $"{emp.FirstName} {emp.LastName}".Trim();
         var empCode = emp?.EmployeeCode ?? "—";
 
+        var holidays = await _uow.Holidays.ToListAsync(
+            _uow.Holidays.Query().Where(h => h.Date <= lastDay && (h.EndDate ?? h.Date) >= first),
+            ct);
+        var holidayByDate = OrganizationService.ExpandHolidayMap(holidays, first, lastDay);
+
+        var monthStartUtc = TimeZoneInfo.ConvertTimeToUtc(first.ToDateTime(TimeOnly.MinValue), tz);
+        var monthEndUtc = TimeZoneInfo.ConvertTimeToUtc(lastDay.AddDays(1).ToDateTime(TimeOnly.MinValue), tz);
+
         var (maxAllowedHours, targetDailyHours, lateGraceMinutes, shiftStart, isOvernight) = GetShiftParameters(emp?.Shift, maxPunchDurationHours);
+        var shiftTemplates = await _uow.ShiftTemplates.ToListAsync(
+            _uow.ShiftTemplates.Query().OrderBy(t => t.Name), ct);
+        var matchedTemplate = (emp?.DepartmentId is Guid empDeptId
+                ? shiftTemplates.FirstOrDefault(t => t.DepartmentId == empDeptId)
+                : null)
+            ?? shiftTemplates.FirstOrDefault(t => t.IsDefault);
+        var employeeShiftName = !string.IsNullOrWhiteSpace(emp?.Shift?.Name)
+            ? emp!.Shift!.Name
+            : matchedTemplate?.Name;
+        var employeeLocationName = !string.IsNullOrWhiteSpace(emp?.Branch?.Name)
+            ? emp!.Branch!.Name
+            : (!string.IsNullOrWhiteSpace(settings?.City)
+                ? settings!.City
+                : (!string.IsNullOrWhiteSpace(emp?.City) ? emp!.City : "—"));
 
         var allMonthPunches = await _uow.Punches.ToListAsync(
             _uow.Punches.Query()
@@ -106,7 +123,7 @@ public sealed class AttendanceService : IAttendanceService
         for (var day = 1; day <= daysInMonth; day++)
         {
             var date = first.AddDays(day - 1);
-            var weekend = date.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday;
+            var weekend = IsEmployeeWeekOff(emp, date, workingDaysPerWeek);
             punchesByDate.TryGetValue(date, out var dayPunches);
             var hasPunches = dayPunches != null && dayPunches.Count > 0;
             var hasRecord = byDate.TryGetValue(date, out var record);
@@ -286,6 +303,7 @@ public sealed class AttendanceService : IAttendanceService
                     }
                 }
 
+                var isWeekendRecord = string.Equals(status, nameof(AttendanceStatus.Weekend), StringComparison.OrdinalIgnoreCase);
                 result.Add(new MonthlyMusterDayDto(
                     date,
                     date.ToString("MMM d"),
@@ -294,7 +312,10 @@ public sealed class AttendanceService : IAttendanceService
                     workHours,
                     status,
                     breakMins,
-                    dayPunches));
+                    dayPunches,
+                    weekend || isWeekendRecord,
+                    isWeekendRecord ? null : employeeShiftName,
+                    employeeLocationName));
             }
             else if (leaves.Any(l => l.FromDate <= date && l.ToDate >= date))
             {
@@ -304,7 +325,12 @@ public sealed class AttendanceService : IAttendanceService
                     null,
                     null,
                     0,
-                    AttendanceStatus.OnLeave.ToString()));
+                    AttendanceStatus.OnLeave.ToString(),
+                    0,
+                    null,
+                    weekend,
+                    null,
+                    employeeLocationName));
             }
             else if (holidayByDate.TryGetValue(date, out var hol))
             {
@@ -314,7 +340,12 @@ public sealed class AttendanceService : IAttendanceService
                     null,
                     null,
                     0,
-                    AttendanceStatus.Holiday.ToString()));
+                    AttendanceStatus.Holiday.ToString(),
+                    0,
+                    null,
+                    weekend,
+                    null,
+                    employeeLocationName));
             }
             else if (weekend)
             {
@@ -324,7 +355,12 @@ public sealed class AttendanceService : IAttendanceService
                     null,
                     null,
                     0,
-                    AttendanceStatus.Weekend.ToString()));
+                    AttendanceStatus.Weekend.ToString(),
+                    0,
+                    null,
+                    true,
+                    null,
+                    employeeLocationName));
             }
             else if (date >= today)
             {
@@ -334,7 +370,12 @@ public sealed class AttendanceService : IAttendanceService
                     null,
                     null,
                     0,
-                    "Scheduled"));
+                    "Scheduled",
+                    0,
+                    null,
+                    false,
+                    employeeShiftName,
+                    employeeLocationName));
             }
             else
             {
@@ -344,7 +385,12 @@ public sealed class AttendanceService : IAttendanceService
                     null,
                     null,
                     0,
-                    AttendanceStatus.Absent.ToString()));
+                    AttendanceStatus.Absent.ToString(),
+                    0,
+                    null,
+                    false,
+                    employeeShiftName,
+                    employeeLocationName));
             }
         }
 
@@ -357,41 +403,92 @@ public sealed class AttendanceService : IAttendanceService
         return items.Select(ToRegularizationDto).ToList();
     }
 
+    private static string? NormalizeDayType(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        var clean = raw.Trim().Replace(" ", "").Replace("-", "").Replace("_", "").ToLowerInvariant();
+        return clean switch
+        {
+            "fullday" => "FullDay",
+            "halfday" => "HalfDay",
+            "weekend" => "Weekend",
+            _ => null
+        };
+    }
+
     public async Task<RegularizationDto> CreateRegularizationAsync(
         CreateRegularizationRequest request,
         CancellationToken ct = default)
     {
-        if (request.OutTime <= request.InTime)
+        var dayType = NormalizeDayType(request.DayType);
+        var isWeekendType = string.Equals(dayType, "Weekend", StringComparison.OrdinalIgnoreCase);
+
+        if (!isWeekendType && request.OutTime == request.InTime)
         {
-            throw new ValidationException("The out time must be after the in time.");
+            throw new ValidationException("The out time cannot be identical to the in time.");
         }
 
         var employeeId = await ResolveEmployeeIdAsync(request.EmployeeId, ct);
+        var emp = await _uow.Employees.GetWithDetailsAsync(employeeId, ct)
+                  ?? await _uow.Employees.GetByIdAsync(employeeId, ct);
+        var empName = emp != null ? $"{emp.FirstName} {emp.LastName}".Trim() : "Employee";
+
+        var isHrDirect = _currentUser.IsHrOrAdmin();
 
         var entity = new RegularizationRequest
         {
             EmployeeId = employeeId,
             Date = request.Date,
-            InTime = request.InTime,
-            OutTime = request.OutTime,
+            InTime = isWeekendType ? TimeOnly.MinValue : request.InTime,
+            OutTime = isWeekendType ? TimeOnly.MinValue : request.OutTime,
+            DayType = dayType,
             Reason = request.Reason.Trim(),
-            Status = ApprovalStatus.Pending,
+            Status = isHrDirect ? ApprovalStatus.Approved : ApprovalStatus.Pending,
             SubmittedAtUtc = DateTime.UtcNow,
+            DecidedAtUtc = isHrDirect ? DateTime.UtcNow : null,
+            DecidedByUserId = isHrDirect ? _currentUser.UserId : null,
         };
 
-        var emp = await _uow.Employees.GetByIdAsync(employeeId, ct);
-        var empName = emp != null ? $"{emp.FirstName} {emp.LastName}".Trim() : "Employee";
-
         await _uow.Regularizations.AddAsync(entity, ct);
-        await _uow.Notifications.AddAsync(new Notification
+
+        if (isHrDirect)
         {
-            IconKey = "clock",
-            Title = "Attendance Regularization",
-            Message = $"{empName} submitted a regularization request for {request.Date:MMM d, yyyy}: {request.Reason}",
-            TimeLabel = "Just now",
-            IsRead = false,
-            CreatedAtUtc = DateTime.UtcNow,
-        }, ct);
+            await ApplyRegularizationToAttendanceAsync(entity, emp, ct);
+
+            var empUser = await _uow.Users.FirstOrDefaultAsync(_uow.Users.Query().Where(u => u.EmployeeId == employeeId), ct);
+            if (empUser == null && emp != null && !string.IsNullOrWhiteSpace(emp.Email))
+            {
+                empUser = await _uow.Users.FirstOrDefaultAsync(_uow.Users.Query().Where(u => u.Email == emp.Email), ct);
+            }
+
+            await _uow.Notifications.AddAsync(new Notification
+            {
+                UserId = empUser?.Id,
+                IconKey = "check",
+                Title = "Attendance Updated",
+                Message = isWeekendType
+                    ? $"HR marked attendance for {empName} on {request.Date:MMM d, yyyy} as Weekend (Day Off)."
+                    : $"HR directly updated attendance for {empName} on {request.Date:MMM d, yyyy} ({request.InTime:hh:mm tt} - {request.OutTime:hh:mm tt}).",
+                TimeLabel = "Just now",
+                IsRead = false,
+                CreatedAtUtc = DateTime.UtcNow,
+            }, ct);
+        }
+        else
+        {
+            await _uow.Notifications.AddAsync(new Notification
+            {
+                IconKey = "clock",
+                Title = "Attendance Regularization",
+                Message = isWeekendType
+                    ? $"{empName} requested Weekend status for {request.Date:MMM d, yyyy}: {request.Reason}"
+                    : $"{empName} submitted a regularization request for {request.Date:MMM d, yyyy}: {request.Reason}",
+                TimeLabel = "Just now",
+                IsRead = false,
+                CreatedAtUtc = DateTime.UtcNow,
+            }, ct);
+        }
+
         await _uow.SaveChangesAsync(ct);
 
         var loaded = await _uow.Regularizations.GetWithEmployeeAsync(entity.Id, ct)
@@ -400,7 +497,140 @@ public sealed class AttendanceService : IAttendanceService
         return ToRegularizationDto(loaded);
     }
 
-    public async Task<RegularizationDto> DecideRegularizationAsync(Guid id, bool approved, CancellationToken ct = default)
+    private async Task ApplyRegularizationToAttendanceAsync(RegularizationRequest entity, Employee? emp, CancellationToken ct)
+    {
+        emp ??= entity.Employee ?? await _uow.Employees.GetWithDetailsAsync(entity.EmployeeId, ct)
+                ?? await _uow.Employees.GetByIdAsync(entity.EmployeeId, ct);
+        var (_, targetDailyHours, lateGraceMinutes, shiftStart, _) = GetShiftParameters(emp?.Shift);
+        var (tz, _, _) = await GetCompanyTimeZoneAsync(ct);
+
+        var dayStartUtc = TimeZoneInfo.ConvertTimeToUtc(entity.Date.ToDateTime(TimeOnly.MinValue), tz);
+        var dayEndUtc = TimeZoneInfo.ConvertTimeToUtc(entity.Date.AddDays(1).ToDateTime(TimeOnly.MinValue), tz);
+        var existingDayPunches = await _uow.Punches.ToListAsync(
+            _uow.Punches.Query().Where(p => p.EmployeeId == entity.EmployeeId && p.PunchTime >= dayStartUtc && p.PunchTime < dayEndUtc),
+            ct);
+        if (existingDayPunches.Count > 0)
+        {
+            _uow.Punches.RemoveRange(existingDayPunches);
+        }
+
+        var record = await _uow.Attendance.GetForEmployeeDateAsync(entity.EmployeeId, entity.Date, ct);
+        var isWeekendDay = string.Equals(entity.DayType, "Weekend", StringComparison.OrdinalIgnoreCase);
+
+        if (isWeekendDay)
+        {
+            if (record == null)
+            {
+                record = new AttendanceRecord
+                {
+                    EmployeeId = entity.EmployeeId,
+                    Date = entity.Date,
+                    CheckIn = null,
+                    CheckOut = null,
+                    BreakMinutes = 0,
+                    WorkHours = 0m,
+                    Status = AttendanceStatus.Weekend,
+                    Notes = $"Weekend: {entity.Reason}",
+                };
+                await _uow.Attendance.AddAsync(record, ct);
+            }
+            else
+            {
+                record.CheckIn = null;
+                record.CheckOut = null;
+                record.BreakMinutes = 0;
+                record.WorkHours = 0m;
+                record.Status = AttendanceStatus.Weekend;
+                record.Notes = $"Weekend: {entity.Reason}";
+                _uow.Attendance.Update(record);
+            }
+            return;
+        }
+
+        var span = entity.OutTime > entity.InTime
+            ? entity.OutTime.ToTimeSpan() - entity.InTime.ToTimeSpan()
+            : (TimeSpan.FromHours(24) - entity.InTime.ToTimeSpan()) + entity.OutTime.ToTimeSpan();
+        var totalDurationHours = (decimal)Math.Max(0, span.TotalHours);
+        var breakMinutes = totalDurationHours >= 5.0m ? 60 : 0;
+        var netWorkHours = Math.Max(0, Math.Round(totalDurationHours - (breakMinutes / 60m), 2));
+
+        var isLate = entity.InTime > shiftStart.AddMinutes(lateGraceMinutes);
+        var status = AttendanceStatus.Present;
+
+        if (string.Equals(entity.DayType, "HalfDay", StringComparison.OrdinalIgnoreCase))
+        {
+            status = AttendanceStatus.HalfDay;
+        }
+        else if (string.Equals(entity.DayType, "FullDay", StringComparison.OrdinalIgnoreCase))
+        {
+            status = isLate ? AttendanceStatus.Late : AttendanceStatus.Present;
+        }
+        else if (netWorkHours >= targetDailyHours * 0.9m || netWorkHours >= 7.5m)
+        {
+            status = isLate ? AttendanceStatus.Late : AttendanceStatus.Present;
+        }
+        else if (netWorkHours > 0)
+        {
+            status = AttendanceStatus.HalfDay;
+        }
+
+        if (record == null)
+        {
+            record = new AttendanceRecord
+            {
+                EmployeeId = entity.EmployeeId,
+                Date = entity.Date,
+                CheckIn = entity.InTime,
+                CheckOut = entity.OutTime,
+                BreakMinutes = breakMinutes,
+                WorkHours = netWorkHours,
+                Status = status,
+                Notes = $"Regularized: {entity.Reason}"
+            };
+            await _uow.Attendance.AddAsync(record, ct);
+        }
+        else
+        {
+            record.CheckIn = entity.InTime;
+            record.CheckOut = entity.OutTime;
+            record.BreakMinutes = breakMinutes;
+            record.WorkHours = netWorkHours;
+            record.Status = status;
+            record.Notes = string.IsNullOrWhiteSpace(record.Notes)
+                ? $"Regularized: {entity.Reason}"
+                : $"{record.Notes} | Regularized: {entity.Reason}";
+            _uow.Attendance.Update(record);
+        }
+
+        // Sync punches into EmployeePunches so punch timeline and kiosk queries reflect finalized times
+        var localInDateTime = entity.Date.ToDateTime(entity.InTime);
+        var inUtc = TimeZoneInfo.ConvertTimeToUtc(localInDateTime, tz);
+        var outDate = entity.OutTime > entity.InTime ? entity.Date : entity.Date.AddDays(1);
+        var localOutDateTime = outDate.ToDateTime(entity.OutTime);
+        var outUtc = TimeZoneInfo.ConvertTimeToUtc(localOutDateTime, tz);
+
+        await _uow.Punches.AddAsync(new EmployeePunch
+        {
+            EmployeeId = entity.EmployeeId,
+            PunchTime = inUtc,
+            PunchType = PunchType.ClockIn,
+            Note = $"Regularized: {entity.Reason}",
+            Device = "Regularization Approved",
+            IsOpen = false
+        }, ct);
+
+        await _uow.Punches.AddAsync(new EmployeePunch
+        {
+            EmployeeId = entity.EmployeeId,
+            PunchTime = outUtc,
+            PunchType = PunchType.ClockOut,
+            Note = $"Regularized: {entity.Reason}",
+            Device = "Regularization Approved",
+            IsOpen = false
+        }, ct);
+    }
+
+    public async Task<RegularizationDto> DecideRegularizationAsync(Guid id, bool approved, CancellationToken ct = default, string? note = null)
     {
         var entity = await _uow.Regularizations.GetWithEmployeeAsync(id, ct)
                      ?? throw NotFoundException.For("Regularization request", id);
@@ -418,104 +648,16 @@ public sealed class AttendanceService : IAttendanceService
 
         if (approved)
         {
-            var emp = entity.Employee ?? await _uow.Employees.GetByIdAsync(entity.EmployeeId, ct);
-            var (maxAllowedHours, targetDailyHours, lateGraceMinutes, shiftStart, isOvernight) = GetShiftParameters(emp?.Shift);
-            var (tz, _, _) = await GetCompanyTimeZoneAsync(ct);
-
-            // Step 4: Calculate total duration & break time (Net Working Hours = Total Duration - Break Time)
-            var totalDurationHours = (decimal)Math.Max(0, (entity.OutTime.ToTimeSpan() - entity.InTime.ToTimeSpan()).TotalHours);
-            var breakMinutes = totalDurationHours >= 5.0m ? 60 : 0;
-            var netWorkHours = Math.Max(0, Math.Round(totalDurationHours - (breakMinutes / 60m), 2));
-
-            // Step 4: Late arrival check (Check-In > Shift Start + Grace Period)
-            var isLate = entity.InTime > shiftStart.AddMinutes(lateGraceMinutes);
-            var status = AttendanceStatus.Present;
-
-            if (netWorkHours >= targetDailyHours * 0.9m || netWorkHours >= 7.5m)
-            {
-                status = isLate ? AttendanceStatus.Late : AttendanceStatus.Present;
-            }
-            else if (netWorkHours >= targetDailyHours * 0.5m || netWorkHours >= 4.0m)
-            {
-                status = AttendanceStatus.HalfDay;
-            }
-            else if (netWorkHours > 0)
-            {
-                status = AttendanceStatus.HalfDay;
-            }
-
-            var record = await _uow.Attendance.GetForEmployeeDateAsync(entity.EmployeeId, entity.Date, ct);
-            if (record == null)
-            {
-                record = new AttendanceRecord
-                {
-                    EmployeeId = entity.EmployeeId,
-                    Date = entity.Date,
-                    CheckIn = entity.InTime,
-                    CheckOut = entity.OutTime,
-                    BreakMinutes = breakMinutes,
-                    WorkHours = netWorkHours,
-                    Status = status,
-                    Notes = $"Regularized: {entity.Reason}"
-                };
-                await _uow.Attendance.AddAsync(record, ct);
-            }
-            else
-            {
-                record.CheckIn = entity.InTime;
-                record.CheckOut = entity.OutTime;
-                record.BreakMinutes = breakMinutes;
-                record.WorkHours = netWorkHours;
-                record.Status = status;
-                record.Notes = string.IsNullOrWhiteSpace(record.Notes)
-                    ? $"Regularized: {entity.Reason}"
-                    : $"{record.Notes} | Regularized: {entity.Reason}";
-                _uow.Attendance.Update(record);
-            }
-
-            // Sync punches into EmployeePunches so all punch timeline and kiosk queries display regularized punches
-            var localInDateTime = entity.Date.ToDateTime(entity.InTime);
-            var inUtc = TimeZoneInfo.ConvertTimeToUtc(localInDateTime, tz);
-            var localOutDateTime = entity.Date.ToDateTime(entity.OutTime);
-            var outUtc = TimeZoneInfo.ConvertTimeToUtc(localOutDateTime, tz);
-
-            var existingPunches = await _uow.Punches.ToListAsync(
-                _uow.Punches.Query().Where(p => p.EmployeeId == entity.EmployeeId && p.PunchTime >= inUtc.AddMinutes(-5) && p.PunchTime <= outUtc.AddMinutes(5)),
-                ct);
-
-            if (!existingPunches.Any(p => p.PunchType == PunchType.ClockIn))
-            {
-                await _uow.Punches.AddAsync(new EmployeePunch
-                {
-                    EmployeeId = entity.EmployeeId,
-                    PunchTime = inUtc,
-                    PunchType = PunchType.ClockIn,
-                    Note = $"Regularized: {entity.Reason}",
-                    Device = "Regularization Approved",
-                    IsOpen = false
-                }, ct);
-            }
-
-            if (!existingPunches.Any(p => p.PunchType == PunchType.ClockOut))
-            {
-                await _uow.Punches.AddAsync(new EmployeePunch
-                {
-                    EmployeeId = entity.EmployeeId,
-                    PunchTime = outUtc,
-                    PunchType = PunchType.ClockOut,
-                    Note = $"Regularized: {entity.Reason}",
-                    Device = "Regularization Approved",
-                    IsOpen = false
-                }, ct);
-            }
+            await ApplyRegularizationToAttendanceAsync(entity, entity.Employee, ct);
         }
 
         var empName = entity.Employee != null ? $"{entity.Employee.FirstName} {entity.Employee.LastName}".Trim() : "Employee";
+        var noteSuffix = !approved && !string.IsNullOrWhiteSpace(note) ? $" Reason: {note.Trim()}" : string.Empty;
         await _uow.Notifications.AddAsync(new Notification
         {
             IconKey = approved ? "check" : "x",
             Title = approved ? "Regularization Approved" : "Regularization Rejected",
-            Message = $"Attendance regularization for {empName} on {entity.Date:MMM d, yyyy} was {(approved ? "approved" : "rejected")}.",
+            Message = $"Attendance regularization for {empName} on {entity.Date:MMM d, yyyy} was {(approved ? "approved" : "rejected")}.{noteSuffix}",
             TimeLabel = "Just now",
             IsRead = false,
             CreatedAtUtc = DateTime.UtcNow,
@@ -534,7 +676,7 @@ public sealed class AttendanceService : IAttendanceService
         return (ResolveTimeZone(timeZoneName), timeZoneName, maxDuration);
     }
 
-    private static TimeZoneInfo ResolveTimeZone(string? timeZoneId)
+    internal static TimeZoneInfo ResolveTimeZone(string? timeZoneId)
     {
         if (string.IsNullOrWhiteSpace(timeZoneId))
         {
@@ -660,11 +802,13 @@ public sealed class AttendanceService : IAttendanceService
         throw new ValidationException("User is not linked to an employee record.");
     }
 
+    private bool IsHrOrAdminCaller() => _currentUser.IsHrOrAdmin();
+
     public async Task<EmployeePunchDto> RecordPunchAsync(CreatePunchRequest request, CancellationToken ct = default)
     {
+        var isHrOrAdmin = IsHrOrAdminCaller();
         if (request.EmployeeId.HasValue && request.EmployeeId.Value != Guid.Empty && request.EmployeeId.Value != _currentUser.EmployeeId)
         {
-            bool isHrOrAdmin = _currentUser.IsInRole("Admin") || _currentUser.IsInRole("HR") || _currentUser.IsInRole("SuperAdmin") || _currentUser.IsInRole("HRManager") || _currentUser.IsInRole("HrAdmin") || _currentUser.Role == "HR" || _currentUser.Role == "Admin";
             if (!isHrOrAdmin)
             {
                 throw new ForbiddenException("You can only record attendance punches for yourself.");
@@ -686,54 +830,62 @@ public sealed class AttendanceService : IAttendanceService
         var localNow = TimeZoneInfo.ConvertTimeFromUtc(nowUtc, tz);
         var localToday = DateOnly.FromDateTime(localNow);
 
+        var hasCustomTimestamp = isHrOrAdmin && (request.PunchDate.HasValue || request.PunchTime.HasValue);
+        var targetLocalDate = hasCustomTimestamp ? (request.PunchDate ?? localToday) : localToday;
+        var targetLocalTime = hasCustomTimestamp ? (request.PunchTime ?? TimeOnly.FromDateTime(localNow)) : TimeOnly.FromDateTime(localNow);
+        var effectiveLocalDt = hasCustomTimestamp ? targetLocalDate.ToDateTime(targetLocalTime) : localNow;
+        var effectiveUtc = hasCustomTimestamp ? TimeZoneInfo.ConvertTimeToUtc(effectiveLocalDt, tz) : nowUtc;
+        var isHistoricalDate = hasCustomTimestamp && targetLocalDate != localToday;
+
         var (maxAllowedHours, targetDailyHours, lateGraceMinutes, shiftStart, isOvernight) = GetShiftParameters(employee.Shift, maxPunchDurationHours);
 
-        // Fetch any currently open punches for this employee
-        var existingOpenPunches = await _uow.Punches.ToListAsync(
-            _uow.Punches.Query().Where(p => p.EmployeeId == employeeId && p.IsOpen),
-            ct);
+        var existingOpenPunches = isHistoricalDate
+            ? new List<EmployeePunch>()
+            : await _uow.Punches.ToListAsync(
+                _uow.Punches.Query().Where(p => p.EmployeeId == employeeId && p.IsOpen),
+                ct);
 
-        // Fetch shift/today start window in UTC
-        var shiftDayStartUtc = TimeZoneInfo.ConvertTimeToUtc(localToday.ToDateTime(TimeOnly.MinValue), tz);
+        var shiftDayStartUtc = TimeZoneInfo.ConvertTimeToUtc(targetLocalDate.ToDateTime(TimeOnly.MinValue), tz);
         var shiftDayEndUtc = shiftDayStartUtc.AddHours(maxAllowedHours + 4);
 
-        // Expire older open punches from previous days
         EmployeePunch? staleOpenForClockOut = null;
-        foreach (var open in existingOpenPunches.Where(p => (nowUtc - p.PunchTime).TotalHours > maxAllowedHours || (!isOvernight && p.PunchTime < shiftDayStartUtc)))
+        if (!isHistoricalDate)
         {
-            open.IsOpen = false;
-            open.Note = string.IsNullOrWhiteSpace(open.Note)
-                ? "Incomplete shift - missing check-out (auto-closed, needs regularization)"
-                : $"{open.Note} | Incomplete shift (auto-closed, needs regularization)";
-            _uow.Punches.Update(open);
-            staleOpenForClockOut = open;
-
-            var staleLocalDate = DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(open.PunchTime, tz));
-            var staleRecord = await _uow.Attendance.GetForEmployeeDateAsync(employeeId, staleLocalDate, ct);
-            if (staleRecord != null)
+            foreach (var open in existingOpenPunches.Where(p => (nowUtc - p.PunchTime).TotalHours > maxAllowedHours || (!isOvernight && p.PunchTime < shiftDayStartUtc)))
             {
-                staleRecord.Notes = string.IsNullOrWhiteSpace(staleRecord.Notes)
+                open.IsOpen = false;
+                open.Note = string.IsNullOrWhiteSpace(open.Note)
                     ? "Incomplete shift - missing check-out (auto-closed, needs regularization)"
-                    : $"{staleRecord.Notes} | Incomplete shift (auto-closed, needs regularization)";
-                _uow.Attendance.Update(staleRecord);
+                    : $"{open.Note} | Incomplete shift (auto-closed, needs regularization)";
+                _uow.Punches.Update(open);
+                staleOpenForClockOut = open;
+
+                var staleLocalDate = DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(open.PunchTime, tz));
+                var staleRecord = await _uow.Attendance.GetForEmployeeDateAsync(employeeId, staleLocalDate, ct);
+                if (staleRecord != null)
+                {
+                    staleRecord.Notes = string.IsNullOrWhiteSpace(staleRecord.Notes)
+                        ? "Incomplete shift - missing check-out (auto-closed, needs regularization)"
+                        : $"{staleRecord.Notes} | Incomplete shift (auto-closed, needs regularization)";
+                    _uow.Attendance.Update(staleRecord);
+                }
             }
         }
 
-        // If there is an active open punch within maxAllowedHours (such as an overnight shift started yesterday),
-        // include it in todayPunches so that ClockOut or Break actions can transition it.
-        var activeOpenPunch = existingOpenPunches.FirstOrDefault(p => p.IsOpen && (nowUtc - p.PunchTime).TotalHours <= maxAllowedHours);
+        var activeOpenPunch = isHistoricalDate
+            ? null
+            : existingOpenPunches.FirstOrDefault(p => p.IsOpen && (nowUtc - p.PunchTime).TotalHours <= maxAllowedHours);
         var queryStartUtc = (activeOpenPunch != null && activeOpenPunch.PunchTime < shiftDayStartUtc)
             ? activeOpenPunch.PunchTime
             : shiftDayStartUtc;
 
-        // Find the most recent punch today for this employee
         var todayPunches = await _uow.Punches.ToListAsync(
             _uow.Punches.Query()
                 .Where(p => p.EmployeeId == employeeId && p.PunchTime >= queryStartUtc && p.PunchTime <= shiftDayEndUtc)
                 .OrderBy(p => p.PunchTime),
             ct);
 
-        if (punchType == PunchType.ClockOut && staleOpenForClockOut != null && todayPunches.Count == 0)
+        if (!hasCustomTimestamp && punchType == PunchType.ClockOut && staleOpenForClockOut != null && todayPunches.Count == 0)
         {
             await _uow.SaveChangesAsync(ct);
             var priorLocalTime = TimeZoneInfo.ConvertTimeFromUtc(staleOpenForClockOut.PunchTime, tz);
@@ -743,10 +895,10 @@ public sealed class AttendanceService : IAttendanceService
 
         var lastPunch = todayPunches.LastOrDefault();
 
-        bool isHrConsole = string.Equals(request.Device, "HR Console", StringComparison.OrdinalIgnoreCase)
-                           || (request.Note != null && request.Note.Contains("HR Console", StringComparison.OrdinalIgnoreCase));
+        bool isHrConsole = isHrOrAdmin ||
+                           string.Equals(request.Device, "HR Console", StringComparison.OrdinalIgnoreCase) ||
+                           (request.Note != null && request.Note.Contains("HR Console", StringComparison.OrdinalIgnoreCase));
 
-        // Validate state transitions cleanly (skip strict lockout when HR is manually managing punches)
         if (!isHrConsole)
         {
             if (lastPunch == null || lastPunch.PunchType == PunchType.ClockOut)
@@ -788,32 +940,35 @@ public sealed class AttendanceService : IAttendanceService
             }
         }
 
-        // Close previous open punch(es) since the current punch transitions the employee to a new phase
-        foreach (var open in existingOpenPunches)
+        if (!isHistoricalDate)
         {
-            open.IsOpen = false;
-            _uow.Punches.Update(open);
+            foreach (var open in existingOpenPunches)
+            {
+                open.IsOpen = false;
+                _uow.Punches.Update(open);
+            }
         }
 
         var punch = new EmployeePunch
         {
             EmployeeId = employeeId,
-            PunchTime = nowUtc,
+            PunchTime = effectiveUtc,
             PunchType = punchType,
             Note = request.Note,
-            Device = request.Device ?? "Web Browser",
-            IsOpen = (punchType != PunchType.ClockOut)
+            Device = request.Device ?? (isHrOrAdmin ? "HR Console" : "Web Browser"),
+            IsOpen = (!isHistoricalDate && punchType != PunchType.ClockOut)
         };
 
         await _uow.Punches.AddAsync(punch, ct);
 
         var allPunches = todayPunches.Concat(new[] { punch }).OrderBy(p => p.PunchTime).ToList();
+        var latestChronPunch = allPunches.Last();
+        var effectivePunchType = latestChronPunch.PunchType;
 
-        // Determine attendance record target date
         var firstClockIn = allPunches.FirstOrDefault(p => p.PunchType == PunchType.ClockIn);
         var attendanceDate = firstClockIn != null
             ? DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(firstClockIn.PunchTime, tz))
-            : localToday;
+            : targetLocalDate;
 
         TimeOnly? firstCheckIn = null;
         TimeOnly? lastCheckOut = null;
@@ -884,15 +1039,15 @@ public sealed class AttendanceService : IAttendanceService
             }
         }
 
-        // Include ongoing interval up to nowUtc if shift is still open
-        if (punchType != PunchType.ClockOut)
+        // Include ongoing interval up to nowUtc only when punching live on today's shift and still open
+        if (!isHistoricalDate && effectivePunchType != PunchType.ClockOut)
         {
             if (workIntervalOpen.HasValue)
             {
                 var diff = nowUtc - workIntervalOpen.Value;
                 if (diff.TotalSeconds > 0) totalClosedSeconds += (long)diff.TotalSeconds;
             }
-            if (breakIntervalOpen.HasValue && punchType == PunchType.BreakIn)
+            if (breakIntervalOpen.HasValue && effectivePunchType == PunchType.BreakIn)
             {
                 var diff = nowUtc - breakIntervalOpen.Value;
                 if (diff.TotalSeconds > 0) totalBreakSeconds += (long)diff.TotalSeconds;
@@ -901,7 +1056,7 @@ public sealed class AttendanceService : IAttendanceService
 
         var workedHours = Math.Round((decimal)totalClosedSeconds / 3600m, 2);
         var breakMinutes = (int)Math.Round((double)totalBreakSeconds / 60.0);
-        bool currentlyStillCheckedIn = (punchType != PunchType.ClockOut);
+        bool currentlyStillCheckedIn = (!isHistoricalDate && effectivePunchType != PunchType.ClockOut);
 
         // Step 4: Attendance calculations (Late arrival, early departure, overtime)
         string? step4Note = null;
@@ -943,7 +1098,7 @@ public sealed class AttendanceService : IAttendanceService
                 EmployeeId = employeeId,
                 Date = attendanceDate,
                 CheckIn = firstCheckIn,
-                CheckOut = (punchType == PunchType.ClockOut) ? lastCheckOut : null,
+                CheckOut = (effectivePunchType == PunchType.ClockOut || lastCheckOut.HasValue) ? lastCheckOut : null,
                 BreakMinutes = breakMinutes,
                 WorkHours = workedHours,
                 Status = AttendanceStatus.Present,
@@ -960,11 +1115,11 @@ public sealed class AttendanceService : IAttendanceService
         else
         {
             attendanceRecord.CheckIn = firstCheckIn ?? attendanceRecord.CheckIn;
-            if (punchType == PunchType.ClockOut)
+            if (effectivePunchType == PunchType.ClockOut || (isHistoricalDate && lastCheckOut.HasValue))
             {
                 attendanceRecord.CheckOut = lastCheckOut;
             }
-            else
+            else if (!isHistoricalDate)
             {
                 attendanceRecord.CheckOut = null;
             }
@@ -1280,6 +1435,9 @@ public sealed class AttendanceService : IAttendanceService
             return Array.Empty<EmployeePunchDto>();
         var targetEmpId = nullableId.Value;
         var (tz, _, _) = await GetCompanyTimeZoneAsync(ct);
+        var companySettings = await _uow.CompanySettings.FirstOrDefaultAsync(
+            _uow.CompanySettings.Query().OrderBy(c => c.CreatedAtUtc), ct);
+        var workingDaysPerWeek = companySettings?.WorkingDaysPerWeek ?? 5.0m;
         var nowUtc = DateTime.UtcNow;
         var localNow = TimeZoneInfo.ConvertTimeFromUtc(nowUtc, tz);
         var localToday = DateOnly.FromDateTime(localNow);
@@ -1313,6 +1471,9 @@ public sealed class AttendanceService : IAttendanceService
     public async Task<TodayAttendanceOverviewDto> GetTodayOverviewAsync(DateOnly? targetDate = null, string? search = null, CancellationToken ct = default)
     {
         var (tz, _, _) = await GetCompanyTimeZoneAsync(ct);
+        var companySettings = await _uow.CompanySettings.FirstOrDefaultAsync(
+            _uow.CompanySettings.Query().OrderBy(c => c.CreatedAtUtc), ct);
+        var workingDaysPerWeek = companySettings?.WorkingDaysPerWeek ?? 5.0m;
         var nowUtc = DateTime.UtcNow;
         var localNow = TimeZoneInfo.ConvertTimeFromUtc(nowUtc, tz);
         var localToday = DateOnly.FromDateTime(localNow);
@@ -1343,7 +1504,7 @@ public sealed class AttendanceService : IAttendanceService
             .ToDictionary(g => g.Key, g => g.OrderBy(p => p.PunchTime).ToList());
 
         var holidays = await _uow.Holidays.ToListAsync(
-            _uow.Holidays.Query().Where(h => h.Date == target && h.Type != HolidayType.Optional),
+            _uow.Holidays.Query().Where(h => h.Date <= target && (h.EndDate ?? h.Date) >= target),
             ct);
         var isHoliday = holidays.Any();
 
@@ -1437,7 +1598,7 @@ public sealed class AttendanceService : IAttendanceService
                     0,
                     "OnLeave"));
             }
-            else if (isHoliday || IsEmployeeWeekOff(emp, target))
+            else if (isHoliday || IsEmployeeWeekOff(emp, target, workingDaysPerWeek))
             {
                 // Public Holiday or Scheduled Rest Day / Weekend: do not mark absent
             }
@@ -2099,14 +2260,12 @@ public sealed class AttendanceService : IAttendanceService
             ct);
         var leavesByEmp = approvedLeaves.ToDictionary(l => l.EmployeeId);
 
-        // 4. Pre-fetch holidays for effectiveTargetDate.
-        // Optional holidays must NOT mark everyone as Holiday (only mandatory/national/religious holidays do).
+        // 4. Pre-fetch holidays covering effectiveTargetDate.
         var holidays = await _uow.Holidays.ToListAsync(
-            _uow.Holidays.Query().Where(h => h.Date == effectiveTargetDate),
+            _uow.Holidays.Query().Where(h => h.Date <= effectiveTargetDate && (h.EndDate ?? h.Date) >= effectiveTargetDate),
             ct);
-        var nonOptionalHolidays = holidays.Where(h => h.Type != HolidayType.Optional).ToList();
-        var isMandatoryHoliday = nonOptionalHolidays.Count > 0;
-        var holidayName = nonOptionalHolidays.FirstOrDefault()?.Name ?? "Public Holiday";
+        var isMandatoryHoliday = holidays.Count > 0;
+        var holidayName = holidays.FirstOrDefault()?.Name ?? "Public Holiday";
 
         // 5. Pre-fetch shiftdays for template-based weekly off determination
         var targetDayOfWeek = effectiveTargetDate.DayOfWeek;
@@ -2124,9 +2283,13 @@ public sealed class AttendanceService : IAttendanceService
         var markedAbsentCount = 0;
         var finalizedCount = 0;
 
+        var companySettings = await _uow.CompanySettings.FirstOrDefaultAsync(
+            _uow.CompanySettings.Query().OrderBy(c => c.CreatedAtUtc), ct);
+        var workingDaysPerWeek = companySettings?.WorkingDaysPerWeek ?? 5.0m;
+
         foreach (var emp in activeEmployees)
         {
-            var isWeekOff = IsEmployeeWeekOff(emp, effectiveTargetDate);
+            var isWeekOff = IsEmployeeWeekOff(emp, effectiveTargetDate, workingDaysPerWeek);
 
             if (attendanceByEmp.TryGetValue(emp.Id, out var record))
             {
@@ -2240,46 +2403,58 @@ public sealed class AttendanceService : IAttendanceService
             finalizedCount);
     }
 
-    private static bool IsEmployeeWeekOff(Employee emp, DateOnly date)
+    internal static bool IsEmployeeWeekOff(Employee? emp, DateOnly date, decimal workingDaysPerWeek = 5.0m)
     {
         // 1. Employee shift working days specification
-        if (emp.Shift != null && !string.IsNullOrWhiteSpace(emp.Shift.WorkingDays))
+        if (emp?.Shift != null && !string.IsNullOrWhiteSpace(emp.Shift.WorkingDays))
         {
             var wd = emp.Shift.WorkingDays.Trim().ToLowerInvariant();
             if (wd.Contains("mon") && wd.Contains("sat"))
             {
-                // Mon - Sat -> only Sunday is week off
                 return date.DayOfWeek == DayOfWeek.Sunday;
             }
             if (wd.Contains("mon") && wd.Contains("fri"))
             {
-                // Mon - Fri -> Saturday and Sunday are week off
                 return date.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday;
             }
             if (wd.Contains("sun") && wd.Contains("thu"))
             {
-                // Sun - Thu -> Friday and Saturday are week off
                 return date.DayOfWeek is DayOfWeek.Friday or DayOfWeek.Saturday;
+            }
+            if (wd.Contains("7") || (wd.Contains("mon") && wd.Contains("sun")))
+            {
+                return false;
             }
         }
 
-        // 2. Fallback default: Saturday and Sunday
+        // 2. Company working-days-per-week setting
+        if (workingDaysPerWeek >= 7.0m)
+        {
+            return false;
+        }
+        if (workingDaysPerWeek >= 5.5m)
+        {
+            return date.DayOfWeek == DayOfWeek.Sunday;
+        }
+
         return date.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday;
     }
 
     private static RegularizationDto ToRegularizationDto(RegularizationRequest r)
     {
         var name = r.Employee is null ? "—" : $"{r.Employee.FirstName} {r.Employee.LastName}".Trim();
+        var isWeekend = string.Equals(r.DayType, "Weekend", StringComparison.OrdinalIgnoreCase);
         return new RegularizationDto(
             r.Id,
             r.EmployeeId,
             name,
             r.Reason,
             r.Date,
-            r.InTime.ToString("HH:mm"),
-            r.OutTime.ToString("HH:mm"),
+            isWeekend ? "—" : r.InTime.ToString("HH:mm"),
+            isWeekend ? "—" : r.OutTime.ToString("HH:mm"),
             r.Status.ToString(),
-            Formatting.Relative(r.SubmittedAtUtc));
+            Formatting.Relative(r.SubmittedAtUtc),
+            r.DayType);
     }
 
     public async Task<CentralizedPunchResultDto> ProcessCentralizedPunchAsync(

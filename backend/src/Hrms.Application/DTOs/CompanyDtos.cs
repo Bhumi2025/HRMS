@@ -58,7 +58,8 @@ public sealed record CompanyDetailDto(
     IReadOnlyList<ProvisioningLogDto> ProvisioningLogs,
     int EmployeeCount = 0,
     IReadOnlyList<CompanyEmployeeSummaryDto>? Employees = null,
-    string? LogoUrl = null);
+    string? LogoUrl = null,
+    string? ActivationUrl = null);
 
 [AttributeUsage(AttributeTargets.Property | AttributeTargets.Field | AttributeTargets.Parameter, AllowMultiple = false)]
 public sealed class OptionalEmailAddressAttribute : ValidationAttribute
@@ -101,7 +102,8 @@ public sealed record UpdateCompanyRequest(
     [MaxLength(160)] string? ContactName,
     [OptionalEmailAddress, MaxLength(160)] string? ContactEmail,
     [MaxLength(64)] string? TimeZone,
-    [MaxLength(500)] string? LogoUrl = null);
+    [MaxLength(500)] string? LogoUrl = null,
+    [OptionalEmailAddress, MaxLength(160)] string? AdminEmail = null);
 
 /// <summary>Result of a create/retry provisioning attempt.</summary>
 public sealed record CompanyProvisioningResultDto(

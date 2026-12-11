@@ -59,6 +59,7 @@ export class CompaniesComponent implements OnInit, OnDestroy {
   protected editForm: UpdateCompanyRequest = {
     name: '',
     adminFullName: '',
+    adminEmail: '',
     contactName: '',
     contactEmail: '',
     timeZone: '',
@@ -173,23 +174,27 @@ export class CompaniesComponent implements OnInit, OnDestroy {
 
   protected edit(company: CompanyListItem): void {
     this.editingCompany.set(company);
-    this.editForm = {
+    const initial = {
       name: company.name,
       adminFullName: company.adminFullName,
-      contactName: '',
-      contactEmail: '',
-      timeZone: '',
+      adminEmail: company.adminEmail,
+      contactName: company.contactName ?? '',
+      contactEmail: company.contactEmail ?? '',
+      timeZone: company.timeZone ?? '',
     };
+    this.editForm = { ...initial };
     this.showEdit.set(true);
 
     this.api.tenantCompany(company.id).subscribe({
       next: (d) => {
+        if (this.editingCompany()?.id !== company.id) return;
         this.editForm = {
-          name: d.name,
-          adminFullName: d.adminFullName,
-          contactName: d.contactName ?? '',
-          contactEmail: d.contactEmail ?? '',
-          timeZone: d.timeZone ?? '',
+          name: this.editForm.name === initial.name ? d.name : this.editForm.name,
+          adminFullName: this.editForm.adminFullName === initial.adminFullName ? d.adminFullName : this.editForm.adminFullName,
+          adminEmail: this.editForm.adminEmail === initial.adminEmail ? d.adminEmail : this.editForm.adminEmail,
+          contactName: this.editForm.contactName === initial.contactName ? (d.contactName ?? '') : this.editForm.contactName,
+          contactEmail: this.editForm.contactEmail === initial.contactEmail ? (d.contactEmail ?? '') : this.editForm.contactEmail,
+          timeZone: this.editForm.timeZone === initial.timeZone ? (d.timeZone ?? '') : this.editForm.timeZone,
         };
       },
       error: () => { },
@@ -204,23 +209,68 @@ export class CompaniesComponent implements OnInit, OnDestroy {
   protected saveEdit(): void {
     const c = this.editingCompany();
     if (!c) return;
-    if (!this.editForm.name?.trim() || !this.editForm.adminFullName?.trim()) {
-      this.toast.show('Company name and administrator name are required.', 'warning');
+    if (!this.editForm.name?.trim() || !this.editForm.adminFullName?.trim() || !this.editForm.adminEmail?.trim()) {
+      this.toast.show('Company name, administrator name, and administrator email are required.', 'warning');
       return;
     }
 
+    const payload: UpdateCompanyRequest = {
+      name: this.editForm.name.trim(),
+      adminFullName: this.editForm.adminFullName.trim(),
+      adminEmail: this.editForm.adminEmail.trim(),
+      contactName: this.editForm.contactName?.trim() ?? '',
+      contactEmail: this.editForm.contactEmail?.trim() ?? '',
+      timeZone: this.editForm.timeZone?.trim() || undefined,
+    };
+    const adminEmailChanged = payload.adminEmail!.toLowerCase() !== (c.adminEmail || '').trim().toLowerCase();
+
     this.saving.set(true);
-    this.api.updateTenantCompany(c.id, this.editForm).subscribe({
-      next: () => {
+    this.api.updateTenantCompany(c.id, payload).subscribe({
+      next: (updated) => {
         this.saving.set(false);
         this.showEdit.set(false);
         this.editingCompany.set(null);
-        this.toast.show('Company details updated successfully.', 'success');
+        this.companies.update((list) =>
+          list.map((item) =>
+            item.id === updated.id
+              ? {
+                  ...item,
+                  name: updated.name,
+                  adminFullName: updated.adminFullName,
+                  adminEmail: updated.adminEmail,
+                  contactName: updated.contactName ?? null,
+                  contactEmail: updated.contactEmail ?? null,
+                  timeZone: updated.timeZone ?? null,
+                  invitationStatus: updated.invitationStatus,
+                  invitationSentAtUtc: updated.invitationSentAtUtc,
+                  invitationError: updated.invitationError,
+                }
+              : item
+          )
+        );
+        if (adminEmailChanged) {
+          if (updated.activationUrl) {
+            this.activationUrl.set(updated.activationUrl);
+            this.toast.show('Company updated and password reset link sent to the new administrator email.', 'success');
+          } else {
+            this.toast.show(
+              updated.invitationError
+                ? `Company updated, but sending password reset email failed: ${updated.invitationError}`
+                : 'Company updated and password reset link sent to the new administrator email.',
+              updated.invitationError ? 'warning' : 'success'
+            );
+          }
+        } else {
+          this.toast.show('Company details updated successfully.', 'success');
+        }
         this.load();
       },
       error: (error) => {
         this.saving.set(false);
-        this.toast.show(error?.error?.title ?? 'Could not update the company.', 'danger');
+        this.toast.show(
+          error?.error?.message ?? error?.error?.detail ?? error?.error?.title ?? 'Could not update the company.',
+          'danger'
+        );
       },
     });
   }

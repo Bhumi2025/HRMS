@@ -126,7 +126,9 @@ public sealed record AttendanceReportRowDto(
     int Absent,
     int Late,
     decimal AverageHours,
-    string Rating);
+    string Rating,
+    decimal TotalHours = 0m,
+    string? EmployeeCode = null);
 
 public sealed record LeaveReportRowDto(
     string Employee,
@@ -134,7 +136,37 @@ public sealed record LeaveReportRowDto(
     int SickUsed,
     int EmergencyUsed,
     int UnpaidUsed,
-    int Balance);
+    int Balance,
+    int OtherUsed = 0,
+    int TotalAllocated = 0,
+    int Adjustments = 0,
+    string? Department = null);
+
+public sealed record DailyPunchReportRowDto(
+    DateOnly Date,
+    string EmployeeName,
+    string EmployeeCode,
+    string Department,
+    string? CheckIn,
+    string? CheckOut,
+    int BreakMinutes,
+    decimal WorkHours,
+    string Status,
+    int PunchCount,
+    string Devices);
+
+public sealed record MusterReportRowDto(
+    string EmployeeName,
+    string EmployeeCode,
+    string Department,
+    int Present,
+    int Late,
+    int HalfDay,
+    int Absent,
+    int Leave,
+    int Weekend,
+    int Holiday,
+    decimal TotalHours);
 
 public sealed record OvertimeReportRowDto(
     string Employee,

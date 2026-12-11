@@ -234,7 +234,7 @@ interface Approval {
           <button class="btn btn-ghost btn-sm" (click)="ui.close('approvalRejectModal')"><span [appIcon]="'x'"></span></button>
         </div>
         <div class="modal-body" style="padding: 20px 24px;">
-          <div style="background: var(--bg-card, #f8fafc); border: 1px solid var(--border, #e2e8f0); border-radius: 8px; padding: 12px 16px; margin-bottom: 16px; font-size: 13px">
+          <div style="background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; padding: 12px 16px; margin-bottom: 16px; font-size: 13px">
             <div style="display: flex; justify-content: space-between; margin-bottom: 6px">
               <span style="color: var(--muted, #64748b)">Dates:</span>
               <span style="font-weight: 600; color: var(--text, #0f172a)">{{ getRejectDates(rejectTarget()?.d) }}</span>
@@ -272,7 +272,7 @@ interface Approval {
           <button class="btn btn-outline" [disabled]="isRejecting()" (click)="ui.close('approvalRejectModal')">Cancel</button>
           <button
             class="btn"
-            style="color: #dc2626; border: 1px solid #dc2626; background: #ffffff; font-weight: 600;"
+            style="color: var(--danger-text); border: 1px solid var(--danger); background: var(--surface); font-weight: 600;"
             [disabled]="isRejecting()"
             (click)="confirmReject()"
           >
@@ -503,11 +503,11 @@ export class ApprovalsComponent implements OnInit {
     }
 
     if (r.type === 'reg') {
-      this.api.rejectRegularization(r.apiId).subscribe({
+      this.api.rejectRegularization(r.apiId, reason).subscribe({
         next: finish,
         error: (error) => {
           this.isRejecting.set(false);
-          this.toast.show(error?.error?.title ?? 'Could not reject request.', 'danger');
+          this.toast.show(error?.error?.title ?? error?.error?.message ?? 'Could not reject request.', 'danger');
         },
       });
       return;

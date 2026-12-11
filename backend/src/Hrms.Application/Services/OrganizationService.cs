@@ -3,6 +3,7 @@ using Hrms.Application.Abstractions.Services;
 using Hrms.Application.Common;
 using Hrms.Application.DTOs;
 using Hrms.Domain.Entities;
+using Hrms.Domain.Enums;
 
 namespace Hrms.Application.Services;
 
@@ -99,12 +100,26 @@ public sealed class OrganizationService : IOrganizationService
 
     public async Task<DesignationDto> CreateDesignationAsync(SaveDesignationRequest request, CancellationToken ct = default)
     {
+        var name = request.Name.Trim();
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            throw new ValidationException("Designation name is required.");
+        }
+
+        var duplicate = await _uow.Designations.AnyAsync(
+            _uow.Designations.Query().Where(d => d.Name.ToLower() == name.ToLower() && d.DepartmentId == request.DepartmentId),
+            ct);
+        if (duplicate)
+        {
+            throw new ConflictException($"A designation named '{name}' already exists in this scope.");
+        }
+
         var designation = new Designation
         {
-            Name = request.Name.Trim(),
+            Name = name,
             Grade = request.Grade?.Trim() ?? string.Empty,
             DepartmentId = request.DepartmentId,
-            Description = request.Description,
+            Description = string.IsNullOrWhiteSpace(request.Description) ? null : request.Description.Trim(),
         };
 
         await _uow.Designations.AddAsync(designation, ct);
@@ -125,10 +140,24 @@ public sealed class OrganizationService : IOrganizationService
         var designation = await _uow.Designations.GetByIdAsync(id, ct)
                           ?? throw NotFoundException.For("Designation", id);
 
-        designation.Name = request.Name.Trim();
+        var name = request.Name.Trim();
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            throw new ValidationException("Designation name is required.");
+        }
+
+        var duplicate = await _uow.Designations.AnyAsync(
+            _uow.Designations.Query().Where(d => d.Id != id && d.Name.ToLower() == name.ToLower() && d.DepartmentId == request.DepartmentId),
+            ct);
+        if (duplicate)
+        {
+            throw new ConflictException($"A designation named '{name}' already exists in this scope.");
+        }
+
+        designation.Name = name;
         designation.Grade = request.Grade?.Trim() ?? string.Empty;
         designation.DepartmentId = request.DepartmentId;
-        designation.Description = request.Description;
+        designation.Description = string.IsNullOrWhiteSpace(request.Description) ? null : request.Description.Trim();
 
         _uow.Designations.Update(designation);
         await _uow.SaveChangesAsync(ct);
@@ -205,38 +234,75 @@ public sealed class OrganizationService : IOrganizationService
         await _uow.SaveChangesAsync(ct);
     }
 
+    public static Dictionary<DateOnly, Holiday> ExpandHolidayMap(
+        IEnumerable<Holiday> holidays,
+        DateOnly rangeStart,
+        DateOnly rangeEnd)
+    {
+        var map = new Dictionary<DateOnly, Holiday>();
+        foreach (var h in holidays)
+        {
+            var hEnd = h.EndDate is { } e && e >= h.Date ? e : h.Date;
+            var start = h.Date > rangeStart ? h.Date : rangeStart;
+            var end = hEnd < rangeEnd ? hEnd : rangeEnd;
+            for (var d = start; d <= end; d = d.AddDays(1))
+            {
+                map.TryAdd(d, h);
+            }
+        }
+        return map;
+    }
+
+    public static HashSet<DateOnly> ExpandHolidayDates(
+        IEnumerable<Holiday> holidays,
+        DateOnly rangeStart,
+        DateOnly rangeEnd) =>
+        ExpandHolidayMap(holidays, rangeStart, rangeEnd).Keys.ToHashSet();
+
+    private static HolidayDto ToHolidayDto(Holiday h) =>
+        new(
+            h.Id,
+            h.Name,
+            h.Date,
+            Formatting.HolidayDayLabel(h.Date, h.EndDate),
+            "Holiday",
+            null,
+            null,
+            h.Description,
+            h.Icon,
+            h.EndDate);
+
     // ── Holidays ──
     public async Task<IReadOnlyList<HolidayDto>> GetHolidaysAsync(Guid? templateId = null, CancellationToken ct = default)
     {
-        var q = _uow.Holidays.Query();
-        if (templateId.HasValue)
-        {
-            q = q.Where(h => h.HolidayTemplateId == templateId.Value);
-        }
-
-        return await _uow.Holidays.ToListAsync(
-            q.OrderBy(h => h.Date)
-             .Select(h => new HolidayDto(
-                 h.Id,
-                 h.Name,
-                 h.Date,
-                 h.Date.DayOfWeek.ToString(),
-                 h.Type.ToString(),
-                 h.HolidayTemplateId,
-                 h.HolidayTemplate != null ? h.HolidayTemplate.Name : null,
-                 h.Description,
-                 h.Icon)),
+        var list = await _uow.Holidays.ToListAsync(
+            _uow.Holidays.Query().OrderBy(h => h.Date),
             ct);
+
+        return list.Select(ToHolidayDto).ToList();
     }
 
     public async Task<HolidayDto> CreateHolidayAsync(SaveHolidayRequest request, CancellationToken ct = default)
     {
+        var name = request.Name.Trim();
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            throw new ValidationException("Holiday name is required.");
+        }
+
+        var endDate = request.EndDate ?? request.Date;
+        if (endDate < request.Date)
+        {
+            throw new ValidationException("Holiday end date must be on or after the start date.");
+        }
+
         var holiday = new Holiday
         {
-            Name = request.Name.Trim(),
+            Name = name,
             Date = request.Date,
-            Type = request.Type,
-            HolidayTemplateId = request.HolidayTemplateId,
+            EndDate = endDate > request.Date ? endDate : null,
+            Type = HolidayType.National,
+            HolidayTemplateId = null,
             Description = request.Description?.Trim(),
             Icon = request.Icon ?? "calendar",
         };
@@ -244,23 +310,7 @@ public sealed class OrganizationService : IOrganizationService
         await _uow.Holidays.AddAsync(holiday, ct);
         await _uow.SaveChangesAsync(ct);
 
-        string? tmplName = null;
-        if (holiday.HolidayTemplateId.HasValue)
-        {
-            var tmpl = await _uow.HolidayTemplates.GetByIdAsync(holiday.HolidayTemplateId.Value, ct);
-            tmplName = tmpl?.Name;
-        }
-
-        return new HolidayDto(
-            holiday.Id,
-            holiday.Name,
-            holiday.Date,
-            holiday.Date.DayOfWeek.ToString(),
-            holiday.Type.ToString(),
-            holiday.HolidayTemplateId,
-            tmplName,
-            holiday.Description,
-            holiday.Icon);
+        return ToHolidayDto(holiday);
     }
 
     public async Task<HolidayDto> UpdateHolidayAsync(Guid id, SaveHolidayRequest request, CancellationToken ct = default)
@@ -268,33 +318,30 @@ public sealed class OrganizationService : IOrganizationService
         var holiday = await _uow.Holidays.GetByIdAsync(id, ct)
                       ?? throw NotFoundException.For("Holiday", id);
 
-        holiday.Name = request.Name.Trim();
+        var name = request.Name.Trim();
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            throw new ValidationException("Holiday name is required.");
+        }
+
+        var endDate = request.EndDate ?? request.Date;
+        if (endDate < request.Date)
+        {
+            throw new ValidationException("Holiday end date must be on or after the start date.");
+        }
+
+        holiday.Name = name;
         holiday.Date = request.Date;
-        holiday.Type = request.Type;
-        holiday.HolidayTemplateId = request.HolidayTemplateId;
+        holiday.EndDate = endDate > request.Date ? endDate : null;
+        holiday.Type = HolidayType.National;
+        holiday.HolidayTemplateId = null;
         holiday.Description = request.Description?.Trim();
         if (!string.IsNullOrWhiteSpace(request.Icon)) holiday.Icon = request.Icon;
 
         _uow.Holidays.Update(holiday);
         await _uow.SaveChangesAsync(ct);
 
-        string? tmplName = null;
-        if (holiday.HolidayTemplateId.HasValue)
-        {
-            var tmpl = await _uow.HolidayTemplates.GetByIdAsync(holiday.HolidayTemplateId.Value, ct);
-            tmplName = tmpl?.Name;
-        }
-
-        return new HolidayDto(
-            holiday.Id,
-            holiday.Name,
-            holiday.Date,
-            holiday.Date.DayOfWeek.ToString(),
-            holiday.Type.ToString(),
-            holiday.HolidayTemplateId,
-            tmplName,
-            holiday.Description,
-            holiday.Icon);
+        return ToHolidayDto(holiday);
     }
 
     public async Task DeleteHolidayAsync(Guid id, CancellationToken ct = default)
@@ -412,6 +459,18 @@ public sealed class OrganizationService : IOrganizationService
     {
         var template = await _uow.HolidayTemplates.GetByIdAsync(request.HolidayTemplateId, ct)
                        ?? throw NotFoundException.For("HolidayTemplate", request.HolidayTemplateId);
+
+        var alreadyExists = await _uow.HolidayTemplateAssignments.AnyAsync(
+            _uow.HolidayTemplateAssignments.Query().Where(a =>
+                a.HolidayTemplateId == request.HolidayTemplateId &&
+                a.DepartmentId == request.DepartmentId &&
+                a.BranchId == request.BranchId &&
+                a.EmployeeId == request.EmployeeId),
+            ct);
+        if (alreadyExists)
+        {
+            throw new ConflictException($"Holiday template '{template.Name}' is already assigned to this target.");
+        }
 
         var assignment = new HolidayTemplateAssignment
         {

@@ -104,6 +104,10 @@ public class HrmsDbContext : DbContext
 
     public DbSet<OffboardingRecord> OffboardingRecords => Set<OffboardingRecord>();
 
+    public DbSet<LeaveBalanceAdjustment> LeaveBalanceAdjustments => Set<LeaveBalanceAdjustment>();
+
+    public DbSet<PayrollGroup> PayrollGroups => Set<PayrollGroup>();
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         // Master-registry configurations (Companies, invitations, provisioning logs) live in

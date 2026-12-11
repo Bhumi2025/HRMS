@@ -7,6 +7,7 @@ import { SessionService } from '../../core/services/session.service';
 import { PunchService } from '../../core/services/punch.service';
 import { NotificationStateService } from '../../core/services/notification-state.service';
 import { UiService } from '../../core/services/ui.service';
+import { SelectComponent, SelectOption } from '../../shared/select.component';
 import {
   DashboardTemplateData,
   NoticeBoardItem,
@@ -53,7 +54,7 @@ export interface TimelogBarItem {
 
 @Component({
   selector: 'app-template-dashboard',
-  imports: [CommonModule, RouterLink],
+  imports: [CommonModule, RouterLink, SelectComponent],
   templateUrl: './template-dashboard.component.html',
   styleUrls: ['./template-dashboard.component.scss'],
 })
@@ -139,6 +140,13 @@ export class TemplateDashboardComponent implements OnInit, OnDestroy {
   protected readonly selectedHrEmployeeId = signal<string>('');
   protected readonly selectedHrEmployeeName = signal<string>('HR');
   protected readonly selectedHrEmployeeCode = signal<string>('');
+
+  protected readonly hrEmployeeSelectOptions = computed<SelectOption[]>(() =>
+    this.hrEmployees().map((hr) => ({ v: hr.id, l: `${hr.firstName} ${hr.lastName}` })),
+  );
+  protected readonly monthSelectOptions = computed<SelectOption[]>(() =>
+    this.availableMonths().map((m) => ({ v: m.key, l: m.label })),
+  );
 
   // Mobile Dashboard Section Filter
   protected readonly activeMobileSection = signal<'all' | 'approvals' | 'clock' | 'notices' | 'highlights' | 'holidays'>('all');
@@ -542,10 +550,11 @@ export class TemplateDashboardComponent implements OnInit, OnDestroy {
     this.hoveredBar.set(null);
   }
 
-  onHrEmployeeChange(event: Event): void {
-    const target = event.target as HTMLSelectElement;
-    if (!target) return;
-    const hrId = target.value;
+  onHrEmployeeChange(eventOrId: Event | string): void {
+    const hrId = typeof eventOrId === 'string'
+      ? eventOrId
+      : (eventOrId.target as HTMLSelectElement | null)?.value;
+    if (!hrId) return;
     this.selectedHrEmployeeId.set(hrId);
     const hr = this.hrEmployees().find((h) => h.id === hrId);
     if (hr) {
@@ -558,10 +567,11 @@ export class TemplateDashboardComponent implements OnInit, OnDestroy {
     this.loadAttendanceTrendForMonth(year, month, hrId);
   }
 
-  onMonthChange(event: Event): void {
-    const target = event.target as HTMLSelectElement;
-    if (!target) return;
-    const key = target.value;
+  onMonthChange(eventOrKey: Event | string): void {
+    const key = typeof eventOrKey === 'string'
+      ? eventOrKey
+      : (eventOrKey.target as HTMLSelectElement | null)?.value;
+    if (!key) return;
     this.selectedMonthKey.set(key);
     const [yStr, mStr] = key.split('-');
     const year = parseInt(yStr, 10);

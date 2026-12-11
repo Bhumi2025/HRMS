@@ -65,7 +65,11 @@ public sealed class DashboardService : IDashboardService
             ct);
 
         var newJoiners = await _uow.Employees.CountQueryAsync(
-            _uow.Employees.Query().Where(e => e.JoinDate.Year == today.Year && e.JoinDate.Month == today.Month),
+            _uow.Employees.Query().Where(e =>
+                e.Status == EmploymentStatus.Active &&
+                e.JoinDate.Year == today.Year &&
+                e.JoinDate.Month == today.Month &&
+                e.JoinDate <= today),
             ct);
 
         var resignations = await _uow.Employees.CountQueryAsync(
@@ -176,15 +180,10 @@ public sealed class DashboardService : IDashboardService
         var types = await _uow.LeaveTypes.ToListAsync(
             _uow.LeaveTypes.Query().Where(t => t.IsActive).OrderBy(t => t.Name), ct);
         var ownLeaves = await _uow.LeaveRequests.ListForEmployeeAsync(employeeId, ct);
+        var adjustments = await _uow.LeaveBalanceAdjustments.ToListAsync(
+            _uow.LeaveBalanceAdjustments.Query().Where(a => a.EmployeeId == employeeId && a.Year == today.Year), ct);
 
-        var balances = types.Select(type =>
-        {
-            var used = ownLeaves
-                .Where(l => l.LeaveTypeId == type.Id && l.Status == LeaveStatus.Approved && l.FromDate.Year == today.Year)
-                .Sum(l => l.Days);
-
-            return new LeaveBalanceDto(type.Name, Math.Max(0, type.MaxDaysPerYear - used), type.MaxDaysPerYear, used, type.Color);
-        }).ToList();
+        var balances = LeaveService.BuildBalancesForEmployee(today.Year, types, ownLeaves, adjustments).ToList();
 
         var recentLeaves = ownLeaves.Take(5).Select(l => new RecentLeaveDto(
             l.Id,
@@ -193,11 +192,16 @@ public sealed class DashboardService : IDashboardService
             $"{Formatting.ShortDate(l.FromDate)} - {Formatting.ShortDate(l.ToDate)}",
             l.Status.ToString())).ToList();
 
+        var nowUtc = DateTime.UtcNow;
         var announcements = await _uow.Announcements.ToListAsync(
-            _uow.Announcements.Query().Where(a => a.IsActive).OrderByDescending(a => a.PublishedAtUtc).Take(5), ct);
+            _uow.Announcements.Query()
+                .Where(a => a.IsActive && (!a.ExpiresAtUtc.HasValue || a.ExpiresAtUtc > nowUtc))
+                .OrderByDescending(a => a.PublishedAtUtc)
+                .Take(5),
+            ct);
 
         var holidays = await _uow.Holidays.ToListAsync(
-            _uow.Holidays.Query().Where(h => h.Date >= today).OrderBy(h => h.Date).Take(5), ct);
+            _uow.Holidays.Query().Where(h => (h.EndDate ?? h.Date) >= today).OrderBy(h => h.Date).Take(6), ct);
 
         var activity = new List<ActivityDto>();
 
@@ -236,9 +240,9 @@ public sealed class DashboardService : IDashboardService
             recentLeaves,
             announcements.Select(a => new AnnouncementDto(
                 a.Id, a.Title, a.Message, a.Tag, a.Severity.ToString(),
-                a.PublishedAtUtc, Formatting.Relative(a.PublishedAtUtc), a.IsActive)).ToList(),
+                a.PublishedAtUtc, Formatting.Relative(a.PublishedAtUtc), a.IsActive, a.ExpiresAtUtc, false)).ToList(),
             holidays.Select(h => new HolidayDto(
-                h.Id, h.Name, h.Date, h.Date.DayOfWeek.ToString(), h.Type.ToString())).ToList(),
+                h.Id, h.Name, h.Date, Formatting.HolidayDayLabel(h.Date, h.EndDate), "Holiday", null, null, h.Description, h.Icon, h.EndDate)).ToList(),
             activity.Take(6).ToList(),
             trend,
             workingHours);
@@ -864,42 +868,85 @@ public sealed class DashboardService : IDashboardService
             onLeaveList,
             lateList);
 
-        // 2. Notices
+        // 2. Notices (Active and not expired)
+        var nowUtc = DateTime.UtcNow;
         var announcements = await _uow.Announcements.ToListAsync(
-            _uow.Announcements.Query().Where(a => a.IsActive).OrderByDescending(a => a.PublishedAtUtc).Take(8), ct);
+            _uow.Announcements.Query()
+                .Where(a => a.IsActive && (!a.ExpiresAtUtc.HasValue || a.ExpiresAtUtc > nowUtc))
+                .OrderByDescending(a => a.PublishedAtUtc)
+                .Take(8),
+            ct);
         var notices = announcements.Select(a => new NoticeBoardDto(
-            a.Id, a.Title, a.Message, a.Tag, a.Severity.ToString(), null, null, a.PublishedAtUtc)).ToList();
+            a.Id, a.Title, a.Message, a.Tag, a.Severity.ToString(), null, null, a.PublishedAtUtc, a.ExpiresAtUtc)).ToList();
 
-        // 3. Celebrations (Birthdays, Anniversaries, New Joinees)
+        // 3. Celebrations
+        //    - Birthdays & WorkAnniversary: Today + upcoming in current month (nearest first)
+        //    - NewJoinee: Current calendar month only (newest joiners first)
         var celebrations = new List<CelebrationDto>();
-        foreach (var emp in employees.Where(e => e.Status == EmploymentStatus.Active))
+        var activeEmployees = employees.Where(e => e.Status == EmploymentStatus.Active).ToList();
+
+        var birthdayItems = activeEmployees
+            .Where(emp => emp.DateOfBirth is { } dob && dob.Month == today.Month)
+            .Select(emp =>
+            {
+                var dob = emp.DateOfBirth!.Value;
+                var safeDay = Math.Min(dob.Day, DateTime.DaysInMonth(today.Year, dob.Month));
+                return new { emp, safeDay, month = dob.Month };
+            })
+            .Where(x => x.safeDay >= today.Day)
+            .OrderBy(x => x.safeDay)
+            .ThenBy(x => x.emp.FirstName);
+
+        foreach (var item in birthdayItems)
+        {
+            var name = $"{item.emp.FirstName} {item.emp.LastName}".Trim();
+            var dept = item.emp.Department?.Name ?? "General";
+            var displayDate = new DateOnly(today.Year, item.month, item.safeDay);
+            var label = item.safeDay == today.Day ? "Birthday Today! 🎂" : $"Birthday on {displayDate:MMM d}";
+            celebrations.Add(new CelebrationDto(item.emp.Id, name, item.emp.EmployeeCode, dept, "Birthday", label, null));
+        }
+
+        var anniversaryItems = activeEmployees
+            .Where(emp => emp.JoinDate.Year < today.Year && emp.JoinDate.Month == today.Month)
+            .Select(emp =>
+            {
+                var safeDay = Math.Min(emp.JoinDate.Day, DateTime.DaysInMonth(today.Year, emp.JoinDate.Month));
+                return new { emp, safeDay };
+            })
+            .Where(x => x.safeDay >= today.Day)
+            .OrderBy(x => x.safeDay)
+            .ThenBy(x => x.emp.FirstName);
+
+        foreach (var item in anniversaryItems)
+        {
+            var name = $"{item.emp.FirstName} {item.emp.LastName}".Trim();
+            var dept = item.emp.Department?.Name ?? "General";
+            var yrs = today.Year - item.emp.JoinDate.Year;
+            var displayDate = new DateOnly(today.Year, item.emp.JoinDate.Month, item.safeDay);
+            var label = item.safeDay == today.Day
+                ? $"{yrs} Year{(yrs > 1 ? "s" : "")} Today! 🎉"
+                : $"{yrs} Year{(yrs > 1 ? "s" : "")} on {displayDate:MMM d}";
+            celebrations.Add(new CelebrationDto(item.emp.Id, name, item.emp.EmployeeCode, dept, "WorkAnniversary", label, null));
+        }
+
+        var newJoineeItems = activeEmployees
+            .Where(emp => emp.JoinDate.Year == today.Year && emp.JoinDate.Month == today.Month && emp.JoinDate <= today)
+            .OrderByDescending(emp => emp.JoinDate)
+            .ThenBy(emp => emp.FirstName);
+
+        foreach (var emp in newJoineeItems)
         {
             var name = $"{emp.FirstName} {emp.LastName}".Trim();
             var dept = emp.Department?.Name ?? "General";
-
-            if (emp.DateOfBirth is { } dob && dob.Month == today.Month)
-            {
-                var isToday = dob.Day == today.Day;
-                var label = isToday ? "Birthday Today! 🎂" : $"Birthday on {new DateTime(today.Year, dob.Month, dob.Day):MMM d}";
-                celebrations.Add(new CelebrationDto(emp.Id, name, emp.EmployeeCode, dept, "Birthday", label, null));
-            }
-
-            if (emp.JoinDate.Month == today.Month && emp.JoinDate.Year < today.Year)
-            {
-                var yrs = today.Year - emp.JoinDate.Year;
-                celebrations.Add(new CelebrationDto(emp.Id, name, emp.EmployeeCode, dept, "WorkAnniversary", $"{yrs} Year{(yrs > 1 ? "s" : "")} on {new DateTime(today.Year, emp.JoinDate.Month, emp.JoinDate.Day):MMM d}", null));
-            }
-
-            if (emp.JoinDate >= today.AddDays(-30) && emp.JoinDate <= today)
-            {
-                celebrations.Add(new CelebrationDto(emp.Id, name, emp.EmployeeCode, dept, "NewJoinee", $"Joined {emp.JoinDate:MMM d, yyyy}", null));
-            }
+            var label = emp.JoinDate == today ? "Joined Today! 🎉" : $"Joined {emp.JoinDate:MMM d, yyyy}";
+            celebrations.Add(new CelebrationDto(emp.Id, name, emp.EmployeeCode, dept, "NewJoinee", label, null));
         }
 
         // 4. Upcoming Holidays
         var holidays = await _uow.Holidays.ToListAsync(
-            _uow.Holidays.Query().Where(h => h.Date >= today).OrderBy(h => h.Date).Take(6), ct);
-        var holidayDtos = holidays.Select(h => new HolidayDto(h.Id, h.Name, h.Date, h.Date.DayOfWeek.ToString(), h.Type.ToString())).ToList();
+            _uow.Holidays.Query().Where(h => (h.EndDate ?? h.Date) >= today).OrderBy(h => h.Date).Take(6), ct);
+        var holidayDtos = holidays.Select(h => new HolidayDto(
+            h.Id, h.Name, h.Date, Formatting.HolidayDayLabel(h.Date, h.EndDate), "Holiday", null, null, h.Description, h.Icon, h.EndDate)).ToList();
 
         // 5. Tasks - prioritize active/pending tasks
         var tasksQuery = _uow.Tasks.Query();
@@ -944,11 +991,9 @@ public sealed class DashboardService : IDashboardService
         {
             var types = await _uow.LeaveTypes.ToListAsync(_uow.LeaveTypes.Query().Where(t => t.IsActive).OrderBy(t => t.Name), ct);
             var ownLeaves = await _uow.LeaveRequests.ListForEmployeeAsync(targetEmpId, ct);
-            leaveBalances = types.Select(type =>
-            {
-                var used = ownLeaves.Where(l => l.LeaveTypeId == type.Id && l.Status == LeaveStatus.Approved && l.FromDate.Year == today.Year).Sum(l => l.Days);
-                return new LeaveBalanceDto(type.Name, Math.Max(0, type.MaxDaysPerYear - used), type.MaxDaysPerYear, used, type.Color);
-            }).ToList();
+            var adjustments = await _uow.LeaveBalanceAdjustments.ToListAsync(
+                _uow.LeaveBalanceAdjustments.Query().Where(a => a.EmployeeId == targetEmpId && a.Year == today.Year), ct);
+            leaveBalances = LeaveService.BuildBalancesForEmployee(today.Year, types, ownLeaves, adjustments).ToList();
         }
 
         return new DashboardTemplateDataDto(

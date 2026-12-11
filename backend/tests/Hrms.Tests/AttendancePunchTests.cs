@@ -727,7 +727,7 @@ public sealed class AttendancePunchTests
     }
 
     [Fact]
-    public async Task CloseoutDailyAttendance_WeeklyOff_RespectsShiftWorkingDays_AndIgnoresOptionalHolidays()
+    public async Task CloseoutDailyAttendance_WeeklyOff_AndMultiDayCompanyHoliday_WorkProperly()
     {
         var (db, uow, empId, userId, shift) = SetupTestTenant(dailyHours: 8);
         var currentUser = new FakeCurrentUser { UserId = userId, EmployeeId = empId };
@@ -737,26 +737,32 @@ public sealed class AttendancePunchTests
         shift.WorkingDays = "Mon - Sat";
         db.Shifts.Update(shift);
 
-        var saturday = new DateOnly(2026, 10, 24); // Saturday
+        // Multi-day holiday Friday..Saturday
+        var friday = new DateOnly(2026, 10, 23);
+        var saturday = new DateOnly(2026, 10, 24);
         Assert.Equal(DayOfWeek.Saturday, saturday.DayOfWeek);
 
-        // Optional Holiday on Saturday
-        var optHoliday = new Holiday
+        db.Holidays.Add(new Holiday
         {
-            Name = "Optional Cultural Observance",
-            Date = saturday,
-            Type = HolidayType.Optional
-        };
-        db.Holidays.Add(optHoliday);
+            Name = "Annual Cultural Break",
+            Date = friday,
+            EndDate = saturday,
+            Type = HolidayType.National
+        });
         await db.SaveChangesAsync();
 
-        // Run closeout on Saturday
+        // Run closeout on Saturday (covered by holiday EndDate range)
         await service.CloseoutDailyAttendanceAsync(saturday);
-
         var saturdayRecord = await db.AttendanceRecords.FirstOrDefaultAsync(a => a.EmployeeId == empId && a.Date == saturday);
         Assert.NotNull(saturdayRecord);
-        // Because Saturday is a working day (Mon-Sat) and holiday is OPTIONAL, employee without punches is marked Absent (NOT Holiday, NOT Weekend)
-        Assert.Equal(AttendanceStatus.Absent, saturdayRecord.Status);
+        Assert.Equal(AttendanceStatus.Holiday, saturdayRecord.Status);
+
+        // Run closeout on Monday (normal working day, no holiday, no punch -> Absent)
+        var monday = new DateOnly(2026, 10, 26);
+        await service.CloseoutDailyAttendanceAsync(monday);
+        var mondayRecord = await db.AttendanceRecords.FirstOrDefaultAsync(a => a.EmployeeId == empId && a.Date == monday);
+        Assert.NotNull(mondayRecord);
+        Assert.Equal(AttendanceStatus.Absent, mondayRecord.Status);
 
         // 2. On Sunday: Sunday is a scheduled rest day
         var sunday = new DateOnly(2026, 10, 25);

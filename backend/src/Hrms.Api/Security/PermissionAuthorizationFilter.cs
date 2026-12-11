@@ -294,46 +294,62 @@ public sealed class PermissionAuthorizationFilter : IAsyncActionFilter
         var navItem = await uow.NavigationItems.FirstOrDefaultAsync(
             uow.NavigationItems.Query().Where(n => n.Code.ToLower() == moduleCode.ToLower()));
 
-        if (navItem == null)
+        // Onboarding creates employees via /api/employees and checks /api/employees/email-available:
+        // allow callers granted ONBD when EMPL is absent/restricted.
+        Domain.Entities.NavigationItem? secondaryNavItem = null;
+        if (moduleCode == "EMPL" &&
+            (path.StartsWith("/api/employees/email-available", StringComparison.OrdinalIgnoreCase) ||
+             (context.HttpContext.Request.Method == "POST" && path.Equals("/api/employees", StringComparison.OrdinalIgnoreCase))))
+        {
+            secondaryNavItem = await uow.NavigationItems.FirstOrDefaultAsync(
+                uow.NavigationItems.Query().Where(n => n.Code.ToLower() == "onbd"));
+        }
+
+        if (navItem == null && secondaryNavItem == null)
         {
             // If the navigation item doesn't exist yet, proceed
             await next();
             return;
         }
 
-        var perm = await uow.RoleNavigations.FirstOrDefaultAsync(
-            uow.RoleNavigations.Query().Where(rn => rn.RoleId == dbRole.Id && rn.NavigationItemId == navItem.Id));
-
-        if (perm == null)
+        var method = context.HttpContext.Request.Method;
+        bool isCompanyProfileEdit = path.StartsWith("/api/organization/company", StringComparison.OrdinalIgnoreCase);
+        bool IsPermAllowed(Domain.Entities.RoleNavigation? p)
         {
-            context.Result = new ObjectResult(new { errorCode = "PERMISSION_DENIED", message = $"Access denied: no permissions granted for module '{navItem.Title}'." })
+            if (p == null) return false;
+            if (p.IsFull) return true;
+            return method switch
+            {
+                "GET" => p.IsView,
+                "POST" => isCompanyProfileEdit ? p.IsEdit : p.IsCreate,
+                "PUT" or "PATCH" => p.IsEdit,
+                "DELETE" => p.IsDelete,
+                _ => true
+            };
+        }
+
+        var perm = navItem == null
+            ? null
+            : await uow.RoleNavigations.FirstOrDefaultAsync(
+                uow.RoleNavigations.Query().Where(rn => rn.RoleId == dbRole.Id && rn.NavigationItemId == navItem.Id));
+
+        var secondaryPerm = secondaryNavItem == null
+            ? null
+            : await uow.RoleNavigations.FirstOrDefaultAsync(
+                uow.RoleNavigations.Query().Where(rn => rn.RoleId == dbRole.Id && rn.NavigationItemId == secondaryNavItem.Id));
+
+        if (perm == null && secondaryPerm == null)
+        {
+            context.Result = new ObjectResult(new { errorCode = "PERMISSION_DENIED", message = $"Access denied: no permissions granted for module '{navItem?.Title ?? secondaryNavItem?.Title ?? moduleCode}'." })
             {
                 StatusCode = StatusCodes.Status403Forbidden
             };
             return;
         }
 
-        if (perm.IsFull)
+        if (!IsPermAllowed(perm) && !IsPermAllowed(secondaryPerm))
         {
-            await next();
-            return;
-        }
-
-        var method = context.HttpContext.Request.Method;
-        bool isCompanyProfileEdit = path.StartsWith("/api/organization/company", StringComparison.OrdinalIgnoreCase);
-
-        bool allowed = method switch
-        {
-            "GET" => perm.IsView,
-            "POST" => isCompanyProfileEdit ? perm.IsEdit : perm.IsCreate,
-            "PUT" or "PATCH" => perm.IsEdit,
-            "DELETE" => perm.IsDelete,
-            _ => true
-        };
-
-        if (!allowed)
-        {
-            context.Result = new ObjectResult(new { errorCode = "PERMISSION_DENIED", message = $"Access denied: you do not have permission for {method} operations on '{navItem.Title}'." })
+            context.Result = new ObjectResult(new { errorCode = "PERMISSION_DENIED", message = $"Access denied: you do not have permission for {method} operations on '{navItem?.Title ?? secondaryNavItem?.Title ?? moduleCode}'." })
             {
                 StatusCode = StatusCodes.Status403Forbidden
             };

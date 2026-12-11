@@ -10,6 +10,7 @@ import { ToastService } from '../../core/services/toast.service';
 import { UiService } from '../../core/services/ui.service';
 import { CurrencyService } from '../../core/services/currency.service';
 import { amountInWords } from '../../core/utils/payroll-utils';
+import { extractApiError } from '../../core/utils/validation.util';
 
 interface MailRecipient {
   id: string;
@@ -57,44 +58,44 @@ interface MailRecipient {
         max-width: 1000px;
         margin: 0 auto;
         overflow: hidden;
-        border: 1.5px solid var(--border);
+        border: 1.5px solid var(--border-strong);
         border-radius: 12px;
-        background: #fff;
-        color: #111827;
+        background: var(--surface);
+        color: var(--text);
       }
       .payslip-header-banner {
         text-align: center;
         padding: 20px 24px 16px;
-        border-bottom: 1.5px solid #e5e7eb;
-        background: #fbfbfc;
+        border-bottom: 1.5px solid var(--border);
+        background: var(--surface-2);
       }
       .payslip-company-name {
         font-size: 1.6rem;
         font-weight: 900;
         letter-spacing: 0.05em;
-        color: #111827;
+        color: var(--text);
       }
       .payslip-company-address {
         font-size: 12px;
-        color: #4b5563;
+        color: var(--muted);
         margin-top: 4px;
         line-height: 1.4;
       }
       .payslip-period-title {
         font-size: 13px;
         font-weight: 700;
-        color: #2563eb;
+        color: var(--p);
         margin-top: 6px;
       }
       .payslip-details-grid {
         display: grid;
         grid-template-columns: 1fr 1fr;
-        border-bottom: 1.5px solid #e5e7eb;
+        border-bottom: 1.5px solid var(--border);
         font-size: 12.5px;
       }
       .payslip-emp-section {
         padding: 14px 20px;
-        border-right: 1.5px solid #e5e7eb;
+        border-right: 1.5px solid var(--border);
       }
       .payslip-bank-section {
         padding: 14px 20px;
@@ -110,10 +111,10 @@ interface MailRecipient {
         font-size: 12.5px;
       }
       .ps-key {
-        color: #6b7280;
+        color: var(--muted);
       }
       .ps-val {
-        color: #111827;
+        color: var(--text);
         font-weight: 600;
       }
       .ps-val.font-bold {
@@ -121,8 +122,8 @@ interface MailRecipient {
       }
       .payslip-attendance-box {
         padding: 12px 20px;
-        background: #f9fafb;
-        border-bottom: 1.5px solid #e5e7eb;
+        background: var(--surface-2);
+        border-bottom: 1.5px solid var(--border);
         display: flex;
         align-items: center;
         justify-content: space-between;
@@ -138,11 +139,11 @@ interface MailRecipient {
       .ps-payable-label {
         font-weight: 800;
         font-size: 13px;
-        color: #111827;
+        color: var(--text);
       }
       .ps-payable-val {
-        background: #e0f2fe;
-        color: #0369a1;
+        background: var(--info-soft);
+        color: var(--info-text);
         padding: 3px 10px;
         border-radius: 6px;
         font-weight: 800;
@@ -151,30 +152,30 @@ interface MailRecipient {
       .ps-days-breakdown {
         display: flex;
         gap: 18px;
-        color: #4b5563;
+        color: var(--muted);
         font-size: 12px;
         flex-wrap: wrap;
       }
       .day-chip b {
-        color: #111827;
+        color: var(--text);
       }
       .day-chip.unpaid b {
-        color: #dc2626;
+        color: var(--danger);
       }
       .payslip-financial-grid {
         display: grid;
         grid-template-columns: 1fr 1fr;
-        border-bottom: 1.5px solid #e5e7eb;
+        border-bottom: 1.5px solid var(--border);
       }
       .payslip-fin-col.earnings-col {
-        border-right: 1.5px solid #e5e7eb;
+        border-right: 1.5px solid var(--border);
       }
       .fin-header {
-        background: #f3f4f6;
+        background: var(--surface-3);
         padding: 8px 20px;
         font-weight: 800;
         font-size: 12.5px;
-        color: #111827;
+        color: var(--text);
         display: flex;
         justify-content: space-between;
       }
@@ -193,26 +194,26 @@ interface MailRecipient {
       }
       .fin-val.deduction-val {
         font-weight: 600;
-        color: #dc2626;
+        color: var(--danger);
       }
       .fin-footer {
-        background: #f9fafb;
+        background: var(--surface-2);
         padding: 10px 20px;
-        border-top: 1px solid #e5e7eb;
+        border-top: 1px solid var(--border);
         font-weight: 800;
         font-size: 13px;
         display: flex;
         justify-content: space-between;
       }
       .fin-total.earnings-total {
-        color: #059669;
+        color: var(--success);
       }
       .fin-total.deductions-total {
-        color: #dc2626;
+        color: var(--danger);
       }
       .payslip-net-banner {
-        background: #ecfdf5;
-        border: 1.5px solid #10b981;
+        background: var(--success-soft);
+        border: 1.5px solid var(--success);
         margin: 18px 20px;
         border-radius: 8px;
         padding: 14px 18px;
@@ -227,21 +228,21 @@ interface MailRecipient {
       .net-title {
         font-size: 15px;
         font-weight: 800;
-        color: #065f46;
+        color: var(--success-text);
       }
       .net-highlight {
         font-size: 19px;
         font-weight: 900;
-        color: #047857;
+        color: var(--success-text);
       }
       .net-calc-note {
         font-size: 11.5px;
-        color: #059669;
+        color: var(--success);
         font-weight: 600;
       }
       .net-words {
         font-size: 12px;
-        color: #047857;
+        color: var(--success-text);
         margin-top: 6px;
         font-weight: 600;
       }
@@ -249,8 +250,8 @@ interface MailRecipient {
         text-align: center;
         padding: 12px 20px;
         font-size: 11px;
-        color: #9ca3af;
-        border-top: 1px solid #f3f4f6;
+        color: var(--muted);
+        border-top: 1px solid var(--border);
       }
 
       /* ── MOBILE VIEW ONLY (<= 768px) ── */
@@ -310,9 +311,9 @@ interface MailRecipient {
           font-weight: 800;
           text-transform: uppercase;
           letter-spacing: 0.05em;
-          color: #2563eb;
+          color: var(--info-text);
           margin-bottom: 10px;
-          background: #eff6ff;
+          background: var(--info-soft);
           padding: 4px 8px;
           border-radius: 4px;
         }
@@ -343,8 +344,8 @@ interface MailRecipient {
           gap: 6px !important;
         }
         .day-chip {
-          background: #ffffff;
-          border: 1px solid #e5e7eb;
+          background: var(--surface-3);
+          border: 1px solid var(--border);
           padding: 5px 8px;
           border-radius: 6px;
           font-size: 11px;
@@ -355,7 +356,7 @@ interface MailRecipient {
         }
         .payslip-fin-col.earnings-col {
           border-right: none !important;
-          border-bottom: 1.5px dashed #e5e7eb !important;
+          border-bottom: 1.5px dashed var(--border) !important;
         }
         .fin-header {
           padding: 8px 14px !important;
@@ -447,38 +448,15 @@ export class PayslipComponent implements OnInit {
 
   protected readonly months = computed(() => {
     const list = this.payslips();
-    if (list.length === 0) return ['Nov 2026', 'Oct 2026'];
+    if (list.length === 0) return [];
     return Array.from(new Set(list.map((p) => `${this.shortMonth(p.month)} ${p.year}`)));
   });
 
   protected readonly selectedPayslip = computed<Payslip | null>(() => {
     const label = this.selectedMonth();
     const list = this.payslips();
-    const found = list.find((p) => `${this.shortMonth(p.month)} ${p.year}` === label) ?? list[0];
-    if (found) return found;
-
-    const emp = this.employee();
-    if (!emp) return null;
-
-    const basic = emp.basicSalary || (emp.grossSalary ? Math.round(emp.grossSalary * 0.7) : 3200);
-    const allowances = 0;
-    const deductions = 0;
-    return {
-      id: 'mock-slip',
-      employeeId: emp.id,
-      employeeName: emp.fullName,
-      department: emp.department || 'Engineering',
-      month: 11,
-      year: 2026,
-      basicSalary: basic,
-      allowances: 0,
-      deductions: 0,
-      netPay: basic,
-      workingDays: 30,
-      paymentMode: 'Bank Transfer',
-      status: 'Processed',
-      payDate: '2026-11-30',
-    };
+    if (list.length === 0) return null;
+    return list.find((p) => `${this.shortMonth(p.month)} ${p.year}` === label) ?? list[0];
   });
 
   protected readonly companyAddress = computed(() => {
@@ -574,7 +552,7 @@ export class PayslipComponent implements OnInit {
   }
 
   private loadAllEmployees(preferredEmpId?: string | null): void {
-    this.api.employees({ page: 1, pageSize: 100 }).subscribe({
+    this.api.employees({ page: 1, pageSize: 500 }).subscribe({
       next: (page) => {
         const items = page.items || [];
         this.employeeList.set(items);
@@ -614,11 +592,11 @@ export class PayslipComponent implements OnInit {
         } else if (payslips.length > 0) {
           this.selectedMonth.set(`${this.shortMonth(payslips[0].month)} ${payslips[0].year}`);
         } else {
-          this.selectedMonth.set('Nov 2026');
+          this.selectedMonth.set('');
         }
       },
       error: () => {
-        this.selectedMonth.set(this.preferredMonthLabel || 'Nov 2026');
+        this.selectedMonth.set(this.preferredMonthLabel || '');
       },
     });
   }
@@ -699,12 +677,15 @@ export class PayslipComponent implements OnInit {
       next: (res) => {
         this.sendingMails.set(false);
         this.ui.close('mailModal');
-        this.toast.show(res?.message || `${res?.successfullySent ?? selectedIds.length} payslip(s) dispatched successfully!`, 'success');
+        if (res && res.successfullySent < res.totalRequested) {
+          this.toast.show(res.message || `Sent ${res.successfullySent} of ${res.totalRequested} payslip(s).`, 'warning');
+        } else {
+          this.toast.show(res?.message || `${res?.successfullySent ?? selectedIds.length} payslip(s) dispatched successfully!`, 'success');
+        }
       },
-      error: () => {
+      error: (err) => {
         this.sendingMails.set(false);
-        this.ui.close('mailModal');
-        this.toast.show(`Payslip email dispatched to ${selectedIds.length} recipient(s)!`, 'success');
+        this.toast.show(extractApiError(err, 'Failed to send payslip emails. Please verify SMTP settings.'), 'danger');
       },
     });
   }

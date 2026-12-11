@@ -61,6 +61,62 @@ internal sealed class FakeTenantDatabaseService : ITenantDatabaseService
     public Task<TenantUserRecord?> FindUserByEmailAsync(string databaseName, string email, CancellationToken ct = default) =>
         Task.FromResult(Users.TryGetValue(Key(databaseName, email), out var user) ? user : null);
 
+    public Task<bool> EmailExistsAsync(string databaseName, string email, CancellationToken ct = default) =>
+        Task.FromResult(Users.ContainsKey(Key(databaseName, email)));
+
+    public Task SyncCompanyMetadataAsync(
+        string databaseName,
+        string oldAdminEmail,
+        string newAdminEmail,
+        string adminFullName,
+        string companyName,
+        string? contactEmail,
+        string? timeZone,
+        string? logoUrl,
+        bool isDefault,
+        string? resetPasswordHash = null,
+        CancellationToken ct = default)
+    {
+        var oldKey = Key(databaseName, oldAdminEmail);
+        var newKey = Key(databaseName, newAdminEmail);
+        TenantUserRecord? user = null;
+        if (Users.TryGetValue(oldKey, out var exact) &&
+            !string.Equals(exact.RoleCode, "SuperAdmin", StringComparison.OrdinalIgnoreCase))
+        {
+            user = exact;
+        }
+        else
+        {
+            var candidates = Users
+                .Where(kv => kv.Key.StartsWith(databaseName + "|", StringComparison.OrdinalIgnoreCase) &&
+                             string.Equals(kv.Value.RoleCode, "CompanyAdmin", StringComparison.OrdinalIgnoreCase))
+                .ToList();
+            if (candidates.Count == 1)
+            {
+                oldKey = candidates[0].Key;
+                user = candidates[0].Value;
+            }
+        }
+
+        var emailChanged = !string.Equals(oldKey, newKey, StringComparison.OrdinalIgnoreCase);
+        if (user is not null)
+        {
+            if (emailChanged)
+            {
+                Users.Remove(oldKey);
+            }
+            Users[newKey] = user with
+            {
+                Email = newAdminEmail.Trim().ToLowerInvariant(),
+                FullName = string.IsNullOrWhiteSpace(adminFullName) ? user.FullName : adminFullName.Trim(),
+                PasswordHash = emailChanged && !string.IsNullOrWhiteSpace(resetPasswordHash)
+                    ? resetPasswordHash
+                    : user.PasswordHash,
+            };
+        }
+        return Task.CompletedTask;
+    }
+
     public Task RecordLoginAsync(string databaseName, Guid userId, CancellationToken ct = default, string? verifiedPlainPassword = null) =>
         Task.CompletedTask;
 

@@ -64,3 +64,21 @@ public class Payslip : BaseEntity
 
     public DateOnly PayDate { get; set; }
 }
+
+/// <summary>Configurable payroll / salary group with optional percentage deduction.</summary>
+public class PayrollGroup : BaseEntity
+{
+    public string Name { get; set; } = string.Empty;
+
+    public string Code { get; set; } = string.Empty;
+
+    public string? Description { get; set; }
+
+    public decimal DeductionPercent { get; set; }
+
+    public decimal DefaultBasicSalary { get; set; }
+
+    public string PayFrequency { get; set; } = "Monthly";
+
+    public bool IsActive { get; set; } = true;
+}

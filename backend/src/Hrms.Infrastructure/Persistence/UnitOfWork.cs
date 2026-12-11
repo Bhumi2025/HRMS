@@ -55,6 +55,8 @@ public sealed class UnitOfWork : IUnitOfWork
     private IRepository<SupportType>? _supportTypes;
     private IRepository<SupportRequest>? _supportRequests;
     private IRepository<OffboardingRecord>? _offboardingRecords;
+    private IRepository<LeaveBalanceAdjustment>? _leaveBalanceAdjustments;
+    private IRepository<PayrollGroup>? _payrollGroups;
 
     public UnitOfWork(HrmsDbContext db)
     {
@@ -156,6 +158,10 @@ public sealed class UnitOfWork : IUnitOfWork
     public IRepository<SupportRequest> SupportRequests => _supportRequests ??= new Repository<SupportRequest>(_db);
 
     public IRepository<OffboardingRecord> OffboardingRecords => _offboardingRecords ??= new Repository<OffboardingRecord>(_db);
+
+    public IRepository<LeaveBalanceAdjustment> LeaveBalanceAdjustments => _leaveBalanceAdjustments ??= new Repository<LeaveBalanceAdjustment>(_db);
+
+    public IRepository<PayrollGroup> PayrollGroups => _payrollGroups ??= new Repository<PayrollGroup>(_db);
 
     public Task<int> SaveChangesAsync(CancellationToken ct = default) => _db.SaveChangesAsync(ct);
 

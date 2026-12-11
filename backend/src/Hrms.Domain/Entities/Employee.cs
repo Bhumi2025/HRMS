@@ -127,6 +127,10 @@ public class Employee : BaseEntity
 
     public bool IsFaceEnrolled => !string.IsNullOrWhiteSpace(FaceDescriptor);
 
+    public Guid? PayrollGroupId { get; set; }
+
+    public PayrollGroup? PayrollGroup { get; set; }
+
     // ── Collections ──
     public ICollection<EmployeeDocument> Documents { get; set; } = new List<EmployeeDocument>();
 

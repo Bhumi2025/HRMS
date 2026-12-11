@@ -12,6 +12,7 @@ import { SelectComponent, SelectOption } from '../../shared/select.component';
 import { KeyGroupSelectComponent } from '../../shared/key-select.component';
 import { KeyGroupCacheService } from '../../core/services/key-group-cache.service';
 import { FaceRecognitionService } from '../../core/services/face-recognition.service';
+import { extractApiError, isValidEmail, validatePersonName } from '../../core/utils/validation.util';
 
 interface ProfileData {
   id: string;
@@ -166,7 +167,7 @@ interface ProfileData {
                 <!-- Inline Mini Spotify Volume Bar -->
                 @if (newPwd().length > 0) {
                   <div style="margin-top: 8px; display: flex; align-items: center; gap: 8px;">
-                    <div style="flex: 1; height: 5px; background: #e2e8f0; border-radius: 999px; overflow: hidden;">
+                    <div style="flex: 1; height: 5px; background: var(--surface-3); border-radius: 999px; overflow: hidden;">
                       <div
                         [style.width.%]="passwordStrength().score"
                         [style.background]="passwordStrength().color"
@@ -321,6 +322,10 @@ interface ProfileData {
               <label class="form-label">System Access Role</label>
               <app-select [options]="systemRoleOptions()" [value]="job().roleCode" (valueChange)="patchJob('roleCode', $event)" [disabled]="!canManageEmployees()" width="100%" />
             </div>
+            <div class="form-group">
+              <label class="form-label">Payroll Group</label>
+              <app-select [options]="payrollGroupOptions()" [value]="job().payrollGroupId" (valueChange)="patchJob('payrollGroupId', $event)" [disabled]="!canManageEmployees()" width="100%" />
+            </div>
           </div>
         </div>
       </div>
@@ -429,16 +434,8 @@ interface ProfileData {
               <input class="form-control" [value]="bank().accountNo" (input)="patchBank('accountNo', $any($event.target).value)" />
             </div>
             <div class="form-group">
-              <label class="form-label">IBAN</label>
-              <input class="form-control" [value]="bank().iban" (input)="patchBank('iban', $any($event.target).value)" />
-            </div>
-            <div class="form-group">
               <label class="form-label">IFSC Code</label>
               <input class="form-control" [value]="bank().ifsc" (input)="patchBank('ifsc', $any($event.target).value)" />
-            </div>
-            <div class="form-group">
-              <label class="form-label">Swift Code</label>
-              <input class="form-control" [value]="bank().swift" (input)="patchBank('swift', $any($event.target).value)" />
             </div>
             <div class="form-group">
               <label class="form-label">Currency</label>
@@ -447,10 +444,6 @@ interface ProfileData {
             <div class="form-group">
               <label class="form-label">Payment Mode</label>
               <app-key-select groupCode="PAYMENT_MODE" [value]="bank().paymentMode" (valueChange)="patchBank('paymentMode', $event)" width="100%" />
-            </div>
-            <div class="form-group">
-              <label class="form-label">WPS ID</label>
-              <input class="form-control" [value]="bank().wpsId" (input)="patchBank('wpsId', $any($event.target).value)" />
             </div>
             <div class="form-group">
               <label class="form-label">Basic Salary</label>
@@ -798,7 +791,7 @@ interface ProfileData {
         width: 100%;
         padding-left: 36px !important;
         padding-right: 38px !important;
-        background: #f8fafc;
+        background: var(--surface-2);
         border: 1px solid var(--border);
         border-radius: 12px;
         font-size: 14px;
@@ -806,9 +799,9 @@ interface ProfileData {
         transition: var(--t);
       }
       .profile-pwd-input:focus {
-        background: #fff;
-        border-color: #2563eb;
-        box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.12);
+        background: var(--surface);
+        border-color: var(--p);
+        box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.14);
       }
       .profile-pwd-toggle {
         position: absolute;
@@ -867,6 +860,7 @@ export class EmployeeProfileComponent implements OnInit {
   private departmentIds = new Map<string, string>();
   private reportingManagerMap = new Map<string, string>();
   private readonly allDesignations = signal<any[]>([]);
+  protected readonly payrollGroupOptions = signal<SelectOption[]>([{ v: '', l: 'Default / No Specific Group' }]);
   protected readonly selectedDesignationId = signal<string>('');
   protected readonly designationOptions = computed<SelectOption[]>(() => {
     const list = this.allDesignations();
@@ -874,6 +868,7 @@ export class EmployeeProfileComponent implements OnInit {
     const currentDeptId = this.departmentIds.get(currentDeptName);
 
     const matching = list.filter((d: any) =>
+      (!d.departmentId && !d.department) ||
       (currentDeptId && d.departmentId?.toLowerCase() === currentDeptId.toLowerCase()) ||
       (currentDeptName && d.department && d.department.toLowerCase() === currentDeptName.toLowerCase())
     );
@@ -1008,6 +1003,16 @@ export class EmployeeProfileComponent implements OnInit {
       error: () => {
         this.allDesignations.set([]);
       },
+    });
+
+    this.api.payrollGroups().subscribe({
+      next: (groups) => {
+        this.payrollGroupOptions.set([
+          { v: '', l: 'Default / No Specific Group' },
+          ...(groups || []).filter((g) => g.isActive).map((g) => ({ v: g.id, l: `${g.name} (${g.deductionPercent ?? 0}% deduction)` })),
+        ]);
+      },
+      error: () => { },
     });
 
     if (this.canManageEmployees()) {
@@ -1270,6 +1275,7 @@ export class EmployeeProfileComponent implements OnInit {
       reportsTo: (!employee.reportingManager || employee.reportingManager === 'Manager') ? 'Company Admin' : employee.reportingManager,
       joinDate: employee.joinDate,
       roleCode: this.normalizeRoleCode(employee.roleCode, employee.roleName, employee.jobTitle),
+      payrollGroupId: employee.payrollGroupId ?? '',
     });
     this.selectedDesignationId.set(employee.designationId ?? '');
 
@@ -1299,12 +1305,9 @@ export class EmployeeProfileComponent implements OnInit {
       bankName: employee.bankName ?? '',
       accountName: employee.accountName ?? '',
       accountNo: employee.accountNumber ?? '',
-      iban: employee.iban ?? '',
       ifsc: employee.ifscCode ?? '',
-      swift: employee.swiftCode ?? '',
       currency: employee.currency,
       paymentMode: employee.paymentMode,
-      wpsId: employee.wpsId ?? '',
     });
 
     this.api.enrolledFaces().subscribe({
@@ -1342,14 +1345,26 @@ export class EmployeeProfileComponent implements OnInit {
     const identity = this.identity();
     const bank = this.bank();
 
-    const [firstName, ...rest] = personal.fullName.trim().split(' ');
-    const lastName = rest.join(' ') || detail.lastName;
+    const nameErr = validatePersonName(personal.fullName, 'Full Name', true, 120);
+    if (nameErr) {
+      this.toast.show(nameErr, 'warning');
+      return;
+    }
+    const emailCandidate = contact.email?.trim() || detail.email;
+    if (!isValidEmail(emailCandidate)) {
+      this.toast.show('Please enter a valid email address.', 'warning');
+      return;
+    }
+
+    const parts = personal.fullName.trim().split(/\s+/);
+    const firstName = parts[0];
+    const lastName = parts.length > 1 ? parts.slice(1).join(' ') : detail.lastName;
 
     const body = {
-      firstName: firstName || detail.firstName,
+      firstName,
       middleName: detail.middleName,
       lastName,
-      email: contact.email || detail.email,
+      email: emailCandidate,
       phone: contact.phone || null,
       departmentId: this.departmentIds.get(job.dept) ?? detail.departmentId,
       designationId: this.selectedDesignationId() ? this.selectedDesignationId() : null,
@@ -1371,11 +1386,8 @@ export class EmployeeProfileComponent implements OnInit {
       bankName: bank.bankName || null,
       accountName: bank.accountName || null,
       accountNumber: bank.accountNo || null,
-      iban: bank.iban || null,
-      ifscCode: bank.ifsc || null,
-      swiftCode: bank.swift || null,
+      ifscCode: bank.ifsc.trim(),
       paymentMode: this.normalizePaymentMode(bank.paymentMode),
-      wpsId: bank.wpsId || null,
       passportNumber: identity.passportNo || null,
       passportExpiry: this.toIso(identity.passportExp),
       visaNumber: identity.visaNo || null,
@@ -1393,6 +1405,7 @@ export class EmployeeProfileComponent implements OnInit {
       password: contact.password || null,
       emergencyContactName: contact.emergency?.includes('(') ? contact.emergency.split('(')[0].trim() : (contact.emergency?.trim() || null),
       emergencyContactPhone: contact.emergency?.includes('(') ? contact.emergency.split('(')[1]?.replace(')', '').trim() : null,
+      payrollGroupId: job.payrollGroupId || null,
     };
 
     this.api.updateEmployee(id, body).subscribe({
@@ -1402,7 +1415,7 @@ export class EmployeeProfileComponent implements OnInit {
         this.toast.show(message, 'success');
         onSuccess?.();
       },
-      error: (error) => this.toast.show(error?.error?.title ?? error?.error?.message ?? 'Could not save the profile.', 'danger'),
+      error: (error) => this.toast.show(extractApiError(error, 'Could not save the profile.'), 'danger'),
     });
   }
 
@@ -1487,6 +1500,7 @@ export class EmployeeProfileComponent implements OnInit {
     reportsTo: '',
     joinDate: '',
     roleCode: 'Employee',
+    payrollGroupId: '',
   });
 
   protected readonly contact = signal({
@@ -1515,12 +1529,9 @@ export class EmployeeProfileComponent implements OnInit {
     bankName: '',
     accountName: '',
     accountNo: '',
-    iban: '',
     ifsc: '',
-    swift: '',
     currency: 'INR',
     paymentMode: 'Bank Transfer',
-    wpsId: '',
   });
 
   /** Editable salary field (separate from bank signal to avoid type issues) */
@@ -1564,11 +1575,12 @@ export class EmployeeProfileComponent implements OnInit {
     this.personal.update((p) => ({ ...p, [key]: value }));
   }
 
-  protected patchJob(key: 'title' | 'dept' | 'reportsTo' | 'joinDate' | 'roleCode', value: string): void {
+  protected patchJob(key: 'title' | 'dept' | 'reportsTo' | 'joinDate' | 'roleCode' | 'payrollGroupId', value: string): void {
     this.job.update((j) => ({ ...j, [key]: value }));
     if (key === 'dept') {
       const deptId = this.departmentIds.get(value);
       const matching = this.allDesignations().filter((d: any) =>
+        (!d.departmentId && !d.department) ||
         (deptId && d.departmentId?.toLowerCase() === deptId.toLowerCase()) ||
         (d.department && d.department.toLowerCase() === value.toLowerCase())
       );

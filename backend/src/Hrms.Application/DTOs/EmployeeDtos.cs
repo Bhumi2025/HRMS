@@ -18,7 +18,9 @@ public sealed record EmployeeListItemDto(
     bool IsFaceEnrolled = false,
     string? FacePhotoUrl = null,
     string? RoleCode = null,
-    string? RoleName = null);
+    string? RoleName = null,
+    Guid? PayrollGroupId = null,
+    string? PayrollGroupName = null);
 
 public sealed record EmployeeDetailDto(
     Guid Id,
@@ -62,11 +64,8 @@ public sealed record EmployeeDetailDto(
     string? BankName,
     string? AccountName,
     string? AccountNumber,
-    string? Iban,
     string? IfscCode,
-    string? SwiftCode,
     string PaymentMode,
-    string? WpsId,
     string? PassportNumber,
     DateOnly? PassportExpiry,
     string? VisaNumber,
@@ -79,7 +78,17 @@ public sealed record EmployeeDetailDto(
     string? EmergencyContactName = null,
     string? EmergencyContactPhone = null,
     string? Password = null,
-    bool HasPassword = false);
+    bool HasPassword = false,
+    Guid? PayrollGroupId = null,
+    string? PayrollGroupName = null,
+    bool WelcomeEmailSent = false,
+    string? WelcomeEmailError = null,
+    string? SetPasswordUrl = null);
+
+public sealed record ResendWelcomeEmailResponse(
+    bool Sent,
+    string? SetPasswordUrl,
+    string? Error);
 
 public sealed record CreateEmployeeRequest(
     string? Salutation,
@@ -114,20 +123,20 @@ public sealed record CreateEmployeeRequest(
     string? BankName = null,
     string? AccountName = null,
     string? AccountNumber = null,
-    string? Iban = null,
     string? IfscCode = null,
     PaymentMode? PaymentMode = null,
     string? Password = null,
     string? RoleCode = null,
     string? EmergencyContactName = null,
     string? EmergencyContactPhone = null,
-    bool SendWelcomeEmail = false);
+    bool SendWelcomeEmail = false,
+    Guid? PayrollGroupId = null);
 
 public sealed record UpdateEmployeeRequest(
     string? Salutation,
-    [Required] string FirstName,
-    string? MiddleName,
-    [Required] string LastName,
+    [Required, MaxLength(50)] string FirstName,
+    [MaxLength(50)] string? MiddleName,
+    [Required, MaxLength(50)] string LastName,
     [Required, EmailAddress] string Email,
     [RegularExpression(@"^(?:(?:\+|0{0,2})\d{1,4}[\s\-]?)?[\d\s\-]{7,15}$", ErrorMessage = "Please provide a valid contact number.")] string? Phone,
     Guid DepartmentId,
@@ -149,11 +158,8 @@ public sealed record UpdateEmployeeRequest(
     string? BankName,
     string? AccountName,
     string? AccountNumber,
-    string? Iban,
     string? IfscCode,
-    string? SwiftCode,
     PaymentMode PaymentMode,
-    string? WpsId,
     string? PassportNumber,
     DateOnly? PassportExpiry,
     string? VisaNumber,
@@ -174,4 +180,5 @@ public sealed record UpdateEmployeeRequest(
     string? Country = null,
     string? EmergencyContactName = null,
     string? EmergencyContactPhone = null,
-    string? Password = null);
+    string? Password = null,
+    Guid? PayrollGroupId = null);

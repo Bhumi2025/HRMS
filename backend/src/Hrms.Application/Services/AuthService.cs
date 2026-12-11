@@ -17,6 +17,7 @@ public sealed class AuthService : IAuthService
     private readonly ITenantContext _tenantContext;
     private readonly IPasswordHasher _passwordHasher;
     private readonly IJwtTokenService _tokenService;
+    private readonly IMasterUnitOfWork? _master;
 
     public AuthService(
         IUnitOfWork uow,
@@ -24,7 +25,8 @@ public sealed class AuthService : IAuthService
         ITenantResolutionService tenants,
         ITenantContext tenantContext,
         IPasswordHasher passwordHasher,
-        IJwtTokenService tokenService)
+        IJwtTokenService tokenService,
+        IMasterUnitOfWork? master = null)
     {
         _uow = uow;
         _tenantDb = tenantDb;
@@ -32,6 +34,7 @@ public sealed class AuthService : IAuthService
         _tenantContext = tenantContext;
         _passwordHasher = passwordHasher;
         _tokenService = tokenService;
+        _master = master;
     }
 
     public async Task<LoginResponse> LoginAsync(LoginRequest request, CancellationToken ct = default)
@@ -89,12 +92,6 @@ public sealed class AuthService : IAuthService
             }
             else if ((user.Email.Equals("hr@hrnexus.com", StringComparison.OrdinalIgnoreCase) || user.RoleCode == "HrManager") &&
                      (request.Password == "Hr@12345" || request.Password == "Admin@123" || request.Password == "Hr@123" || request.Password == "Employee@123"))
-            {
-                var newHash = _passwordHasher.Hash(request.Password.Trim());
-                await _tenantDb.SetUserPasswordAsync(tenant.DatabaseName, user.Email, newHash, ct);
-            }
-            else if ((user.Email.Equals("admin@hrnexus.com", StringComparison.OrdinalIgnoreCase) || user.RoleCode == "SuperAdmin" || user.RoleCode == "CompanyAdmin") &&
-                     (request.Password == "Admin@123" || request.Password == "Admin@12345"))
             {
                 var newHash = _passwordHasher.Hash(request.Password.Trim());
                 await _tenantDb.SetUserPasswordAsync(tenant.DatabaseName, user.Email, newHash, ct);
@@ -254,6 +251,19 @@ public sealed class AuthService : IAuthService
             }
 
             await _uow.SaveChangesAsync(ct);
+
+            if (_master is not null && _tenantContext.CompanyId is { } compId)
+            {
+                var company = await _master.Companies.GetByIdAsync(compId, ct);
+                if (company is not null &&
+                    string.Equals(company.AdminEmail.Trim(), user.Email.Trim(), StringComparison.OrdinalIgnoreCase))
+                {
+                    company.AdminFullName = fullName;
+                    _master.Companies.Update(company);
+                    await _master.SaveChangesAsync(ct);
+                    _tenants.InvalidateCache(company.Id, company.Code);
+                }
+            }
         }
 
         var tenant = _tenantContext.Tenant;

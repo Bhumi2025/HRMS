@@ -46,5 +46,7 @@ public class Announcement : BaseEntity
 
     public DateTime PublishedAtUtc { get; set; } = DateTime.UtcNow;
 
+    public DateTime? ExpiresAtUtc { get; set; }
+
     public bool IsActive { get; set; } = true;
 }

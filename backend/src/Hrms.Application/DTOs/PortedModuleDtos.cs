@@ -199,7 +199,8 @@ public sealed record NoticeBoardDto(
     string Severity,
     string? ImageUrl,
     string? LinkUrl,
-    DateTime PublishedAtUtc);
+    DateTime PublishedAtUtc,
+    DateTime? ExpiresAtUtc = null);
 
 public sealed record CelebrationDto(
     Guid EmployeeId,

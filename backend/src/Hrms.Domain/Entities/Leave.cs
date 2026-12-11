@@ -33,3 +33,22 @@ public class LeaveRequest : BaseEntity
 
     public string? DecisionNote { get; set; }
 }
+
+public class LeaveBalanceAdjustment : BaseEntity
+{
+    public Guid EmployeeId { get; set; }
+
+    public Employee? Employee { get; set; }
+
+    public Guid LeaveTypeId { get; set; }
+
+    public LeaveType? LeaveType { get; set; }
+
+    public int Year { get; set; }
+
+    public int Days { get; set; }
+
+    public string Reason { get; set; } = string.Empty;
+
+    public Guid? AdjustedByUserId { get; set; }
+}
