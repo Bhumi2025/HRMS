@@ -12,6 +12,7 @@ public static class DependencyInjection
     {
         services.AddScoped<IGlobalEmailUniquenessService, GlobalEmailUniquenessService>();
         services.AddScoped<IAuthService, AuthService>();
+        services.AddScoped<IFaceRecognitionService, FaceRecognitionService>();
         services.AddScoped<IEmployeeService, EmployeeService>();
         services.AddScoped<INotificationService, NotificationService>();
         services.AddScoped<ILeaveService, LeaveService>();

@@ -17,6 +17,15 @@ public interface IAuthService
 
 public sealed record EmailAvailabilityResult(bool Available, string? Message);
 
+public interface IFaceRecognitionService
+{
+    Task<FaceLoginResponse> FaceLoginAsync(FaceLoginRequest request, CancellationToken ct = default);
+
+    Task<FaceMatchResultDto> VerifyFaceAsync(FaceVerifyRequest request, CancellationToken ct = default);
+
+    Task<FaceEnrollmentStatusDto> GetEnrollmentStatusAsync(Guid? employeeId, CancellationToken ct = default);
+}
+
 public interface IEmployeeService
 {
     Task<PagedResult<EmployeeListItemDto>> SearchAsync(EmployeeQuery query, CancellationToken ct = default);
