@@ -6,15 +6,19 @@ import { forkJoin, of } from 'rxjs';
 import { catchError } from 'rxjs/operators';
 import jsPDF from 'jspdf';
 import { ApiService } from '../../core/api/api.service';
-import { CompanySettings, EmployeeListItem, PayrollGroupDto, Payslip, PayrollRun } from '../../core/api/api.models';
+import { CompanySettings, EmployeeListItem, PayrollGroup, PayrollRun, PayrollRunPreview, PayrollRunPreviewRow, Payslip, SavePayrollGroupRequest } from '../../core/api/api.models';
+import { NotificationStateService } from '../../core/services/notification-state.service';
 import { IconDirective } from '../../core/icons/icon.directive';
 import { PermissionService } from '../../core/services/permission.service';
 import { ToastService } from '../../core/services/toast.service';
 import { UiService } from '../../core/services/ui.service';
 import { CurrencyService } from '../../core/services/currency.service';
+import { ConfirmDialogService } from '../../core/services/confirm-dialog.service';
 import { amountInWords } from '../../core/utils/payroll-utils';
+import { extractApiError } from '../../core/utils/validation.util';
 import { TablePaginationComponent, paginateSlice } from '../../shared/table-pagination.component';
 import { NoAutofillDirective } from '../../shared/no-autofill.directive';
+import { SelectComponent, SelectOption } from '../../shared/select.component';
 
 export interface ComprehensivePayrollRow {
   empId: string;
@@ -43,7 +47,7 @@ export interface ComprehensivePayrollRow {
 
 @Component({
   selector: 'app-payroll',
-  imports: [CommonModule, FormsModule, IconDirective, TablePaginationComponent, NoAutofillDirective],
+  imports: [CommonModule, FormsModule, IconDirective, TablePaginationComponent, NoAutofillDirective, SelectComponent],
   template: `
     <div class="flex justify-end items-center" style="margin-bottom: 20px; flex-wrap: wrap; gap: 12px;">
       <div class="flex gap-2">
@@ -52,7 +56,7 @@ export interface ComprehensivePayrollRow {
         </button>
         @if (perms.canCreate('Payroll')) {
           <button class="btn btn-primary btn-sm" style="display: flex; align-items: center; gap: 6px;" (click)="openRunModal()">
-            <span [appIcon]="'arrow_right'"></span> Finalize / Run Payroll
+            <span [appIcon]="'arrow_right'"></span> Finalize Monthly Payroll
           </button>
         }
       </div>
@@ -72,27 +76,7 @@ export interface ComprehensivePayrollRow {
     </div>
 
     <!-- Payroll Tabs -->
-    <div class="tabs-nav-bar" style="display: flex; gap: 8px; border-bottom: 1px solid var(--border); margin-bottom: 20px;">
-      <button 
-        class="tab-btn" 
-        [style.border-bottom]="activeTab() === 'monthly' ? '2.5px solid var(--p)' : 'none'"
-        [style.color]="activeTab() === 'monthly' ? 'var(--p)' : 'var(--muted)'"
-        [style.font-weight]="activeTab() === 'monthly' ? '700' : '500'"
-        style="padding: 10px 18px; font-size: 13px; border: none; background: transparent; cursor: pointer;"
-        (click)="activeTab.set('monthly')"
-      >
-        Monthly Payroll
-      </button>
-      <button 
-        class="tab-btn" 
-        [style.border-bottom]="activeTab() === 'history' ? '2.5px solid var(--p)' : 'none'"
-        [style.color]="activeTab() === 'history' ? 'var(--p)' : 'var(--muted)'"
-        [style.font-weight]="activeTab() === 'history' ? '700' : '500'"
-        style="padding: 10px 18px; font-size: 13px; border: none; background: transparent; cursor: pointer; display: inline-flex; align-items: center; gap: 6px;"
-        (click)="activeTab.set('history')"
-      >
-        <span>Finalized Payroll History</span>
-      </button>
+    <div class="tabs-nav-bar" style="display: flex; gap: 8px; border-bottom: 1px solid var(--border); margin-bottom: 20px; flex-wrap: wrap;">
       <button 
         class="tab-btn" 
         [style.border-bottom]="activeTab() === 'groups' ? '2.5px solid var(--p)' : 'none'"
@@ -102,6 +86,34 @@ export interface ComprehensivePayrollRow {
         (click)="activeTab.set('groups'); loadPayrollGroups()"
       >
         <span>Payroll Groups</span>
+        <span style="background: var(--bg); border: 1px solid var(--border); color: var(--muted); font-size: 11px; font-weight: 700; padding: 1px 7px; border-radius: 999px;">
+          {{ payrollGroups().length }}
+        </span>
+      </button>
+      <button 
+        class="tab-btn" 
+        [style.border-bottom]="activeTab() === 'monthly' ? '2.5px solid var(--p)' : 'none'"
+        [style.color]="activeTab() === 'monthly' ? 'var(--p)' : 'var(--muted)'"
+        [style.font-weight]="activeTab() === 'monthly' ? '700' : '500'"
+        style="padding: 10px 18px; font-size: 13px; border: none; background: transparent; cursor: pointer;"
+        (click)="activeTab.set('monthly')"
+      >
+        Payroll Register
+      </button>
+      <button 
+        class="tab-btn" 
+        [style.border-bottom]="activeTab() === 'history' ? '2.5px solid var(--p)' : 'none'"
+        [style.color]="activeTab() === 'history' ? 'var(--p)' : 'var(--muted)'"
+        [style.font-weight]="activeTab() === 'history' ? '700' : '500'"
+        style="padding: 10px 18px; font-size: 13px; border: none; background: transparent; cursor: pointer; display: inline-flex; align-items: center; gap: 6px;"
+        (click)="activeTab.set('history')"
+      >
+        <span>All Finalized Months History</span>
+        @if (payrollRuns().length > 0) {
+          <span style="background: var(--p-soft); color: var(--p); font-size: 11px; font-weight: 700; padding: 1px 7px; border-radius: 999px;">
+            {{ payrollRuns().length }}
+          </span>
+        }
       </button>
     </div>
 
@@ -159,20 +171,12 @@ export interface ComprehensivePayrollRow {
             }
           </div>
 
-          <select 
-            class="form-control" 
-            style="width: 140px; font-size: 12px; padding: 6px 10px;"
+          <app-select
+            width="152px"
+            [options]="deptFilterOptions"
             [value]="selectedDept()"
-            (change)="selectedDept.set($any($event.target).value); payrollPage.set(1)"
-          >
-            <option value="">All Departments</option>
-            <option value="Engineering">Engineering</option>
-            <option value="Finance">Finance</option>
-            <option value="HR">HR</option>
-            <option value="Sales">Sales</option>
-            <option value="Marketing">Marketing</option>
-            <option value="Design">Design</option>
-          </select>
+            (valueChange)="selectedDept.set($event); payrollPage.set(1)"
+          />
           <input 
             type="month" 
             class="form-control" 
@@ -185,7 +189,7 @@ export interface ComprehensivePayrollRow {
 
       <div class="table-wrap payroll-scroll-container" style="overflow-x: auto;">
         <table style="min-width: 1000px; width: 100%;">
-          <thead style="position: sticky; top: 0; z-index: 5; background: var(--card-bg, #ffffff);">
+          <thead style="position: sticky; top: 0; z-index: 5; background: var(--surface);">
             <tr>
               <th style="min-width: 180px; background: inherit;">Employee</th>
               <th style="background: inherit;">Department</th>
@@ -258,7 +262,7 @@ export interface ComprehensivePayrollRow {
       <app-table-pagination [total]="filteredRows().length" [page]="payrollPage()" (pageChange)="payrollPage.set($event)" />
 
       <!-- Table Footer Actions: View Payslips for Month button behind the table -->
-      <div style="display: flex; justify-content: flex-end; align-items: center; padding: 14px 20px; border-top: 1px solid var(--border); background: #fafafa;">
+      <div style="display: flex; justify-content: flex-end; align-items: center; padding: 14px 20px; border-top: 1px solid var(--border); background: var(--surface-2);">
         <button class="btn btn-primary" (click)="goToPayslipsForMonth()" style="display: inline-flex; align-items: center; gap: 8px; font-weight: 600; font-size: 13px;">
           <span>View Payslips for {{ activeMonthLabel() }}</span>
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -275,17 +279,27 @@ export interface ComprehensivePayrollRow {
       <div class="card">
         <div class="card-header" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px;">
           <div>
-            <div class="card-title">Payroll Cycle History</div>
+            <div class="card-title">All Finalized Months History</div>
             <div style="font-size: 12px; color: var(--muted); margin-top: 2px;">
-              All historical payroll runs processed. HR Managers can view records or remove cycles to recalculate.
+              All previous and current finalized payroll cycles. Click "View Month" to inspect payslips or "Remove" to unlock &amp; recalculate.
             </div>
           </div>
-    
+          <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+            <app-select
+              width="130px"
+              [options]="historyYearOptions()"
+              [value]="historyYearFilter()"
+              (valueChange)="historyYearFilter.set($event); historyPage.set(1)"
+            />
+            <button type="button" class="btn btn-outline btn-sm" (click)="exportHistoryCsv()">
+              <span [appIcon]="'download'"></span> Export History CSV
+            </button>
+          </div>
         </div>
 
         <div class="table-responsive payroll-scroll-container" style="overflow-x: auto;">
           <table class="table" style="width: 100%;">
-            <thead style="position: sticky; top: 0; z-index: 5; background: var(--card-bg, #ffffff);">
+            <thead style="position: sticky; top: 0; z-index: 5; background: var(--surface);">
               <tr>
                 <th style="background: inherit;">Pay Period</th>
                 <th style="background: inherit;">Disbursement Date</th>
@@ -313,7 +327,7 @@ export interface ComprehensivePayrollRow {
                   <td style="color: var(--danger); font-weight: 600;">-{{ currencySymbol() + r.totalDeductions.toLocaleString() }}</td>
                   <td style="color: var(--success); font-weight: 700;">{{ currencySymbol() + r.totalNet.toLocaleString() }}</td>
                   <td>
-                    <span class="badge badge-success">{{ r.status }}</span>
+                    <span class="badge badge-success">{{ r.status || 'Finalized' }}</span>
                   </td>
                   <td style="text-align: right;">
                     <div style="display: inline-flex; gap: 8px; align-items: center;">
@@ -329,36 +343,41 @@ export interface ComprehensivePayrollRow {
               } @empty {
                 <tr>
                   <td colspan="8" style="text-align: center; padding: 32px; color: var(--muted);">
-                    No completed payroll cycles recorded yet. Run a payroll cycle from the Monthly Payroll tab.
+                    No finalized payroll cycles recorded for the selected period. Run &amp; finalize payroll from the Monthly Payroll tab.
                   </td>
                 </tr>
               }
             </tbody>
           </table>
         </div>
-        <app-table-pagination [total]="payrollRuns().length" [page]="historyPage()" (pageChange)="historyPage.set($event)" />
+        <app-table-pagination [total]="filteredHistoryRuns().length" [page]="historyPage()" (pageChange)="historyPage.set($event)" />
       </div>
     }
 
+    <!-- Payroll Groups Tab -->
     @if (activeTab() === 'groups') {
       <div class="card">
-        <div class="card-header" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
+        <div class="card-header" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px;">
           <div>
             <div class="card-title">Payroll Groups</div>
-            <div class="card-subtitle">Group employees by pay schedule or category (e.g. Salaried, Contractors, Management)</div>
+            <div style="font-size: 12px; color: var(--muted); margin-top: 2px;">
+              Assign percentage salary deduction rules by employee group (e.g. 0% for Senior Faculty, 10%–20% for Trainees / New Joiners).
+            </div>
           </div>
           @if (perms.canCreate('Payroll')) {
-            <button class="btn btn-primary btn-sm" (click)="openGroupModal()">+ Add Payroll Group</button>
+            <button type="button" class="btn btn-primary btn-sm" (click)="openPayrollGroupModal()">
+              + Add Payroll Group
+            </button>
           }
         </div>
-        <div class="table-wrap" style="overflow-x: auto;">
+        <div class="table-responsive">
           <table class="table" style="width: 100%;">
             <thead>
               <tr>
                 <th>Group Name</th>
-                <th>Pay Frequency</th>
-                <th>Description</th>
-                <th>Employees</th>
+                <th>Code</th>
+                <th>Salary Deduction (%)</th>
+                <th>Assigned Employees</th>
                 <th>Status</th>
                 <th style="text-align: right;">Actions</th>
               </tr>
@@ -366,26 +385,45 @@ export interface ComprehensivePayrollRow {
             <tbody>
               @for (g of payrollGroups(); track g.id) {
                 <tr>
-                  <td style="font-weight: 700;">{{ g.name }}</td>
-                  <td>{{ g.payFrequency }}</td>
-                  <td style="color: var(--muted);">{{ g.description || '—' }}</td>
-                  <td><span class="badge badge-info">{{ g.employeeCount }} employee(s)</span></td>
-                  <td><span class="badge" [class.badge-success]="g.isActive" [class.badge-danger]="!g.isActive">{{ g.isActive ? 'Active' : 'Inactive' }}</span></td>
+                  <td>
+                    <div style="font-weight: 700;">{{ g.name }}</div>
+                    @if (g.description) {
+                      <div style="font-size: 11.5px; color: var(--muted);">{{ g.description }}</div>
+                    }
+                  </td>
+                  <td><span class="badge badge-info">{{ g.code }}</span></td>
+                  <td>
+                    <span
+                      class="badge"
+                      [style.background]="g.deductionPercent === 0 ? 'var(--success-soft)' : 'var(--warning-soft)'"
+                      [style.color]="g.deductionPercent === 0 ? 'var(--success-text)' : 'var(--warning-text)'"
+                      [style.border]="g.deductionPercent === 0 ? '1px solid rgba(16, 185, 129, 0.35)' : '1px solid rgba(245, 158, 11, 0.35)'"
+                      style="font-weight: 700; padding: 4px 10px; border-radius: 999px;"
+                    >
+                      {{ g.deductionPercent }}% {{ g.deductionPercent === 0 ? '(No Deduction)' : 'Reduction' }}
+                    </span>
+                  </td>
+                  <td><span class="badge" style="background: var(--bg); border: 1px solid var(--border);">{{ g.employeeCount || 0 }} Staff</span></td>
+                  <td>
+                    <span class="badge" [class]="g.isActive ? 'badge-success' : 'badge-warning'">
+                      {{ g.isActive ? 'Active' : 'Inactive' }}
+                    </span>
+                  </td>
                   <td style="text-align: right;">
                     <div style="display: inline-flex; gap: 6px;">
                       @if (perms.canEdit('Payroll')) {
-                        <button class="btn btn-outline btn-sm" (click)="openGroupModal(g)">Edit</button>
+                        <button type="button" class="btn btn-outline btn-sm" (click)="editPayrollGroup(g)">Edit &amp; Assign</button>
                       }
                       @if (perms.canDelete('Payroll')) {
-                        <button class="btn btn-outline-danger btn-sm" (click)="deleteGroup(g)">Delete</button>
+                        <button type="button" class="btn btn-outline-danger btn-sm" (click)="deletePayrollGroup(g)">Delete</button>
                       }
                     </div>
                   </td>
                 </tr>
               } @empty {
                 <tr>
-                  <td colspan="6" style="text-align: center; padding: 28px; color: var(--muted);">
-                    No payroll groups created yet. Click "+ Add Payroll Group" to create one.
+                  <td colspan="6" style="text-align: center; padding: 32px; color: var(--muted);">
+                    No payroll groups configured yet. Click "+ Add Payroll Group" to define deduction percentage groups (e.g. 0% Senior Staff, 10% Trainees).
                   </td>
                 </tr>
               }
@@ -395,45 +433,97 @@ export interface ComprehensivePayrollRow {
       </div>
     }
 
+    <!-- Modal: Add / Edit Payroll Group -->
     @if (showGroupModal()) {
       <div class="modal-overlay open" (click)="showGroupModal.set(false)">
-        <div class="modal" style="max-width: 500px;" (click)="$event.stopPropagation()">
+        <div class="modal" style="max-width: 540px;" (click)="$event.stopPropagation()">
           <div class="modal-header">
-            <div style="font-size: 1.1rem; font-weight: 700;">{{ editingGroupId() ? 'Edit Payroll Group' : 'Add Payroll Group' }}</div>
-            <button class="btn btn-ghost btn-sm" (click)="showGroupModal.set(false)"><span [appIcon]="'x'"></span></button>
+            <div style="font-size: 1.05rem; font-weight: 700;">{{ editingGroupId() ? 'Edit Payroll Group' : 'Add Payroll Group' }}</div>
+            <button type="button" class="btn btn-ghost btn-sm" (click)="showGroupModal.set(false)"><span [appIcon]="'x'"></span></button>
           </div>
-          <div class="modal-body" style="max-height: 70vh; overflow-y: auto;">
-            <div class="form-group" style="margin-bottom: 12px;">
-              <label class="form-label">Group Name *</label>
-              <input class="form-control" [(ngModel)]="groupForm.name" placeholder="e.g. Full-Time Salaried" />
+          <div class="modal-body" style="max-height: 75vh; overflow-y: auto;">
+            <div class="grid-2" style="gap: 12px; margin-bottom: 12px;">
+              <div class="form-group">
+                <label class="form-label">Group Name *</label>
+                <input class="form-control" maxlength="100" [(ngModel)]="groupForm.name" placeholder="e.g. Senior Faculty, Trainees" />
+              </div>
+              <div class="form-group">
+                <label class="form-label">Group Code *</label>
+                <input class="form-control" maxlength="30" [(ngModel)]="groupForm.code" placeholder="e.g. SRFAC, TRN" />
+              </div>
             </div>
+
             <div class="form-group" style="margin-bottom: 12px;">
-              <label class="form-label">Pay Frequency</label>
-              <select class="form-control" [(ngModel)]="groupForm.payFrequency">
-                <option value="Monthly">Monthly</option>
-                <option value="Bi-Weekly">Bi-Weekly</option>
-                <option value="Weekly">Weekly</option>
-              </select>
+              <label class="form-label">Salary Reduction / Deduction (%) *</label>
+              <div style="display: flex; align-items: center; gap: 8px;">
+                <input
+                  class="form-control"
+                  type="number"
+                  min="0"
+                  max="100"
+                  step="0.5"
+                  [ngModel]="groupForm.deductionPercent"
+                  (keydown)="blockInvalidPercentKey($event)"
+                  (input)="onGroupReductionInput($event)"
+                  (blur)="onGroupReductionBlur($event)"
+                  placeholder="0"
+                  style="max-width: 140px;"
+                />
+                <span style="font-weight: 700; color: var(--muted);">%</span>
+                <span style="font-size: 12px; color: var(--muted);">(0 = full salary without group deduction; e.g. 10 or 20 cuts 10% / 20%)</span>
+              </div>
             </div>
+
             <div class="form-group" style="margin-bottom: 12px;">
               <label class="form-label">Description</label>
-              <input class="form-control" [(ngModel)]="groupForm.description" placeholder="Optional description" />
+              <textarea class="form-control" maxlength="300" rows="2" [(ngModel)]="groupForm.description" placeholder="Optional notes about which employees belong here..."></textarea>
             </div>
-            <div class="form-group">
-              <label class="form-label">Assign Employees ({{ groupForm.employeeIds.length }} selected)</label>
-              <div style="max-height: 180px; overflow-y: auto; border: 1px solid var(--border); border-radius: 8px; padding: 8px;">
-                @for (emp of allEmployeesList(); track emp.id) {
-                  <label style="display: flex; align-items: center; gap: 8px; padding: 4px 6px; font-size: 13px; cursor: pointer;">
-                    <input type="checkbox" [checked]="groupForm.employeeIds.includes(emp.id)" (change)="toggleGroupEmployee(emp.id)" />
-                    <span>{{ emp.fullName }} ({{ emp.employeeCode }}) — {{ emp.department }}</span>
+
+            <div class="form-group" style="margin-bottom: 12px;">
+              <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
+                <label class="form-label" style="margin: 0;">Assign Employees ({{ groupSelectedEmpIds().length }} selected)</label>
+                <input
+                  type="text"
+                  class="form-control"
+                  placeholder="Filter staff..."
+                  [value]="groupEmpSearch()"
+                  (input)="groupEmpSearch.set($any($event.target).value)"
+                  style="width: 180px; font-size: 12px; padding: 4px 8px;"
+                />
+              </div>
+              <div style="border: 1px solid var(--border); border-radius: 8px; max-height: 180px; overflow-y: auto; background: var(--bg);">
+                @for (emp of filteredGroupEmployees(); track emp.id) {
+                  <label style="display: flex; align-items: center; justify-content: space-between; padding: 7px 10px; border-bottom: 1px solid var(--border); cursor: pointer; font-size: 12.5px; gap: 8px;">
+                    <span style="display: inline-flex; align-items: center; gap: 8px;">
+                      <input
+                        type="checkbox"
+                        [checked]="groupSelectedEmpIds().includes(emp.id)"
+                        (change)="toggleGroupEmployee(emp.id, $any($event.target).checked)"
+                      />
+                      <strong>{{ emp.fullName }}</strong>
+                      <span style="color: var(--muted);">({{ emp.employeeCode }})</span>
+                    </span>
+                    <span style="font-size: 11px; color: var(--muted);">
+                      {{ emp.jobTitle }}
+                      @if (emp.payrollGroupName && emp.payrollGroupId !== editingGroupId()) {
+                        · Currently: {{ emp.payrollGroupName }}
+                      }
+                    </span>
                   </label>
+                } @empty {
+                  <div style="padding: 16px; text-align: center; color: var(--muted); font-size: 12px;">No matching employees found.</div>
                 }
               </div>
             </div>
+
+            <label style="display: flex; align-items: center; gap: 8px; font-size: 13px; cursor: pointer;">
+              <input type="checkbox" [(ngModel)]="groupForm.isActive" />
+              Active (apply this deduction rule automatically during payroll runs)
+            </label>
           </div>
           <div class="modal-footer">
-            <button class="btn btn-outline" (click)="showGroupModal.set(false)">Cancel</button>
-            <button class="btn btn-primary" (click)="saveGroup()">Save Group</button>
+            <button type="button" class="btn btn-outline" (click)="showGroupModal.set(false)">Cancel</button>
+            <button type="button" class="btn btn-primary" (click)="savePayrollGroup()">Save Group</button>
           </div>
         </div>
       </div>
@@ -451,7 +541,7 @@ export interface ComprehensivePayrollRow {
             <p style="font-size: 13px; color: var(--text); margin-bottom: 12px;">
               Are you sure you want to remove the payroll run for <strong>{{ formatRunMonth(runToDelete()!) }}</strong>?
             </p>
-            <div style="background: #fef2f2; border: 1px solid #fecaca; border-radius: 6px; padding: 12px; font-size: 12px; color: #991b1b;">
+            <div style="background: var(--danger-soft); border: 1px solid rgba(239, 68, 68, 0.35); border-radius: 6px; padding: 12px; font-size: 12px; color: var(--danger-text);">
               ⚠️ This will delete all generated payslips for this month, reset employee statuses back to Pending, and allow HR to recalculate or re-run payroll.
             </div>
           </div>
@@ -469,155 +559,172 @@ export interface ComprehensivePayrollRow {
       </div>
     }
 
-    <!-- Modal: Run Payroll with Preflight Checks -->
+    <!-- Modal: Run Payroll with Editable Employee Preview & Restrictions -->
     @if (showRunModal()) {
       <div class="modal-overlay open" (click)="showRunModal.set(false)">
-        <div class="modal" style="max-width: 520px;" (click)="$event.stopPropagation()">
+        <div class="modal" style="max-width: 1080px; width: 96vw;" (click)="$event.stopPropagation()">
           <div class="modal-header">
             <div>
-              <div style="font-size: 1.15rem; font-weight: 800;">Run Payroll Cycle</div>
-              <div style="font-size: 11.5px; color: var(--muted); margin-top: 2px;">Cycle Parameters &amp; HR Pre-Flight Verification</div>
+              <div style="font-size: 1.15rem; font-weight: 800;">Run Payroll &amp; Review Final Salaries</div>
+              <div style="font-size: 12px; color: var(--muted); margin-top: 2px;">Review and adjust Base Salary, Group Reduction (%), Bonus, and Deductions before finalizing.</div>
             </div>
             <button class="btn btn-ghost btn-sm" (click)="showRunModal.set(false)"><span [appIcon]="'x'"></span></button>
           </div>
-          <div class="modal-body">
-            <div class="grid-2" style="gap: 12px; margin-bottom: 12px;">
+          <div class="modal-body" style="max-height: 76vh; overflow-y: auto;">
+            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; margin-bottom: 14px;">
               <div class="form-group" style="margin-bottom: 0;">
-                <label class="form-label">Pay Period Month</label>
-                <input class="form-control" type="month" [(ngModel)]="runForm.month" (ngModelChange)="checkPreflight()" />
+                <label class="form-label">Pay Period Month *</label>
+                <input class="form-control" type="month" [(ngModel)]="runForm.month" (ngModelChange)="loadRunPreview()" />
               </div>
               <div class="form-group" style="margin-bottom: 0;">
-                <label class="form-label"> Pay Date</label>
-                <input class="form-control" type="date" [(ngModel)]="runForm.payDate" />
+                <label class="form-label">Payment Transfer Method</label>
+                <app-select
+                  width="100%"
+                  [options]="paymentMethodOptions"
+                  [(ngModel)]="runForm.method"
+                />
               </div>
             </div>
 
-            <div class="form-group" style="margin-bottom: 12px;">
-              <label class="form-label">Payroll Group</label>
-              <select class="form-control" [(ngModel)]="runForm.payrollGroupId">
-                <option value="">All Active Employees</option>
-                @for (g of payrollGroups(); track g.id) {
-                  <option [value]="g.id">{{ g.name }} ({{ g.employeeCount }} employees)</option>
-                }
-              </select>
-            </div>
-
-            <div class="form-group">
-              <label class="form-label">Payment Transfer Method</label>
-              <select class="form-control" [(ngModel)]="runForm.method">
-                <option value="wps">Bank Direct Deposit (WPS)</option>
-                <option value="bank">Direct Bank Transfer (NEFT/RTGS)</option>
-                <option value="cheque">Corporate Cheque</option>
-                <option value="cash">Petty Cash Disbursement</option>
-              </select>
-            </div>
-
-            <!-- Optional Company-Wide Salary Reduction / Cut Filter -->
-            <div class="form-group" style="margin-top: 12px;">
-              <label class="form-label" style="font-weight: 700; font-size: 12px;">Salary Reduction / Deduction (% of Total)</label>
-              <select class="form-control" [(ngModel)]="runForm.reductionPercent">
-                <option [ngValue]="0">None (0% - Standard Full Salary)</option>
-                <option [ngValue]="5">5% Salary Reduction</option>
-                <option [ngValue]="10">10% Salary Reduction</option>
-                <option [ngValue]="15">15% Salary Reduction</option>
-                <option [ngValue]="20">20% Salary Reduction</option>
-                <option [ngValue]="25">25% Salary Reduction</option>
-              </select>
-              <div style="font-size: 11px; color: var(--muted); margin-top: 3px;">
-                Optional company-wide percentage deduction applied across all basic salaries for this cycle.
+            <!-- Eligibility & Pre-Flight Status Banner -->
+            @if (isLoadingPreview()) {
+              <div style="padding: 12px; background: var(--bg); border: 1px solid var(--border); border-radius: 8px; margin-bottom: 14px; font-size: 13px; color: var(--muted);">
+                Loading payroll breakdown and checking eligibility for {{ runForm.month }}...
               </div>
-            </div>
-
-            <!-- Pre-Flight Verification Check Card -->
-            <div style="border-radius: 10px; border: 1.5px solid var(--border); overflow: hidden; margin-top: 14px;">
-              <div style="background: var(--bg); padding: 9px 14px; display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--border);">
-                <div style="font-weight: 700; font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em; display: flex; align-items: center; gap: 6px;">
-                  <span [appIcon]="'check'" style="color: var(--p);"></span> HR Pre-Flight Work Check
+            } @else if (previewData(); as pv) {
+              @if (!pv.canRun && pv.blockReason) {
+                <div style="background: rgba(239,68,68,0.08); border: 1.5px solid rgba(239,68,68,0.35); border-radius: 8px; padding: 12px 14px; margin-bottom: 14px; display: flex; align-items: flex-start; gap: 10px;">
+                  <span [appIcon]="'alert_triangle'" style="color: var(--danger); font-size: 1.2rem; flex-shrink: 0;"></span>
+                  <div>
+                    <div style="font-weight: 800; color: var(--danger); font-size: 13px;">Cannot Finalize {{ runForm.month }}</div>
+                    <div style="font-size: 12.5px; color: var(--text); margin-top: 2px;">{{ pv.blockReason }}</div>
+                  </div>
                 </div>
-                @if (isCheckingPreflight()) {
-                  <span style="font-size: 11px; color: var(--muted);">Auditing requests...</span>
-                }
-              </div>
+              } @else if (preflightResult() && ((preflightResult()!.missingBankDetailsCount || 0) > 0 || preflightResult()!.pendingLeavesCount > 0)) {
+                <div style="background: rgba(245,158,11,0.09); border: 1.5px solid rgba(245,158,11,0.35); border-radius: 8px; padding: 12px 14px; margin-bottom: 14px; font-size: 12.5px;">
+                  <strong style="color: #b45309;">Pre-Flight Action Required:</strong>
+                  <span style="margin-left: 6px; color: var(--text);">{{ preflightResult()!.message }}</span>
+                </div>
+              } @else {
+                <div style="background: rgba(16,185,129,0.08); border: 1.5px solid rgba(16,185,129,0.3); border-radius: 8px; padding: 10px 14px; margin-bottom: 14px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 12.5px;">
+                  <span style="font-weight: 700; color: #065f46;">Ready to finalize {{ previewRows().length }} employee(s) · {{ pv.workingDaysInMonth }} working days</span>
+                  <span style="color: #047857;">Grouped staff use their Payroll Group % automatically; edit any amount below before confirming.</span>
+                </div>
+              }
+            }
 
-              <div style="padding: 12px 14px;">
-                @if (isCheckingPreflight()) {
-                  <div style="display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--muted); padding: 8px 0;">
-                    <span class="spinner-sm"></span> Auditing pending leaves & compulsory bank details in {{ runForm.month }}...
-                  </div>
-                } @else if (preflightResult() && (preflightResult()!.pendingLeavesCount > 0 || (preflightResult()!.missingBankDetailsCount || 0) > 0)) {
-                  <!-- Warning Box: Blocks Payroll Run -->
-                  <div style="display: flex; flex-direction: column; gap: 10px;">
-                    @if ((preflightResult()!.missingBankDetailsCount || 0) > 0) {
-                      <div style="background: rgba(239,68,68,0.08); border: 1.5px solid rgba(239,68,68,0.3); border-radius: 8px; padding: 12px;">
-                        <div style="display: flex; align-items: flex-start; gap: 10px;">
-                          <span [appIcon]="'alert_triangle'" style="color: var(--danger); font-size: 1.3rem; flex-shrink: 0; margin-top: 1px;"></span>
-                          <div style="flex: 1;">
-                            <div style="font-weight: 800; color: var(--danger); font-size: 13px;">
-                              Compulsory Action: {{ preflightResult()!.missingBankDetailsCount }} Active Employee(s) Missing Bank Details
-                            </div>
-                            <div style="font-size: 12px; color: var(--text); margin-top: 4px; line-height: 1.4;">
-                              Missing Bank A/c No. or IFSC Code: <b>{{ preflightResult()!.missingBankEmployeeNames?.join(', ') }}</b>
-                            </div>
-                            <div style="font-size: 11.5px; color: var(--muted); margin-top: 4px; line-height: 1.4;">
-                              ⚠️ Bank details (Bank A/c No. &amp; IFSC Code) are compulsory for payroll processing and disbursement. Please update their profile bank details before running payroll.
-                            </div>
+            <!-- Editable Employee Preview Table (Name & Designation read-only; salary fields editable) -->
+            <div style="border: 1px solid var(--border); border-radius: 10px; overflow: hidden;">
+              <div style="max-height: 360px; overflow: auto;">
+                <table style="width: 100%; min-width: 860px; border-collapse: collapse; font-size: 12.5px;">
+                  <thead style="position: sticky; top: 0; z-index: 3; background: var(--bg);">
+                    <tr style="border-bottom: 1px solid var(--border); text-align: left;">
+                      <th style="padding: 10px 12px;">Employee</th>
+                      <th style="padding: 10px 12px;">Job Title</th>
+                      <th style="padding: 10px 12px; width: 120px;">Base Salary</th>
+                      <th style="padding: 10px 12px; width: 100px;">Reduction (%)</th>
+                      <th style="padding: 10px 12px; width: 110px;">LOP / Unpaid</th>
+                      <th style="padding: 10px 12px; width: 115px;">Bonus</th>
+                      <th style="padding: 10px 12px; width: 115px;">Other Ded.</th>
+                      <th style="padding: 10px 12px; width: 130px; text-align: right;">Final Salary</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    @for (row of previewRows(); track row.employeeId) {
+                      <tr style="border-bottom: 1px solid var(--border);">
+                        <td style="padding: 8px 12px;">
+                          <div style="font-weight: 700; color: var(--text);">{{ row.employeeName }}</div>
+                          <div style="font-size: 11px; color: var(--muted);">
+                            {{ row.employeeCode }} · {{ row.department }}
+                            @if (row.payrollGroupName) {
+                              <span style="background: var(--p-soft); color: var(--p); padding: 1px 6px; border-radius: 999px; font-weight: 700; margin-left: 4px;">{{ row.payrollGroupName }}</span>
+                            }
                           </div>
-                        </div>
-                      </div>
+                        </td>
+                        <td style="padding: 8px 12px; color: var(--muted); font-weight: 600;">{{ row.jobTitle }}</td>
+                        <td style="padding: 8px 10px;">
+                          <input
+                            type="number"
+                            min="0"
+                            class="form-control"
+                            style="padding: 4px 8px; font-size: 12.5px;"
+                            [ngModel]="row.basicSalary"
+                            (ngModelChange)="updatePreviewRow(row.employeeId, 'basicSalary', $event)"
+                          />
+                        </td>
+                        <td style="padding: 8px 10px;">
+                          <input
+                            type="number"
+                            min="0"
+                            max="100"
+                            step="0.5"
+                            class="form-control"
+                            style="padding: 4px 8px; font-size: 12.5px;"
+                            [ngModel]="row.reductionPercent"
+                            (keydown)="blockInvalidPercentKey($event)"
+                            (input)="onPreviewReductionInput(row.employeeId, $event)"
+                            (blur)="onPreviewReductionBlur(row.employeeId, $event)"
+                          />
+                        </td>
+                        <td style="padding: 8px 12px; color: #dc2626; font-weight: 600;">
+                          -{{ currencySymbol() }}{{ row.unpaidDeduction.toLocaleString(undefined, { maximumFractionDigits: 2 }) }}
+                          @if (row.unpaidLeaveDays > 0) {
+                            <div style="font-size: 10.5px; color: var(--muted);">{{ row.unpaidLeaveDays }} day(s)</div>
+                          }
+                        </td>
+                        <td style="padding: 8px 10px;">
+                          <input
+                            type="number"
+                            min="0"
+                            class="form-control"
+                            style="padding: 4px 8px; font-size: 12.5px;"
+                            [ngModel]="row.bonus"
+                            (ngModelChange)="updatePreviewRow(row.employeeId, 'bonus', $event)"
+                          />
+                        </td>
+                        <td style="padding: 8px 10px;">
+                          <input
+                            type="number"
+                            min="0"
+                            class="form-control"
+                            style="padding: 4px 8px; font-size: 12.5px;"
+                            [ngModel]="row.extraDeductions"
+                            (ngModelChange)="updatePreviewRow(row.employeeId, 'extraDeductions', $event)"
+                          />
+                        </td>
+                        <td style="padding: 8px 12px; text-align: right; font-weight: 800; color: #059669; font-size: 13px;">
+                          {{ currencySymbol() }}{{ row.netSalary.toLocaleString(undefined, { maximumFractionDigits: 2 }) }}
+                        </td>
+                      </tr>
+                    } @empty {
+                      <tr>
+                        <td colspan="8" style="text-align: center; padding: 24px; color: var(--muted);">
+                          No active employees available for preview.
+                        </td>
+                      </tr>
                     }
-
-                    @if (preflightResult()!.pendingLeavesCount > 0) {
-                      <div style="background: rgba(245,158,11,0.08); border: 1.5px solid rgba(245,158,11,0.3); border-radius: 8px; padding: 12px;">
-                        <div style="display: flex; align-items: flex-start; gap: 10px;">
-                          <span [appIcon]="'alert_triangle'" style="color: #d97706; font-size: 1.3rem; flex-shrink: 0; margin-top: 1px;"></span>
-                          <div style="flex: 1;">
-                            <div style="font-weight: 800; color: #b45309; font-size: 13px;">
-                              Action Required: {{ preflightResult()!.pendingLeavesCount }} Pending Leave Request(s)
-                            </div>
-                            <div style="font-size: 12px; color: var(--text); margin-top: 4px; line-height: 1.4;">
-                              Pending requests: <b>{{ preflightResult()!.pendingEmployeeNames.join(', ') }}</b>
-                            </div>
-                            <div style="font-size: 11px; color: var(--muted); margin-top: 4px; line-height: 1.4;">
-                              ⚠️ Unresolved leaves directly skew Unpaid Leave (LOP) calculations. Please approve or reject pending requests first.
-                            </div>
-                          </div>
-                        </div>
-                      </div>
-                    }
-                  </div>
-                } @else {
-                  <!-- All Checks Passed -->
-                  <div style="background: rgba(16,185,129,0.08); border: 1.5px solid rgba(16,185,129,0.3); border-radius: 8px; padding: 10px 12px; display: flex; align-items: center; gap: 10px;">
-                    <div style="width: 24px; height: 24px; border-radius: 50%; background: #10b981; color: white; display: flex; align-items: center; justify-content: center; font-size: 14px; font-weight: 800; flex-shrink: 0;">✓</div>
-                    <div>
-                      <div style="font-weight: 700; color: #065f46; font-size: 12.5px;">All HR Pre-Flight Checks Passed</div>
-                      <div style="font-size: 11px; color: #047857; margin-top: 1px;">All active employees have verified bank details and all leaves are resolved for {{ runForm.month }}. Ready for authorization.</div>
-                    </div>
-                  </div>
-                }
+                  </tbody>
+                </table>
               </div>
-            </div>
-
-            <div style="background: var(--p-soft); border-radius: 8px; padding: 10px 12px; margin-top: 12px; font-size: 12px; color: var(--text); line-height: 1.4;">
-              ⚡ Running payroll executes automated salary calculation (1 unpaid leave = 1 day salary deduction), creates tenant disbursement records, and generates individual payslips for all active staff.
+              @if (previewRows().length > 0) {
+                <div style="background: var(--surface-2); border-top: 1px solid var(--border); padding: 10px 14px; display: flex; justify-content: flex-end; gap: 22px; flex-wrap: wrap; font-size: 12.5px;">
+                  <span>Total Gross: <strong>{{ currencySymbol() }}{{ previewTotals().gross.toLocaleString(undefined, { maximumFractionDigits: 2 }) }}</strong></span>
+                  <span style="color: var(--p);">Total Bonus: <strong>{{ currencySymbol() }}{{ previewTotals().bonus.toLocaleString(undefined, { maximumFractionDigits: 2 }) }}</strong></span>
+                  <span style="color: var(--danger);">Total Deductions: <strong>-{{ currencySymbol() }}{{ previewTotals().deductions.toLocaleString(undefined, { maximumFractionDigits: 2 }) }}</strong></span>
+                  <span style="color: var(--success-text); font-size: 13.5px;">Final Net Payout: <strong>{{ currencySymbol() }}{{ previewTotals().net.toLocaleString(undefined, { maximumFractionDigits: 2 }) }}</strong></span>
+                </div>
+              }
             </div>
           </div>
           <div class="modal-footer" style="display: flex; justify-content: space-between; align-items: center;">
             <button class="btn btn-outline" [disabled]="runningPayroll()" (click)="showRunModal.set(false)">Cancel</button>
-            
-            @if (preflightResult() && (preflightResult()!.missingBankDetailsCount || 0) > 0) {
-              <button class="btn btn-danger" disabled style="opacity: 0.65; cursor: not-allowed;" title="Fill missing bank details first">
-                Fill Missing Bank Details First
-              </button>
-            } @else if (preflightResult() && preflightResult()!.pendingLeavesCount > 0) {
-              <button class="btn btn-danger" disabled style="opacity: 0.65; cursor: not-allowed;" title="Resolve all pending leaves first">
-                Resolve Pending Leaves First
-              </button>
-            } @else {
-              <button class="btn btn-primary" [disabled]="isCheckingPreflight() || runningPayroll()" (click)="executeRunPayroll()">
-                Confirm &amp; Run Payroll
-              </button>
-            }
+            <button
+              class="btn btn-primary"
+              [disabled]="isLoadingPreview() || runningPayroll() || !previewData()?.canRun || (preflightResult()?.pendingLeavesCount || 0) > 0 || (preflightResult()?.missingBankDetailsCount || 0) > 0 || previewRows().length === 0"
+              (click)="executeRunPayroll()"
+            >
+              {{ runningPayroll() ? 'Finalizing Payroll...' : 'Confirm & Finalize Payroll' }}
+            </button>
           </div>
         </div>
       </div>
@@ -634,90 +741,90 @@ export interface ComprehensivePayrollRow {
           
           <div class="modal-body" style="padding-top: 0;">
             <!-- Document Container (Matching Kautilyam Layout) -->
-            <div style="border: 1.5px solid var(--border); border-radius: 12px; overflow: hidden; background: #fff; color: #1f2937; box-shadow: 0 4px 16px rgba(0,0,0,0.06);">
+            <div style="border: 1.5px solid var(--border-strong); border-radius: 12px; overflow: hidden; background: var(--surface); color: var(--text); box-shadow: var(--shadow-md);">
               
               <!-- Payslip Top Header -->
-              <div style="text-align: center; padding: 16px 20px; border-bottom: 1.5px solid #e5e7eb; background: #fbfbfc;">
-                <div style="font-size: 1.45rem; font-weight: 900; letter-spacing: 0.04em; color: #111827;">{{ company()?.companyName || 'HRNexus Corp' }}</div>
-                <div style="font-size: 11px; color: #4b5563; margin-top: 4px; line-height: 1.4;">
+              <div style="text-align: center; padding: 16px 20px; border-bottom: 1.5px solid var(--border); background: var(--surface-2);">
+                <div style="font-size: 1.45rem; font-weight: 900; letter-spacing: 0.04em; color: var(--text);">{{ company()?.companyName || 'HRNexus Corp' }}</div>
+                <div style="font-size: 11px; color: var(--muted); margin-top: 4px; line-height: 1.4;">
                   {{ companyAddress() }}
                 </div>
-                <div style="font-size: 12px; font-weight: 700; color: #2563eb; margin-top: 6px;">
+                <div style="font-size: 12px; font-weight: 700; color: var(--p); margin-top: 6px;">
                   Payslip for the period of {{ activeMonthLabel() }}
                 </div>
               </div>
 
               <!-- Two-Column Employee & Bank Details -->
-              <div style="display: grid; grid-template-columns: 1fr 1fr; border-bottom: 1.5px solid #e5e7eb; font-size: 12px;">
+              <div style="display: grid; grid-template-columns: 1fr 1fr; border-bottom: 1.5px solid var(--border); font-size: 12px;">
                 <!-- Left: Employee Details -->
-                <div style="padding: 12px 16px; border-right: 1.5px solid #e5e7eb;">
+                <div style="padding: 12px 16px; border-right: 1.5px solid var(--border);">
                   <div style="display: grid; grid-template-columns: 120px 1fr; row-gap: 5px;">
-                    <span style="color: #6b7280;">Employee Name</span>
-                    <span style="font-weight: 700; color: #111827;">: {{ selectedRow()?.name }}</span>
+                    <span style="color: var(--muted);">Employee Name</span>
+                    <span style="font-weight: 700; color: var(--text);">: {{ selectedRow()?.name }}</span>
 
-                    <span style="color: #6b7280;">Employee Code</span>
-                    <span style="font-weight: 600; color: #111827;">: {{ selectedRow()?.empId }}</span>
+                    <span style="color: var(--muted);">Employee Code</span>
+                    <span style="font-weight: 600; color: var(--text);">: {{ selectedRow()?.empId }}</span>
 
-                    <span style="color: #6b7280;">Designation</span>
-                    <span style="font-weight: 600; color: #111827;">: {{ selectedRow()?.designation }}</span>
+                    <span style="color: var(--muted);">Designation</span>
+                    <span style="font-weight: 600; color: var(--text);">: {{ selectedRow()?.designation }}</span>
 
-                    <span style="color: #6b7280;">Department</span>
-                    <span style="font-weight: 600; color: #111827;">: {{ selectedRow()?.department }}</span>
+                    <span style="color: var(--muted);">Department</span>
+                    <span style="font-weight: 600; color: var(--text);">: {{ selectedRow()?.department }}</span>
 
-                    <span style="color: #6b7280;">Date of Joining</span>
-                    <span style="font-weight: 600; color: #111827;">: —</span>
+                    <span style="color: var(--muted);">Date of Joining</span>
+                    <span style="font-weight: 600; color: var(--text);">: —</span>
 
-                    <span style="color: #6b7280;">Work Location</span>
-                    <span style="font-weight: 600; color: #111827;">: {{ company()?.city || '—' }}</span>
+                    <span style="color: var(--muted);">Work Location</span>
+                    <span style="font-weight: 600; color: var(--text);">: {{ company()?.city || '—' }}</span>
                   </div>
                 </div>
 
                 <!-- Right: Bank Details -->
                 <div style="padding: 12px 16px;">
                   <div style="display: grid; grid-template-columns: 110px 1fr; row-gap: 5px;">
-                    <span style="color: #6b7280;">Bank Name</span>
-                    <span style="font-weight: 600; color: #111827;">: {{ selectedRow()?.bankName || '—' }}</span>
+                    <span style="color: var(--muted);">Bank Name</span>
+                    <span style="font-weight: 600; color: var(--text);">: {{ selectedRow()?.bankName || '—' }}</span>
 
-                    <span style="color: #6b7280;">Bank A/c No.</span>
-                    <span style="font-weight: 600; color: #111827;">: {{ selectedRow()?.accountNumber || '—' }}</span>
+                    <span style="color: var(--muted);">Bank A/c No.</span>
+                    <span style="font-weight: 600; color: var(--text);">: {{ selectedRow()?.accountNumber || '—' }}</span>
 
-                    <span style="color: #6b7280;">IFSC Code</span>
-                    <span style="font-weight: 600; color: #111827;">: {{ selectedRow()?.ifscCode || '—' }}</span>
+                    <span style="color: var(--muted);">IFSC Code</span>
+                    <span style="font-weight: 600; color: var(--text);">: {{ selectedRow()?.ifscCode || '—' }}</span>
 
-                    <span style="color: #6b7280;">Branch Name</span>
-                    <span style="font-weight: 600; color: #111827;">: —</span>
+                    <span style="color: var(--muted);">Branch Name</span>
+                    <span style="font-weight: 600; color: var(--text);">: —</span>
 
-                    <span style="color: #6b7280;">PF No / UAN</span>
-                    <span style="font-weight: 600; color: #111827;">: —</span>
+                    <span style="color: var(--muted);">PF No / UAN</span>
+                    <span style="font-weight: 600; color: var(--text);">: —</span>
 
-                    <span style="color: #6b7280;">ESIC No</span>
-                    <span style="font-weight: 600; color: #111827;">: —</span>
+                    <span style="color: var(--muted);">ESIC No</span>
+                    <span style="font-weight: 600; color: var(--text);">: —</span>
                   </div>
                 </div>
               </div>
 
               <!-- Working Days & Attendance Summary Box -->
-              <div style="padding: 10px 16px; background: #f9fafb; border-bottom: 1.5px solid #e5e7eb; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; font-size: 11.5px;">
+              <div style="padding: 10px 16px; background: var(--surface-2); border-bottom: 1.5px solid var(--border); display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; font-size: 11.5px;">
                 <div style="display: flex; align-items: center; gap: 8px;">
-                  <span style="font-weight: 800; font-size: 12px; color: #111827;">Total Payable Days:</span>
-                  <span style="background: #e0f2fe; color: #0369a1; padding: 2px 8px; border-radius: 4px; font-weight: 800; font-size: 13px;">
+                  <span style="font-weight: 800; font-size: 12px; color: var(--text);">Total Payable Days:</span>
+                  <span style="background: var(--p-soft); color: var(--p); padding: 2px 8px; border-radius: 4px; font-weight: 800; font-size: 13px;">
                     {{ selectedRow()?.fullDay ?? 30 }}
                   </span>
                 </div>
-                <div style="display: flex; gap: 16px; color: #4b5563;">
+                <div style="display: flex; gap: 16px; color: var(--text-2);">
                   <span>Worked Day: <b>{{ selectedRow()?.fullDay ?? 21 }}</b></span>
                   <span>Weekly Off: <b>{{ selectedRow()?.offDay ?? 8 }}</b></span>
                   <span>Holiday: <b>0</b></span>
-                  <span>Unpaid (LOP): <b style="color: #dc2626;">{{ selectedRow()?.unpaidLeave ?? 0 }}</b></span>
+                  <span>Unpaid (LOP): <b style="color: var(--danger);">{{ selectedRow()?.unpaidLeave ?? 0 }}</b></span>
                   <span>Paid Leaves: <b>{{ selectedRow()?.paidLeave ?? 0 }}</b></span>
                 </div>
               </div>
 
               <!-- Side-by-Side Earnings & Deductions Tables -->
-              <div style="display: grid; grid-template-columns: 1fr 1fr; border-bottom: 1.5px solid #e5e7eb;">
+              <div style="display: grid; grid-template-columns: 1fr 1fr; border-bottom: 1.5px solid var(--border);">
                 <!-- Earnings Column -->
-                <div style="border-right: 1.5px solid #e5e7eb;">
-                  <div style="background: #f3f4f6; padding: 7px 14px; font-weight: 800; font-size: 12px; color: #111827; display: flex; justify-content: space-between;">
+                <div style="border-right: 1.5px solid var(--border);">
+                  <div style="background: var(--surface-3); padding: 7px 14px; font-weight: 800; font-size: 12px; color: var(--text); display: flex; justify-content: space-between;">
                     <span>Earnings</span>
                     <span>Amount ({{ currencySymbol() }})</span>
                   </div>
@@ -726,16 +833,22 @@ export interface ComprehensivePayrollRow {
                       <span>Basic Salary</span>
                       <span style="font-weight: 600;">{{ currencySymbol() }}{{ selectedRow()?.basicSalary?.toLocaleString() ?? '0' }}.00</span>
                     </div>
+                    @if ((selectedRow()?.allowances || 0) > 0) {
+                      <div style="display: flex; justify-content: space-between; padding: 4px 0;">
+                        <span>Bonus / Incentives</span>
+                        <span style="font-weight: 600; color: var(--success-text);">+{{ currencySymbol() }}{{ selectedRow()?.allowances?.toLocaleString() }}</span>
+                      </div>
+                    }
                   </div>
-                  <div style="background: #f9fafb; padding: 8px 14px; border-top: 1px solid #e5e7eb; font-weight: 800; font-size: 12px; display: flex; justify-content: space-between;">
+                  <div style="background: var(--surface-2); padding: 8px 14px; border-top: 1px solid var(--border); font-weight: 800; font-size: 12px; display: flex; justify-content: space-between;">
                     <span>Total Gross Earnings</span>
-                    <span style="color: #059669;">{{ currencySymbol() }}{{ selectedRow()?.grossEarnings?.toLocaleString() ?? '0' }}.00</span>
+                    <span style="color: var(--success-text);">{{ currencySymbol() }}{{ selectedRow()?.grossEarnings?.toLocaleString() ?? '0' }}.00</span>
                   </div>
                 </div>
 
                 <!-- Deductions Column -->
                 <div>
-                  <div style="background: #f3f4f6; padding: 7px 14px; font-weight: 800; font-size: 12px; color: #111827; display: flex; justify-content: space-between;">
+                  <div style="background: var(--surface-3); padding: 7px 14px; font-weight: 800; font-size: 12px; color: var(--text); display: flex; justify-content: space-between;">
                     <span>Deductions</span>
                     <span>Amount ({{ currencySymbol() }})</span>
                   </div>
@@ -743,7 +856,7 @@ export interface ComprehensivePayrollRow {
                     @if (selectedRow()?.unpaidLeave && selectedRow()!.unpaidLeave > 0) {
                       <div style="display: flex; justify-content: space-between; padding: 4px 0;">
                         <span>Unpaid Leave (LOP) ({{ selectedRow()?.unpaidLeave }} days)</span>
-                        <span style="font-weight: 600; color: #dc2626;">
+                        <span style="font-weight: 600; color: var(--danger);">
                           -{{ currencySymbol() }}{{ ((selectedRow()!.unpaidLeave * selectedRow()!.basicSalary) / (selectedRow()!.fullDay || 22)).toFixed(2) }}
                         </span>
                       </div>
@@ -751,7 +864,7 @@ export interface ComprehensivePayrollRow {
                     @if (selectedRow()?.reductionPercent && selectedRow()!.reductionPercent! > 0) {
                       <div style="display: flex; justify-content: space-between; padding: 4px 0;">
                         <span>Salary Reduction ({{ selectedRow()?.reductionPercent }}%)</span>
-                        <span style="font-weight: 600; color: #dc2626;">
+                        <span style="font-weight: 600; color: var(--danger);">
                           -{{ currencySymbol() }}{{ (selectedRow()!.deductions - ((selectedRow()?.unpaidLeave || 0) * selectedRow()!.basicSalary) / (selectedRow()!.fullDay || 22)).toFixed(2) }}
                         </span>
                       </div>
@@ -763,9 +876,9 @@ export interface ComprehensivePayrollRow {
                       </div>
                     }
                   </div>
-                  <div style="background: #f9fafb; padding: 8px 14px; border-top: 1px solid #e5e7eb; font-weight: 800; font-size: 12px; display: flex; justify-content: space-between;">
+                  <div style="background: var(--surface-2); padding: 8px 14px; border-top: 1px solid var(--border); font-weight: 800; font-size: 12px; display: flex; justify-content: space-between;">
                     <span>Total Deductions</span>
-                    <span style="color: #dc2626;">
+                    <span style="color: var(--danger);">
                       -{{ currencySymbol() }}{{ selectedRow()?.deductions?.toLocaleString() ?? '0' }}.00
                       @if (selectedRow()?.reductionPercent && selectedRow()!.reductionPercent! > 0) {
                         <span style="font-size: 11px; margin-left: 3px;">({{ selectedRow()?.reductionPercent }}% cut)</span>
@@ -776,22 +889,22 @@ export interface ComprehensivePayrollRow {
               </div>
 
               <!-- Total Net Payable Emerald Banner -->
-              <div style="background: #ecfdf5; border: 1.5px solid #10b981; margin: 14px; border-radius: 8px; padding: 12px 16px;">
+              <div style="background: var(--success-soft); border: 1.5px solid var(--success); margin: 14px; border-radius: 8px; padding: 12px 16px;">
                 <div style="display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 8px;">
-                  <div style="font-size: 14px; font-weight: 800; color: #065f46;">
-                    Total Net Payable: <span style="font-size: 17px; font-weight: 900; color: #047857;">{{ currencySymbol() }}{{ selectedRow()?.netPay?.toLocaleString() ?? '0' }}.00</span>
+                  <div style="font-size: 14px; font-weight: 800; color: var(--success-text);">
+                    Total Net Payable: <span style="font-size: 17px; font-weight: 900; color: var(--success-text);">{{ currencySymbol() }}{{ selectedRow()?.netPay?.toLocaleString() ?? '0' }}.00</span>
                   </div>
-                  <div style="font-size: 11px; color: #059669; font-weight: 600;">
+                  <div style="font-size: 11px; color: var(--success-text); font-weight: 600;">
                     Total Net Payable = Gross Earnings - Total Deductions
                   </div>
                 </div>
-                <div style="font-size: 11.5px; color: #047857; margin-top: 6px; font-weight: 600;">
+                <div style="font-size: 11.5px; color: var(--success-text); margin-top: 6px; font-weight: 600;">
                   Amount in Words: <i>{{ getNetPayInWords(selectedRow()?.netPay ?? 0) }}</i>
                 </div>
               </div>
 
               <!-- Disclaimer Footer -->
-              <div style="text-align: center; padding: 10px; font-size: 10.5px; color: #9ca3af; border-top: 1px solid #f3f4f6;">
+              <div style="text-align: center; padding: 10px; font-size: 10.5px; color: var(--muted); border-top: 1px solid var(--border);">
                 This PDF is system-generated, no signature required.
               </div>
             </div>
@@ -826,14 +939,14 @@ export interface ComprehensivePayrollRow {
       }
       .payroll-scroll-container {
         scrollbar-width: thin;
-        scrollbar-color: #cbd5e1 #f1f5f9;
+        scrollbar-color: rgba(148, 163, 184, 0.6) var(--surface-2);
       }
       .payroll-scroll-container::-webkit-scrollbar {
         width: 6px;
         height: 6px;
       }
       .payroll-scroll-container::-webkit-scrollbar-track {
-        background: #f1f5f9;
+        background: var(--surface-2);
         border-radius: 4px;
       }
       .payroll-scroll-container::-webkit-scrollbar-thumb {
@@ -910,21 +1023,54 @@ export class PayrollComponent implements OnInit, AfterViewInit {
   protected readonly toast = inject(ToastService);
   protected readonly perms = inject(PermissionService);
   protected readonly currencyService = inject(CurrencyService);
+  private readonly confirmDialog = inject(ConfirmDialogService);
+  private readonly notifState = inject(NotificationStateService);
   private readonly api = inject(ApiService);
   private readonly router = inject(Router);
 
   protected readonly tab = signal<'monthly'>('monthly');
-  protected readonly activeTab = signal<'monthly' | 'history' | 'groups'>('monthly');
+  protected readonly activeTab = signal<'groups' | 'monthly' | 'history'>('groups');
   protected readonly payrollRuns = signal<PayrollRun[]>([]);
-  protected readonly payrollGroups = signal<PayrollGroupDto[]>([]);
-  protected readonly allEmployeesList = signal<EmployeeListItem[]>([]);
+  protected readonly payrollGroups = signal<PayrollGroup[]>([]);
   protected readonly showGroupModal = signal(false);
   protected readonly editingGroupId = signal<string | null>(null);
-  protected groupForm = { name: '', payFrequency: 'Monthly', description: '', isActive: true, employeeIds: [] as string[] };
+  protected readonly groupEmployees = signal<EmployeeListItem[]>([]);
+  protected readonly groupSelectedEmpIds = signal<string[]>([]);
+  protected readonly groupEmpSearch = signal('');
+  protected readonly filteredGroupEmployees = computed(() => {
+    const q = this.groupEmpSearch().trim().toLowerCase();
+    const list = this.groupEmployees();
+    if (!q) return list;
+    return list.filter((e) =>
+      `${e.fullName} ${e.employeeCode} ${e.jobTitle}`.toLowerCase().includes(q)
+    );
+  });
+  protected groupForm: SavePayrollGroupRequest = {
+    name: '',
+    code: '',
+    description: '',
+    deductionPercent: 0,
+    defaultBasicSalary: 0,
+    payFrequency: 'Monthly',
+    isActive: true,
+  };
+  protected readonly historyYearFilter = signal('all');
   protected readonly runToDelete = signal<PayrollRun | null>(null);
   protected readonly deletingRun = signal(false);
   protected readonly showRunModal = signal(false);
   protected readonly runningPayroll = signal(false);
+  protected readonly isLoadingPreview = signal(false);
+  protected readonly previewData = signal<PayrollRunPreview | null>(null);
+  protected readonly previewRows = signal<PayrollRunPreviewRow[]>([]);
+  protected readonly previewTotals = computed(() => {
+    const rows = this.previewRows();
+    return {
+      gross: rows.reduce((s, r) => s + r.basicSalary + r.bonus, 0),
+      bonus: rows.reduce((s, r) => s + r.bonus, 0),
+      deductions: rows.reduce((s, r) => s + r.totalDeductions, 0),
+      net: rows.reduce((s, r) => s + r.netSalary, 0),
+    };
+  });
   protected readonly selectedRow = signal<ComprehensivePayrollRow | null>(null);
 
   protected readonly isCheckingPreflight = signal(false);
@@ -953,11 +1099,8 @@ export class PayrollComponent implements OnInit, AfterViewInit {
   protected readonly selectedMonth = signal(new Date().toISOString().slice(0, 7));
 
   protected runForm = {
-    month: new Date().toISOString().slice(0, 7),
-    payDate: new Date().toISOString().slice(0, 10),
+    month: previousMonthIso(),
     method: 'wps',
-    reductionPercent: 0,
-    payrollGroupId: '',
   };
 
   protected readonly company = signal<CompanySettings | null>(null);
@@ -1032,10 +1175,53 @@ export class PayrollComponent implements OnInit, AfterViewInit {
     });
   });
 
+  protected readonly historyYears = computed<string[]>(() => {
+    const years = Array.from(new Set(this.payrollRuns().map((r) => String(r.year)))).sort((a, b) => b.localeCompare(a));
+    return years;
+  });
+
+  protected readonly historyYearOptions = computed<SelectOption[]>(() => [
+    { v: 'all', l: 'All Years' },
+    ...this.historyYears().map((y) => ({ v: y, l: y })),
+  ]);
+
+  protected readonly deptFilterOptions: SelectOption[] = [
+    { v: '', l: 'All Departments' },
+    { v: 'Engineering', l: 'Engineering' },
+    { v: 'Finance', l: 'Finance' },
+    { v: 'HR', l: 'HR' },
+    { v: 'Sales', l: 'Sales' },
+    { v: 'Marketing', l: 'Marketing' },
+    { v: 'Design', l: 'Design' },
+  ];
+
+  protected readonly paymentMethodOptions: SelectOption[] = [
+    { v: 'wps', l: 'Bank Direct Deposit (WPS)' },
+    { v: 'bank', l: 'Direct Bank Transfer (NEFT/RTGS)' },
+    { v: 'cheque', l: 'Corporate Cheque' },
+    { v: 'cash', l: 'Petty Cash Disbursement' },
+  ];
+
+  protected readonly filteredHistoryRuns = computed(() => {
+    const yr = this.historyYearFilter();
+    const list = this.payrollRuns();
+    if (!yr || yr === 'all') return list;
+    return list.filter((r) => String(r.year) === yr);
+  });
+
+  protected readonly historyTotals = computed(() => {
+    const list = this.filteredHistoryRuns();
+    return {
+      gross: list.reduce((s, r) => s + r.totalGross, 0),
+      deductions: list.reduce((s, r) => s + r.totalDeductions, 0),
+      net: list.reduce((s, r) => s + r.totalNet, 0),
+    };
+  });
+
   protected readonly payrollPage = signal(1);
   protected readonly historyPage = signal(1);
   protected readonly paginatedRows = computed(() => paginateSlice(this.filteredRows(), this.payrollPage()));
-  protected readonly paginatedRuns = computed(() => paginateSlice(this.payrollRuns(), this.historyPage()));
+  protected readonly paginatedRuns = computed(() => paginateSlice(this.filteredHistoryRuns(), this.historyPage()));
 
   protected enableSearchEdit(): void {
     this.isSearchReadonly.set(false);
@@ -1075,6 +1261,7 @@ export class PayrollComponent implements OnInit, AfterViewInit {
       error: () => { },
     });
     this.loadBackendPayroll();
+    this.loadPayrollGroups();
   }
 
   ngAfterViewInit(): void {
@@ -1209,11 +1396,12 @@ export class PayrollComponent implements OnInit, AfterViewInit {
     const daysInMonth = payslips[0]?.workingDays || 22;
     const mapped: ComprehensivePayrollRow[] = payslips.map((p, idx) => {
       const basic = p.basicSalary;
+      const bonus = p.allowances || 0;
       const unpaidLeave = p.unpaidDays !== undefined ? p.unpaidDays : 0;
       const paidLeave = p.paidLeaveDays !== undefined ? p.paidLeaveDays : 0;
-      const fullDay = p.workingDays || daysInMonth; // Standard monthly working days (not minus leaves taken)
+      const fullDay = p.workingDays || daysInMonth;
       const deductions = p.deductions;
-      const netPay = Math.round((basic - deductions) * 100) / 100;
+      const netPay = p.netPay !== undefined ? p.netPay : Math.max(0, Math.round((basic + bonus - deductions) * 100) / 100);
       return {
         empId: p.employeeCode || (p.employeeId ? p.employeeId.slice(0, 8).toUpperCase() : `EMP-10${idx + 1}`),
         fullEmpId: p.employeeId,
@@ -1228,9 +1416,9 @@ export class PayrollComponent implements OnInit, AfterViewInit {
         overtimeHours: 0,
         loanAdvance: 0,
         basicSalary: basic,
-        allowances: 0,
+        allowances: bonus,
         deductions,
-        grossEarnings: basic,
+        grossEarnings: basic + bonus,
         netPay,
         status: 'Processed',
         bankName: p.bankName,
@@ -1252,19 +1440,28 @@ export class PayrollComponent implements OnInit, AfterViewInit {
     const endStr = `${year}-${String(month).padStart(2, '0')}-${String(daysInMonth).padStart(2, '0')}`;
 
     forkJoin({
-      empRes: this.api.employees({ pageSize: 50 }).pipe(catchError(() => of({ items: [], total: 0 }))),
-      leavesRes: this.api.leaveRequests({ pageSize: 100 }).pipe(catchError(() => of({ items: [], total: 0 }))),
+      empRes: this.api.employees({ pageSize: 500 }).pipe(catchError(() => of({ items: [], total: 0 }))),
+      leavesRes: this.api.leaveRequests({ pageSize: 500 }).pipe(catchError(() => of({ items: [], total: 0 }))),
       typesRes: this.api.leaveTypes().pipe(catchError(() => of([]))),
       holidaysRes: this.api.holidays().pipe(catchError(() => of([]))),
       companyRes: this.api.company().pipe(catchError(() => of(null))),
     }).subscribe({
       next: ({ empRes, leavesRes, typesRes, holidaysRes, companyRes }) => {
         if (empRes?.items && empRes.items.length > 0) {
-          this.allEmployeesList.set(empRes.items);
           const wpw = companyRes?.workingDaysPerWeek ?? 5.0;
 
-          // Calculate monthly working days minus holidays
-          const holidayDates = new Set((holidaysRes || []).map((h) => h.date));
+          // Calculate monthly working days minus single or multi-day holidays
+          const holidayDates = new Set<string>();
+          for (const h of holidaysRes || []) {
+            if (!h.date) continue;
+            const endIso = h.endDate && h.endDate >= h.date ? h.endDate : h.date;
+            const cur = new Date(h.date + 'T00:00:00');
+            const last = new Date(endIso + 'T00:00:00');
+            while (cur <= last) {
+              holidayDates.add(cur.toISOString().slice(0, 10));
+              cur.setDate(cur.getDate() + 1);
+            }
+          }
           let monthlyWorkingDays = 0;
           for (let d = 1; d <= daysInMonth; d++) {
             const dt = new Date(year, month - 1, d);
@@ -1351,21 +1548,156 @@ export class PayrollComponent implements OnInit, AfterViewInit {
     });
   }
 
-  private loadDefaultDemoRows(status: 'Pending' | 'Processed'): void {
-    const demo: ComprehensivePayrollRow[] = [
-      { empId: 'EMP-001', name: 'Sarah Jenkins', department: 'Engineering', designation: 'Senior Fullstack Engineer', fullDay: 22, halfDay: 0, offDay: 8, paidLeave: 1, unpaidLeave: 0, overtimeHours: 4, loanAdvance: 0, basicSalary: 8500, allowances: 0, deductions: 0, grossEarnings: 8500, netPay: 8500, status },
-      { empId: 'EMP-002', name: 'Alex Rivera', department: 'Engineering', designation: 'DevOps Lead', fullDay: 21, halfDay: 1, offDay: 8, paidLeave: 0, unpaidLeave: 0, overtimeHours: 6, loanAdvance: 0, basicSalary: 7800, allowances: 0, deductions: 0, grossEarnings: 7800, netPay: 7800, status },
-      { empId: 'EMP-003', name: 'James Wilson', department: 'Marketing', designation: 'Growth Director', fullDay: 22, halfDay: 0, offDay: 8, paidLeave: 1, unpaidLeave: 0, overtimeHours: 0, loanAdvance: 0, basicSalary: 7200, allowances: 0, deductions: 0, grossEarnings: 7200, netPay: 7200, status },
-      { empId: 'EMP-004', name: 'Elena Rostova', department: 'Design', designation: 'Product Designer', fullDay: 20, halfDay: 0, offDay: 8, paidLeave: 2, unpaidLeave: 0, overtimeHours: 2, loanAdvance: 0, basicSalary: 6900, allowances: 0, deductions: 0, grossEarnings: 6900, netPay: 6900, status },
-      { empId: 'EMP-005', name: 'David Chen', department: 'Finance', designation: 'Senior Financial Analyst', fullDay: 22, halfDay: 0, offDay: 8, paidLeave: 0, unpaidLeave: 0, overtimeHours: 0, loanAdvance: 0, basicSalary: 7400, allowances: 0, deductions: 0, grossEarnings: 7400, netPay: 7400, status },
-      { empId: 'EMP-006', name: 'Priya Patel', department: 'HR', designation: 'People Operations Manager', fullDay: 22, halfDay: 0, offDay: 8, paidLeave: 1, unpaidLeave: 0, overtimeHours: 0, loanAdvance: 0, basicSalary: 6500, allowances: 0, deductions: 0, grossEarnings: 6500, netPay: 6500, status },
-    ];
-    this.rows.set(demo);
-    this.updateKpisFromRows(demo);
+  private loadDefaultDemoRows(_status: 'Pending' | 'Processed'): void {
+    this.rows.set([]);
+    this.updateKpisFromRows([]);
+  }
+
+  protected loadPayrollGroups(): void {
+    this.api.payrollGroups().subscribe({
+      next: (groups) => this.payrollGroups.set(groups || []),
+      error: () => { },
+    });
+  }
+
+  private loadGroupEmployees(): void {
+    this.api.employees({ pageSize: 500 }).subscribe({
+      next: (res) =>
+        this.groupEmployees.set(
+          (res?.items || []).filter((e) => e.status !== 'Terminated' && e.status !== 'Resigned')
+        ),
+      error: () => { },
+    });
+  }
+
+  protected openPayrollGroupModal(): void {
+    this.editingGroupId.set(null);
+    this.groupEmpSearch.set('');
+    this.groupSelectedEmpIds.set([]);
+    this.groupForm = {
+      name: '',
+      code: '',
+      description: '',
+      deductionPercent: 0,
+      defaultBasicSalary: 0,
+      payFrequency: 'Monthly',
+      isActive: true,
+    };
+    this.loadGroupEmployees();
+    this.showGroupModal.set(true);
+  }
+
+  protected editPayrollGroup(g: PayrollGroup): void {
+    this.editingGroupId.set(g.id);
+    this.groupEmpSearch.set('');
+    this.groupSelectedEmpIds.set([...(g.employeeIds || [])]);
+    this.groupForm = {
+      name: g.name,
+      code: g.code,
+      description: g.description ?? '',
+      deductionPercent: g.deductionPercent ?? 0,
+      defaultBasicSalary: g.defaultBasicSalary,
+      payFrequency: g.payFrequency,
+      isActive: g.isActive,
+    };
+    this.loadGroupEmployees();
+    this.showGroupModal.set(true);
+  }
+
+  protected toggleGroupEmployee(empId: string, checked: boolean): void {
+    const current = this.groupSelectedEmpIds();
+    if (checked) {
+      if (!current.includes(empId)) {
+        this.groupSelectedEmpIds.set([...current, empId]);
+      }
+    } else {
+      this.groupSelectedEmpIds.set(current.filter((id) => id !== empId));
+    }
+  }
+
+  protected savePayrollGroup(): void {
+    const name = (this.groupForm.name || '').trim();
+    const code = (this.groupForm.code || '').trim().toUpperCase();
+    const pct = Number(this.groupForm.deductionPercent ?? 0);
+    if (!name || !code) {
+      this.toast.show('Group Name and Code are required.', 'warning');
+      return;
+    }
+    if (Number.isNaN(pct) || pct < 0 || pct > 100) {
+      this.toast.show('Reduction % must be between 0 and 100.', 'warning');
+      return;
+    }
+    const payload: SavePayrollGroupRequest = {
+      name,
+      code,
+      description: this.groupForm.description?.trim() || null,
+      deductionPercent: Math.round(pct * 100) / 100,
+      defaultBasicSalary: 0,
+      payFrequency: 'Monthly',
+      isActive: this.groupForm.isActive ?? true,
+      employeeIds: this.groupSelectedEmpIds(),
+    };
+    const editId = this.editingGroupId();
+    const req$ = editId ? this.api.updatePayrollGroup(editId, payload) : this.api.createPayrollGroup(payload);
+    req$.subscribe({
+      next: () => {
+        this.toast.show(editId ? 'Payroll group updated!' : 'Payroll group added!', 'success');
+        this.showGroupModal.set(false);
+        this.loadPayrollGroups();
+        this.loadBackendPayroll();
+      },
+      error: (err) => this.toast.show(extractApiError(err, 'Failed to save payroll group'), 'danger'),
+    });
+  }
+
+  protected async deletePayrollGroup(g: PayrollGroup): Promise<void> {
+    const ok = await this.confirmDialog.confirm({
+      title: 'Delete Payroll Group',
+      message: `Are you sure you want to delete payroll group "${g.name}" (${g.code})?`,
+      confirmText: 'Delete',
+      tone: 'danger',
+    });
+    if (!ok) return;
+    this.api.deletePayrollGroup(g.id).subscribe({
+      next: () => {
+        this.toast.show('Payroll group deleted.', 'success');
+        this.loadPayrollGroups();
+      },
+      error: (err) => this.toast.show(extractApiError(err, 'Could not delete payroll group.'), 'danger'),
+    });
+  }
+
+  protected exportHistoryCsv(): void {
+    const list = this.filteredHistoryRuns();
+    if (list.length === 0) {
+      this.toast.show('No finalized payroll runs to export.', 'warning');
+      return;
+    }
+    const headers = ['Pay Period', 'Pay Date', 'Employees', 'Gross Payroll', 'Total Deductions', 'Net Payable', 'Status'];
+    const rows = list.map((r) =>
+      [
+        `"${this.formatRunMonth(r)}"`,
+        r.payDate,
+        r.employeeCount,
+        r.totalGross,
+        r.totalDeductions,
+        r.totalNet,
+        r.status,
+      ].join(',')
+    );
+    const csv = [headers.join(','), ...rows].join('\n');
+    const blob = new Blob([csv], { type: 'text/csv' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `Payroll_History_${this.historyYearFilter()}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+    this.toast.show('Payroll history exported to CSV.', 'success');
   }
 
   private updateKpisFromRows(rows: ComprehensivePayrollRow[]): void {
-    const gross = rows.reduce((s, r) => s + r.basicSalary, 0);
+    const gross = rows.reduce((s, r) => s + r.grossEarnings, 0);
     const deductions = rows.reduce((s, r) => s + r.deductions, 0);
     const net = rows.reduce((s, r) => s + r.netPay, 0);
     const sym = this.currencySymbol();
@@ -1382,73 +1714,118 @@ export class PayrollComponent implements OnInit, AfterViewInit {
   }
 
   protected openRunModal(): void {
-    this.loadPayrollGroups();
+    const curSel = this.selectedMonth();
+    const now = new Date();
+    const curMonthStart = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+    this.runForm.month = curSel && curSel < curMonthStart ? curSel : previousMonthIso();
     this.showRunModal.set(true);
+    this.loadRunPreview();
+  }
+
+  protected loadRunPreview(): void {
+    const [yearStr, monthStr] = this.runForm.month.split('-');
+    const year = parseInt(yearStr, 10) || new Date().getFullYear();
+    const month = parseInt(monthStr, 10) || (new Date().getMonth() + 1);
+
+    this.isLoadingPreview.set(true);
     this.checkPreflight();
-  }
 
-  protected loadPayrollGroups(): void {
-    this.api.payrollGroups().subscribe({
-      next: (groups) => this.payrollGroups.set(groups || []),
-      error: () => { },
+    this.api.payrollRunPreview(month, year, 0).subscribe({
+      next: (res) => {
+        this.isLoadingPreview.set(false);
+        this.previewData.set(res);
+        this.previewRows.set((res.rows || []).map((r) => ({ ...r })));
+      },
+      error: (err) => {
+        this.isLoadingPreview.set(false);
+        this.previewData.set(null);
+        this.previewRows.set([]);
+        this.toast.show(extractApiError(err, 'Failed to load payroll preview'), 'danger');
+      },
     });
   }
 
-  protected openGroupModal(g?: PayrollGroupDto): void {
-    this.editingGroupId.set(g?.id ?? null);
-    this.groupForm = {
-      name: g?.name ?? '',
-      payFrequency: g?.payFrequency ?? 'Monthly',
-      description: g?.description ?? '',
-      isActive: g?.isActive ?? true,
-      employeeIds: g?.employeeIds ? [...g.employeeIds] : [],
-    };
-    this.showGroupModal.set(true);
-  }
-
-  protected toggleGroupEmployee(empId: string): void {
-    const idx = this.groupForm.employeeIds.indexOf(empId);
-    if (idx >= 0) {
-      this.groupForm.employeeIds = this.groupForm.employeeIds.filter((id) => id !== empId);
-    } else {
-      this.groupForm.employeeIds = [...this.groupForm.employeeIds, empId];
+  protected blockInvalidPercentKey(event: KeyboardEvent): void {
+    if (['-', '+', 'e', 'E'].includes(event.key)) {
+      event.preventDefault();
     }
   }
 
-  protected saveGroup(): void {
-    const name = (this.groupForm.name || '').trim();
-    if (!name) {
-      this.toast.show('Please enter a payroll group name.', 'danger');
-      return;
+  private normalizePercentInput(input: HTMLInputElement, normalizeEmpty: boolean): number {
+    const raw = input.value.trim();
+    if (raw === '') {
+      if (normalizeEmpty) input.value = '0';
+      return 0;
     }
-    const payload = {
-      name,
-      payFrequency: this.groupForm.payFrequency || 'Monthly',
-      description: this.groupForm.description?.trim() || null,
-      isActive: this.groupForm.isActive,
-      employeeIds: this.groupForm.employeeIds,
-    };
-    const editId = this.editingGroupId();
-    const req$ = editId ? this.api.updatePayrollGroup(editId, payload) : this.api.createPayrollGroup(payload);
-    req$.subscribe({
-      next: () => {
-        this.toast.show(editId ? 'Payroll group updated.' : 'Payroll group created.', 'success');
-        this.showGroupModal.set(false);
-        this.loadPayrollGroups();
-      },
-      error: (err) => this.toast.show(err?.error?.detail ?? err?.error?.title ?? 'Failed to save payroll group.', 'danger'),
-    });
+    const parsed = Number(raw);
+    if (Number.isNaN(parsed) || parsed < 0) {
+      input.value = '0';
+      this.toast.show('Reduction % must be between 0 and 100.', 'warning');
+      return 0;
+    }
+    if (parsed > 100) {
+      input.value = '100';
+      this.toast.show('Reduction % must be between 0 and 100.', 'warning');
+      return 100;
+    }
+    const rounded = Math.round(parsed * 100) / 100;
+    if (normalizeEmpty) {
+      input.value = String(rounded);
+    }
+    return rounded;
   }
 
-  protected deleteGroup(g: PayrollGroupDto): void {
-    if (!confirm(`Delete payroll group "${g.name}"?`)) return;
-    this.api.deletePayrollGroup(g.id).subscribe({
-      next: () => {
-        this.toast.show('Payroll group deleted.', 'success');
-        this.loadPayrollGroups();
-      },
-      error: () => this.toast.show('Failed to delete payroll group.', 'danger'),
-    });
+  protected onGroupReductionInput(event: Event): void {
+    const input = event.target as HTMLInputElement;
+    this.groupForm.deductionPercent = this.normalizePercentInput(input, false);
+  }
+
+  protected onGroupReductionBlur(event: Event): void {
+    const input = event.target as HTMLInputElement;
+    this.groupForm.deductionPercent = this.normalizePercentInput(input, true);
+  }
+
+  protected onPreviewReductionInput(empId: string, event: Event): void {
+    const input = event.target as HTMLInputElement;
+    const val = this.normalizePercentInput(input, false);
+    this.updatePreviewRow(empId, 'reductionPercent', val);
+  }
+
+  protected onPreviewReductionBlur(empId: string, event: Event): void {
+    const input = event.target as HTMLInputElement;
+    const val = this.normalizePercentInput(input, true);
+    this.updatePreviewRow(empId, 'reductionPercent', val);
+  }
+
+  protected updatePreviewRow(
+    empId: string,
+    field: 'basicSalary' | 'reductionPercent' | 'bonus' | 'extraDeductions',
+    rawVal: unknown
+  ): void {
+    let val = Number(rawVal);
+    if (Number.isNaN(val) || val < 0) val = 0;
+    if (field === 'reductionPercent' && val > 100) val = 100;
+
+    this.previewRows.update((rows) =>
+      rows.map((r) => {
+        if (r.employeeId !== empId) return r;
+        const updated = { ...r, [field]: val };
+        const workingDays = updated.workingDays > 0 ? updated.workingDays : 22;
+        const dailyRate = updated.basicSalary / workingDays;
+        const unpaidDeduction = Math.round(updated.unpaidLeaveDays * dailyRate * 100) / 100;
+        const afterUnpaid = Math.max(0, updated.basicSalary - unpaidDeduction);
+        const groupReductionAmount = Math.round(afterUnpaid * (updated.reductionPercent / 100) * 100) / 100;
+        const totalDeductions = Math.round((unpaidDeduction + groupReductionAmount + updated.extraDeductions) * 100) / 100;
+        const netSalary = Math.max(0, Math.round((updated.basicSalary + updated.bonus - totalDeductions) * 100) / 100);
+        return {
+          ...updated,
+          unpaidDeduction,
+          groupReductionAmount,
+          totalDeductions,
+          netSalary,
+        };
+      })
+    );
   }
 
   protected checkPreflight(): void {
@@ -1579,11 +1956,16 @@ export class PayrollComponent implements OnInit, AfterViewInit {
 
     const pdfSym = this.currencyService.currencyPdfSymbol();
 
-    // Row 1
+    // Row 1 & Bonus row in PDF
     doc.text('Basic Salary', 18, y);
     doc.text(`${pdfSym}${r.basicSalary.toLocaleString()}.00`, 101, y, { align: 'right' });
-    doc.text('Unpaid Leave (LOP) Deduction', 109, y);
+    doc.text('Total Deductions', 109, y);
     doc.text(`${pdfSym}${r.deductions.toLocaleString()}.00`, 192, y, { align: 'right' });
+    if ((r.allowances || 0) > 0) {
+      y += 6;
+      doc.text('Bonus / Incentives', 18, y);
+      doc.text(`${pdfSym}${r.allowances.toLocaleString()}.00`, 101, y, { align: 'right' });
+    }
 
     // Totals Box
     y += 14;
@@ -1630,6 +2012,12 @@ export class PayrollComponent implements OnInit, AfterViewInit {
   }
 
   protected executeRunPayroll(): void {
+    const pv = this.previewData();
+    if (pv && !pv.canRun) {
+      this.toast.show(pv.blockReason || 'Payroll cannot be finalized for this period yet.', 'danger');
+      return;
+    }
+
     if (this.preflightResult() && (this.preflightResult()!.missingBankDetailsCount || 0) > 0) {
       this.toast.show(
         `Cannot run payroll: Compulsory bank details (Bank A/c No. & IFSC Code) are missing for: ${this.preflightResult()!.missingBankEmployeeNames?.join(', ')}. Please fill them first.`,
@@ -1646,6 +2034,11 @@ export class PayrollComponent implements OnInit, AfterViewInit {
       return;
     }
 
+    if (this.previewRows().some((r) => Number(r.reductionPercent) < 0 || Number(r.reductionPercent) > 100)) {
+      this.toast.show('Reduction % must be between 0 and 100.', 'warning');
+      return;
+    }
+
     this.runningPayroll.set(true);
     const [yearStr, monthStr] = this.runForm.month.split('-');
     const year = parseInt(yearStr, 10) || new Date().getFullYear();
@@ -1659,19 +2052,27 @@ export class PayrollComponent implements OnInit, AfterViewInit {
     };
     const paymentMethod = modeMap[this.runForm.method.toLowerCase()] || 'Wps';
 
+    const overrides = this.previewRows().map((row) => ({
+      employeeId: row.employeeId,
+      basicSalary: Number(row.basicSalary) || 0,
+      reductionPercent: Math.min(100, Math.max(0, Number(row.reductionPercent) || 0)),
+      bonus: Number(row.bonus) || 0,
+      extraDeductions: Number(row.extraDeductions) || 0,
+    }));
+
     this.api.runPayroll({
       month,
       year,
-      payDate: this.runForm.payDate,
       paymentMethod,
-      reductionPercent: Number(this.runForm.reductionPercent) || 0,
-      payrollGroupId: this.runForm.payrollGroupId || null,
+      reductionPercent: 0,
+      overrides,
     }).subscribe({
       next: (run) => {
         this.runningPayroll.set(false);
         this.showRunModal.set(false);
         this.selectedMonth.set(this.runForm.month);
-        this.toast.show(`Payroll for ${this.runForm.month} processed successfully!`, 'success');
+        this.toast.show(`Payroll for ${this.runForm.month} finalized successfully! Payslips & notifications dispatched.`, 'success');
+        this.notifState.refresh();
 
         this.api.payslipsForRun(run.id).subscribe({
           next: (slips) => {
@@ -1687,19 +2088,12 @@ export class PayrollComponent implements OnInit, AfterViewInit {
       },
       error: (err) => {
         this.runningPayroll.set(false);
-        this.showRunModal.set(false);
-        this.selectedMonth.set(this.runForm.month);
-
         if (err?.status === 409) {
-          this.toast.show(`Payroll for ${this.runForm.month} was already recorded in database.`, 'info');
+          this.showRunModal.set(false);
+          this.toast.show(`Payroll for ${this.runForm.month} was already finalized in database.`, 'info');
           this.loadBackendPayroll();
         } else {
-          const errObj = err?.error;
-          let msg = 'Failed to execute payroll.';
-          if (errObj?.detail) msg = errObj.detail;
-          else if (errObj?.message) msg = errObj.message;
-          else if (errObj?.title) msg = errObj.title;
-          this.toast.show(msg, 'danger');
+          this.toast.show(extractApiError(err, 'Failed to finalize payroll.'), 'danger');
         }
         this.loadPayrollRuns();
       },
@@ -1726,6 +2120,7 @@ export class PayrollComponent implements OnInit, AfterViewInit {
       'Paid Leave',
       'Unpaid Leave',
       'Basic Salary',
+      'Bonus',
       'Deductions',
       'Net Pay',
       'Status',
@@ -1741,6 +2136,7 @@ export class PayrollComponent implements OnInit, AfterViewInit {
         r.paidLeave,
         r.unpaidLeave,
         r.basicSalary,
+        r.allowances,
         r.deductions,
         r.netPay,
         r.status,
@@ -1756,4 +2152,11 @@ export class PayrollComponent implements OnInit, AfterViewInit {
     URL.revokeObjectURL(url);
     this.toast.show('Payroll Register exported to CSV');
   }
+}
+
+function previousMonthIso(): string {
+  const d = new Date();
+  d.setDate(1);
+  d.setMonth(d.getMonth() - 1);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
 }

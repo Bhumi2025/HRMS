@@ -10,6 +10,7 @@ import { SelectComponent, SelectOption } from '../../shared/select.component';
 import { KeyGroupSelectComponent } from '../../shared/key-select.component';
 import { SessionService } from '../../core/services/session.service';
 import { KeyGroupCacheService } from '../../core/services/key-group-cache.service';
+import { ACCEPT_IMG_TYPES, validateImageFile } from '../../core/utils/file-validator';
 
 /**
  * My Profile (employee) — ported from pages/emp-profile.html. The original's
@@ -25,6 +26,7 @@ import { KeyGroupCacheService } from '../../core/services/key-group-cache.servic
     >
       <div style="display: flex; align-items: center; gap: 16px; flex-wrap: wrap">
         <div style="position: relative">
+          <input #avatarInput type="file" [accept]="acceptImgTypes" (change)="onAvatarSelected($event)" style="display: none" />
           <div
             style="width: 72px; height: 72px; border-radius: 50%; background: var(--p); color: #fff; display: flex; align-items: center; justify-content: center; font-size: 1.5rem; font-weight: 800; border: 3px solid var(--surface); box-shadow: 0 4px 16px rgba(37,99,235,.2); overflow: hidden"
           >
@@ -33,6 +35,16 @@ import { KeyGroupCacheService } from '../../core/services/key-group-cache.servic
             } @else {
               {{ initials() }}
             }
+          </div>
+          <div
+            (click)="avatarInput.click()"
+            title="Upload photo"
+            style="position: absolute; bottom: 2px; right: -4px; width: 22px; height: 22px; border-radius: 50%; background: var(--p); display: flex; align-items: center; justify-content: center; cursor: pointer; border: 2px solid var(--surface); box-shadow: 0 2px 6px rgba(37,99,235,.35)"
+          >
+            <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
+              <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" />
+            </svg>
           </div>
         </div>
         <div>
@@ -233,16 +245,8 @@ import { KeyGroupCacheService } from '../../core/services/key-group-cache.servic
               <input class="form-control" [value]="bank().accountNo" (input)="patchBank('accountNo', $any($event.target).value)" />
             </div>
             <div class="form-group">
-              <label class="form-label">IBAN</label>
-              <input class="form-control" [value]="bank().iban" (input)="patchBank('iban', $any($event.target).value)" />
-            </div>
-            <div class="form-group">
               <label class="form-label">IFSC Code</label>
               <input class="form-control" [value]="bank().ifsc" (input)="patchBank('ifsc', $any($event.target).value)" />
-            </div>
-            <div class="form-group">
-              <label class="form-label">Swift Code</label>
-              <input class="form-control" [value]="bank().swift" (input)="patchBank('swift', $any($event.target).value)" />
             </div>
             <div class="form-group">
               <label class="form-label">Currency</label>
@@ -251,10 +255,6 @@ import { KeyGroupCacheService } from '../../core/services/key-group-cache.servic
             <div class="form-group">
               <label class="form-label">Payment Mode</label>
               <app-key-select groupCode="PAYMENT_MODE" [value]="bank().paymentMode" (valueChange)="patchBank('paymentMode', $event)" width="100%" />
-            </div>
-            <div class="form-group">
-              <label class="form-label">WPS ID</label>
-              <input class="form-control" [value]="bank().wpsId" (input)="patchBank('wpsId', $any($event.target).value)" />
             </div>
           </div>
         </div>
@@ -364,7 +364,7 @@ import { KeyGroupCacheService } from '../../core/services/key-group-cache.servic
         width: 100%;
         padding-left: 36px !important;
         padding-right: 38px !important;
-        background: #f8fafc;
+        background: var(--surface-2);
         border: 1px solid var(--border);
         border-radius: 12px;
         font-size: 14px;
@@ -372,9 +372,9 @@ import { KeyGroupCacheService } from '../../core/services/key-group-cache.servic
         transition: var(--t);
       }
       .profile-pwd-input:focus {
-        background: #fff;
-        border-color: #2563eb;
-        box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.12);
+        background: var(--surface);
+        border-color: var(--p);
+        box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.14);
       }
       .profile-pwd-toggle {
         position: absolute;
@@ -446,6 +446,56 @@ export class EmpProfileComponent implements OnInit {
     const l = p.lastName || this.detail()?.lastName || '';
     const initials = `${f.slice(0, 1)}${l.slice(0, 1)}`.toUpperCase();
     return initials || 'EP';
+  }
+
+  protected readonly acceptImgTypes = ACCEPT_IMG_TYPES;
+
+  protected onAvatarSelected(event: Event): void {
+    const input = event.target as HTMLInputElement;
+    if (input.files && input.files[0]) {
+      const file = input.files[0];
+      const check = validateImageFile(file);
+      if (!check.valid) {
+        this.toast.show(check.error || 'Invalid image file.', 'danger');
+        input.value = '';
+        return;
+      }
+
+      // First upload file to persistent server storage
+      this.api.uploadFile(file).subscribe({
+        next: (res) => {
+          const photoUrl = res.url || res.cloudinaryUrl || '';
+          if (photoUrl) {
+            this.avatarUrl.set(photoUrl);
+            this.api.updateMyPhoto(photoUrl).subscribe({
+              next: () => {
+                this.toast.show('Profile photo saved successfully!', 'success');
+              },
+              error: () => {
+                this.toast.show('Photo uploaded, but could not update profile.', 'danger');
+              },
+            });
+          }
+        },
+        error: () => {
+          // Fallback to Base64 data URL
+          const reader = new FileReader();
+          reader.onload = (e) => {
+            const dataUrl = e.target?.result as string;
+            this.avatarUrl.set(dataUrl);
+            this.api.updateMyPhoto(dataUrl).subscribe({
+              next: () => {
+                this.toast.show('Profile photo saved successfully!', 'success');
+              },
+              error: () => {
+                this.toast.show('Could not save profile photo to server.', 'danger');
+              },
+            });
+          };
+          reader.readAsDataURL(file);
+        },
+      });
+    }
   }
 
   ngOnInit(): void {
@@ -535,12 +585,9 @@ export class EmpProfileComponent implements OnInit {
           bankName: employee.bankName || 'Emirates NBD',
           accountName: employee.accountName || employee.fullName || '',
           accountNo: employee.accountNumber ?? '',
-          iban: employee.iban ?? '',
           ifsc: employee.ifscCode ?? '',
-          swift: employee.swiftCode ?? '',
           currency: employee.currency || 'AED',
           paymentMode: employee.paymentMode || 'Bank Transfer',
-          wpsId: employee.wpsId ?? '',
         });
       },
       error: () => {
@@ -645,11 +692,8 @@ export class EmpProfileComponent implements OnInit {
         bankName: bank.bankName || detail.bankName || 'Emirates NBD',
         accountName: bank.accountName || detail.accountName || `${firstName} ${lastName}`.trim() || detail.fullName,
         accountNumber: bank.accountNo || detail.accountNumber,
-        iban: bank.iban || detail.iban,
-        ifscCode: bank.ifsc || detail.ifscCode,
-        swiftCode: bank.swift || detail.swiftCode,
+        ifscCode: bank.ifsc.trim(),
         paymentMode: normalizePaymentMode(bank.paymentMode || detail.paymentMode),
-        wpsId: bank.wpsId || detail.wpsId,
         passportNumber: identity.passportNo || detail.passportNumber,
         passportExpiry: this.toIso(identity.passportExp) ?? (detail.passportExpiry ? this.toIso(detail.passportExpiry) : null),
         visaNumber: identity.visaNo || detail.visaNumber,
@@ -745,12 +789,9 @@ export class EmpProfileComponent implements OnInit {
     bankName: 'Emirates NBD',
     accountName: '',
     accountNo: '',
-    iban: '',
     ifsc: '',
-    swift: '',
     currency: 'INR',
     paymentMode: 'Bank Transfer',
-    wpsId: '',
   });
 
   protected readonly grossMonthlySalary = computed<string>(() => {
@@ -836,7 +877,7 @@ export class EmpProfileComponent implements OnInit {
     this.identity.update((i) => ({ ...i, [key]: value }));
   }
 
-  protected patchBank(key: 'bankName' | 'accountName' | 'accountNo' | 'iban' | 'ifsc' | 'swift' | 'currency' | 'paymentMode' | 'wpsId', value: string): void {
+  protected patchBank(key: 'bankName' | 'accountName' | 'accountNo' | 'ifsc' | 'currency' | 'paymentMode', value: string): void {
     this.bank.update((b) => ({ ...b, [key]: value }));
   }
 }

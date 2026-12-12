@@ -239,18 +239,18 @@ const tile = (
         line-height: 1;
         pointer-events: none;
       }
-      .ic-blue { background: #e8f0fe; color: #2563eb; }
-      .ic-indigo { background: #ede9fe; color: #6366f1; }
-      .ic-green { background: #dcfce7; color: #16a34a; }
-      .ic-red { background: #fee2e2; color: #dc2626; }
-      .ic-teal { background: #ccfbf1; color: #0d9488; }
-      .ic-orange { background: #ffedd5; color: #ea580c; }
-      .ic-purple { background: #f3e8ff; color: #9333ea; }
-      .ic-amber { background: #fef3c7; color: #d97706; }
-      .ic-pink { background: #fce7f3; color: #db2777; }
-      .ic-cyan { background: #cffafe; color: #0891b2; }
-      .ic-lime { background: #ecfccb; color: #65a30d; }
-      .ic-rose { background: #ffe4e6; color: #e11d48; }
+      .ic-blue { background: var(--info-soft); color: var(--p); }
+      .ic-indigo { background: rgba(99, 102, 241, 0.14); color: #6366f1; }
+      .ic-green { background: var(--success-soft); color: var(--success); }
+      .ic-red { background: var(--danger-soft); color: var(--danger); }
+      .ic-teal { background: rgba(20, 184, 166, 0.14); color: #14b8a6; }
+      .ic-orange { background: rgba(249, 115, 22, 0.14); color: #f97316; }
+      .ic-purple { background: rgba(168, 85, 247, 0.14); color: #a855f7; }
+      .ic-amber { background: var(--warning-soft); color: var(--warning); }
+      .ic-pink { background: rgba(236, 72, 153, 0.14); color: #ec4899; }
+      .ic-cyan { background: rgba(6, 182, 212, 0.14); color: #06b6d4; }
+      .ic-lime { background: rgba(132, 204, 22, 0.14); color: #84cc16; }
+      .ic-rose { background: rgba(244, 63, 94, 0.14); color: #f43f5e; }
       .sc-banner {
         background: linear-gradient(135deg, #1e3a8a 0%, #2563eb 60%, #3b82f6 100%);
         border-radius: 12px;

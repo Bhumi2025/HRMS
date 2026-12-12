@@ -1,6 +1,8 @@
 import { Injectable, NgZone, computed, inject, signal } from '@angular/core';
 import { ApiService } from '../api/api.service';
 import { EmployeePunch } from '../api/api.models';
+import { ToastService } from './toast.service';
+import { extractApiError } from '../utils/validation.util';
 
 export function safeParseDate(val: any): Date {
   if (!val) return new Date();
@@ -57,6 +59,7 @@ export interface PunchTimelineItem {
 export class PunchService {
   private readonly api = inject(ApiService);
   private readonly zone = inject(NgZone);
+  private readonly toast = inject(ToastService);
 
   private readonly _state = signal<PunchState>('idle');
   private readonly _onBreak = signal(false);
@@ -483,9 +486,11 @@ export class PunchService {
       next: (p) => {
         this.todayPunches.update((list) => [p, ...list.filter(x => x.id !== p.id)]);
         this.loadTodayPunches();
+        this.toast.show('Clocked in successfully!', 'success');
       },
-      error: () => {
+      error: (err) => {
         this.loadTodayPunches();
+        this.toast.show(extractApiError(err, 'Could not clock in.'), 'danger');
       }
     });
   }
@@ -500,9 +505,11 @@ export class PunchService {
       next: (p) => {
         this.todayPunches.update((list) => [p, ...list.filter(x => x.id !== p.id)]);
         this.loadTodayPunches();
+        this.toast.show('Clocked out successfully!', 'success');
       },
-      error: () => {
+      error: (err) => {
         this.loadTodayPunches();
+        this.toast.show(extractApiError(err, 'Could not clock out.'), 'danger');
       }
     });
   }
@@ -518,8 +525,9 @@ export class PunchService {
         this.todayPunches.update((list) => [p, ...list.filter(x => x.id !== p.id)]);
         this.loadTodayPunches();
       },
-      error: () => {
+      error: (err) => {
         this.loadTodayPunches();
+        this.toast.show(extractApiError(err, 'Could not start break.'), 'danger');
       }
     });
   }
@@ -535,8 +543,9 @@ export class PunchService {
         this.todayPunches.update((list) => [p, ...list.filter(x => x.id !== p.id)]);
         this.loadTodayPunches();
       },
-      error: () => {
+      error: (err) => {
         this.loadTodayPunches();
+        this.toast.show(extractApiError(err, 'Could not end break.'), 'danger');
       }
     });
   }

@@ -41,9 +41,13 @@ public interface IReportService
 {
     Task<IReadOnlyList<PayrollReportRowDto>> PayrollAsync(CancellationToken ct = default);
 
-    Task<IReadOnlyList<AttendanceReportRowDto>> AttendanceAsync(int? year, int? month, CancellationToken ct = default);
+    Task<IReadOnlyList<AttendanceReportRowDto>> AttendanceAsync(int? year, int? month, CancellationToken ct = default, Guid? employeeId = null);
 
-    Task<IReadOnlyList<LeaveReportRowDto>> LeaveAsync(CancellationToken ct = default);
+    Task<IReadOnlyList<LeaveReportRowDto>> LeaveAsync(CancellationToken ct = default, int? year = null, Guid? employeeId = null);
 
     Task<IReadOnlyList<OvertimeReportRowDto>> OvertimeAsync(CancellationToken ct = default);
+
+    Task<IReadOnlyList<DailyPunchReportRowDto>> DailyPunchesAsync(DateOnly? date, Guid? employeeId = null, CancellationToken ct = default);
+
+    Task<IReadOnlyList<MusterReportRowDto>> MusterSummaryAsync(int? year, int? month, Guid? employeeId = null, CancellationToken ct = default);
 }

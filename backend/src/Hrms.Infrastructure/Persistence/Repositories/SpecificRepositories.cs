@@ -21,8 +21,9 @@ public sealed class UserRepository : Repository<User>, IUserRepository
 
     public async Task<bool> EmailExistsAsync(string email, CancellationToken ct = default)
     {
-        var normalized = email.Trim().ToUpperInvariant();
-        return await Set.AnyAsync(u => u.NormalizedEmail == normalized, ct);
+        var lower = email.Trim().ToLowerInvariant();
+        var normalized = lower.ToUpperInvariant();
+        return await Set.AnyAsync(u => u.NormalizedEmail == normalized || u.Email.ToLower() == lower, ct);
     }
 }
 
@@ -36,6 +37,7 @@ public sealed class EmployeeRepository : Repository<Employee>, IEmployeeReposito
             .Include(e => e.Designation)
             .Include(e => e.Branch)
             .Include(e => e.Shift)
+            .Include(e => e.PayrollGroup)
             .Include(e => e.ReportingManager)
             .FirstOrDefaultAsync(e => e.Id == id, ct);
 
@@ -59,6 +61,7 @@ public sealed class EmployeeRepository : Repository<Employee>, IEmployeeReposito
         var query = Set.AsNoTracking()
             .Include(e => e.Department)
             .Include(e => e.Designation)
+            .Include(e => e.PayrollGroup)
             .AsQueryable();
 
         if (!string.IsNullOrWhiteSpace(search))
@@ -95,6 +98,8 @@ public sealed class EmployeeRepository : Repository<Employee>, IEmployeeReposito
     public async Task<IReadOnlyList<Employee>> ListWithDepartmentAsync(CancellationToken ct = default) =>
         await Set.AsNoTracking()
             .Include(e => e.Department)
+            .Include(e => e.Designation)
+            .Include(e => e.PayrollGroup)
             .Include(e => e.Banks)
             .OrderBy(e => e.EmployeeCode)
             .ToListAsync(ct);
@@ -144,7 +149,8 @@ public sealed class LeaveRequestRepository : Repository<LeaveRequest>, ILeaveReq
         var total = await query.CountAsync(ct);
 
         var items = await query
-            .OrderByDescending(l => l.SubmittedAtUtc)
+            .OrderBy(l => l.Status == LeaveStatus.Pending ? 0 : 1)
+            .ThenByDescending(l => l.SubmittedAtUtc)
             .Skip((page - 1) * pageSize)
             .Take(pageSize)
             .ToListAsync(ct);

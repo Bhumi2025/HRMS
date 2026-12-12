@@ -5,13 +5,14 @@ import Chart from 'chart.js/auto';
 import { ApiService } from '../../core/api/api.service';
 import { EmployeeDashboard } from '../../core/api/api.models';
 import { PunchService } from '../../core/services/punch.service';
+import { ThemeService } from '../../core/services/theme.service';
 import { UiService } from '../../core/services/ui.service';
 
 interface Holiday {
   mon: string;
   day: string;
   name: string;
-  type: string;
+  dayLabel: string;
 }
 
 interface LeaveBalance {
@@ -19,6 +20,8 @@ interface LeaveBalance {
   n: string;
   total: number;
   c: string;
+  isUnlimited: boolean;
+  exhausted: boolean;
 }
 
 interface Announcement {
@@ -38,6 +41,7 @@ interface Announcement {
 })
 export class EmpDashboardComponent implements OnInit, AfterViewInit, OnDestroy {
   private readonly api = inject(ApiService);
+  private readonly theme = inject(ThemeService);
   protected readonly punchService = inject(PunchService);
   protected readonly ui = inject(UiService);
 
@@ -118,29 +122,59 @@ export class EmpDashboardComponent implements OnInit, AfterViewInit, OnDestroy {
         this.hoursChart.update('none');
       }
     });
+
+    effect(() => {
+      const dark = this.theme.mode() === 'dark';
+      const gridColor = dark ? 'rgba(148, 163, 184, 0.14)' : 'rgba(15, 23, 42, 0.06)';
+      const tickColor = dark ? '#94a3b8' : '#64748b';
+      const pointBorder = dark ? '#111827' : '#ffffff';
+
+      if (this.attChart) {
+        const scales = this.attChart.options.scales as any;
+        if (scales?.x?.ticks) scales.x.ticks.color = tickColor;
+        if (scales?.y?.ticks) scales.y.ticks.color = tickColor;
+        if (scales?.y?.grid) scales.y.grid.color = gridColor;
+        this.attChart.update('none');
+      }
+      if (this.hoursChart) {
+        const scales = this.hoursChart.options.scales as any;
+        if (scales?.x?.ticks) scales.x.ticks.color = tickColor;
+        if (scales?.y?.ticks) scales.y.ticks.color = tickColor;
+        if (scales?.y?.grid) scales.y.grid.color = gridColor;
+        (this.hoursChart.data.datasets[0] as any).pointBorderColor = pointBorder;
+        this.hoursChart.update('none');
+      }
+    });
   }
 
   protected readonly totalLeaveBalance = computed(() => {
     const list = this.dashboard()?.leaveBalances ?? [];
-    return list.reduce((sum, l) => sum + (l.balance || 0), 0);
+    return list
+      .filter((l) => !l.isUnlimited && l.isPaid !== false && !l.type.toLowerCase().includes('unpaid'))
+      .reduce((sum, l) => sum + (l.balance || 0), 0);
   });
 
   protected readonly holidays = computed<Holiday[]>(() =>
     (this.dashboard()?.upcomingHolidays ?? []).map((h) => ({
-      mon: new Date(h.date).toLocaleDateString('en-US', { month: 'short' }),
+      mon: new Date(h.date + 'T00:00:00').toLocaleDateString('en-US', { month: 'short' }),
       day: h.date ? String(Number(h.date.slice(8, 10))) : '',
       name: h.name,
-      type: h.type,
+      dayLabel: h.dayLabel || new Date(h.date + 'T00:00:00').toLocaleDateString('en-US', { weekday: 'long' }),
     })),
   );
 
   protected readonly leaveBalances = computed<LeaveBalance[]>(() =>
-    (this.dashboard()?.leaveBalances ?? []).map((l) => ({
-      t: l.type,
-      n: String(l.balance),
-      total: l.total,
-      c: l.color,
-    })),
+    (this.dashboard()?.leaveBalances ?? []).map((l) => {
+      const isUnlimited = !!l.isUnlimited || l.isPaid === false || l.type.toLowerCase().includes('unpaid');
+      return {
+        t: l.type,
+        n: isUnlimited ? 'Unlimited' : String(l.balance),
+        total: l.total,
+        c: l.color,
+        isUnlimited,
+        exhausted: !isUnlimited && (l.balance || 0) <= 0,
+      };
+    }),
   );
 
   protected readonly recentLeave = computed(() =>
@@ -391,17 +425,17 @@ export class EmpDashboardComponent implements OnInit, AfterViewInit, OnDestroy {
           x: {
             stacked: true,
             grid: { display: false },
-            ticks: { font: { size: 11, weight: '600' }, color: '#64748b' },
+            ticks: { font: { size: 11, weight: '600' }, color: this.theme.isDark() ? '#94a3b8' : '#64748b' },
           },
           y: {
             stacked: true,
             min: 0,
             max: 1,
-            grid: { color: 'rgba(0,0,0,.04)' },
+            grid: { color: this.theme.isDark() ? 'rgba(148, 163, 184, 0.14)' : 'rgba(15, 23, 42, 0.06)' },
             ticks: {
               stepSize: 1,
               font: { size: 10, weight: '600' },
-              color: '#94a3b8',
+              color: this.theme.isDark() ? '#94a3b8' : '#64748b',
               callback: (val) => (val === 1 ? '1d' : '0'),
             },
           },
@@ -448,7 +482,7 @@ export class EmpDashboardComponent implements OnInit, AfterViewInit, OnDestroy {
             pointRadius: 4,
             pointHoverRadius: 6,
             pointBackgroundColor: '#8b5cf6',
-            pointBorderColor: '#ffffff',
+            pointBorderColor: this.theme.isDark() ? '#111827' : '#ffffff',
             pointBorderWidth: 2,
             fill: true,
             tension: 0.35,
@@ -476,17 +510,17 @@ export class EmpDashboardComponent implements OnInit, AfterViewInit, OnDestroy {
           y: {
             min: 0,
             suggestedMax: 8,
-            grid: { color: 'rgba(0,0,0,.04)' },
+            grid: { color: this.theme.isDark() ? 'rgba(148, 163, 184, 0.14)' : 'rgba(15, 23, 42, 0.06)' },
             ticks: {
               font: { size: 10, weight: '600' },
-              color: '#94a3b8',
+              color: this.theme.isDark() ? '#94a3b8' : '#64748b',
               stepSize: 2,
               callback: (v) => `${v}h`,
             },
           },
           x: {
             grid: { display: false },
-            ticks: { font: { size: 11, weight: '600' }, color: '#64748b' },
+            ticks: { font: { size: 11, weight: '600' }, color: this.theme.isDark() ? '#94a3b8' : '#64748b' },
           },
         },
       },

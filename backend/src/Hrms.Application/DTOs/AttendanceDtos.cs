@@ -23,14 +23,16 @@ public sealed record RegularizationDto(
     string InTime,
     string OutTime,
     string Status,
-    string SubmittedLabel);
+    string SubmittedLabel,
+    string? DayType = null);
 
 public sealed record CreateRegularizationRequest(
     Guid? EmployeeId,
     DateOnly Date,
     TimeOnly InTime,
     TimeOnly OutTime,
-    [Required, MaxLength(500)] string Reason);
+    [Required, MaxLength(500)] string Reason,
+    string? DayType = null);
 
 public sealed record AttendanceSummaryDto(int Present, int Absent, int Late, int OnLeave);
 
@@ -42,7 +44,12 @@ public sealed record MonthlyMusterDayDto(
     decimal WorkHours,
     string Status,
     int BreakMinutes = 0,
-    IReadOnlyList<EmployeePunchDto>? Punches = null);
+    IReadOnlyList<EmployeePunchDto>? Punches = null,
+    bool IsWeekOff = false,
+    string? ShiftName = null,
+    string? LocationName = null);
+
+public sealed record RegularizationDecisionRequest(string? Note = null);
 
 public sealed record EmployeePunchDto(
     Guid Id,
@@ -87,7 +94,9 @@ public sealed record CreatePunchRequest(
     Guid? EmployeeId,
     string PunchType,
     string? Note,
-    string? Device);
+    string? Device,
+    DateOnly? PunchDate = null,
+    TimeOnly? PunchTime = null);
 
 public sealed record DailyAttendanceCloseoutResult(
     DateOnly TargetDate,

@@ -18,6 +18,7 @@ import { UiService } from '../../core/services/ui.service';
 import { SessionService } from '../../core/services/session.service';
 import { TablePaginationComponent, paginateSlice } from '../../shared/table-pagination.component';
 import { NoAutofillDirective } from '../../shared/no-autofill.directive';
+import { SelectComponent, SelectOption } from '../../shared/select.component';
 
 export interface FlatKeyGroupItem {
   id: string;
@@ -46,7 +47,7 @@ export interface FlatNavigationItem {
 
 @Component({
   selector: 'app-settings',
-  imports: [CommonModule, FormsModule, IconDirective, TablePaginationComponent, NoAutofillDirective],
+  imports: [CommonModule, FormsModule, IconDirective, TablePaginationComponent, NoAutofillDirective, SelectComponent],
   template: `
     <div class="settings-page">
       <!-- Settings Top Tabs Navigation -->
@@ -98,7 +99,7 @@ export interface FlatNavigationItem {
             <!-- Scrollable body for Key Group details and Key Store rows -->
             <div class="editor-scroll-body">
               <!-- Section 1 Header: Key Group -->
-              <div style="background: #e2e8f0; padding: 10px 20px; font-weight: 700; font-size: 13px; color: #334155; border-bottom: 1px solid #cbd5e1;">
+              <div style="background: var(--surface-3); padding: 10px 20px; font-weight: 700; font-size: 13px; color: var(--text-2); border-bottom: 1px solid var(--border);">
                 Key Group
               </div>
               <div style="padding: 18px 20px; display: flex; align-items: center; gap: 24px; border-bottom: 1px solid var(--border); background: var(--surface); flex-wrap: wrap;">
@@ -136,22 +137,22 @@ export interface FlatNavigationItem {
               </div>
 
               @if (isEnumLocked()) {
-                <div style="background: rgba(245, 158, 11, 0.08); border: 1px solid rgba(245, 158, 11, 0.3); border-radius: 6px; padding: 10px 16px; margin: 12px 20px 0; font-size: 12px; color: #b45309; display: flex; align-items: center; gap: 8px;">
+                <div style="background: var(--warning-soft); border: 1px solid rgba(245, 158, 11, 0.35); border-radius: 6px; padding: 10px 16px; margin: 12px 20px 0; font-size: 12px; color: var(--warning-text); display: flex; align-items: center; gap: 8px;">
                   <span style="font-size: 16px;">🔒</span>
                   <span><strong>System Enum Group:</strong> This group is mapped to backend system enumerations. Adding, renaming, or deleting values is locked to prevent database inconsistency. You may reorder options or toggle them active/inactive.</span>
                 </div>
               }
 
               <!-- Section 2 Header: Key Store with dark [+] button on far right -->
-              <div style="background: #e2e8f0; padding: 8px 20px; display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #cbd5e1; margin-top: 12px;">
-                <span style="font-weight: 700; font-size: 13px; color: #334155;">Key Store</span>
+              <div style="background: var(--surface-3); padding: 8px 20px; display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--border); margin-top: 12px;">
+                <span style="font-weight: 700; font-size: 13px; color: var(--text-2);">Key Store</span>
                 <button 
                   type="button" 
                   (click)="addKeyStoreRow()"
                   [disabled]="isEnumLocked()"
                   [style.opacity]="isEnumLocked() ? '0.4' : '1'"
                   [style.cursor]="isEnumLocked() ? 'not-allowed' : 'pointer'"
-                  style="background: #1e293b; color: white; border-radius: 4px; padding: 4px 10px; display: flex; align-items: center; justify-content: center; border: none;"
+                  style="background: var(--p); color: white; border-radius: 4px; padding: 4px 10px; display: flex; align-items: center; justify-content: center; border: none;"
                   [attr.data-tooltip]="isEnumLocked() ? 'Adding values is locked for system enum groups' : 'Add Key Store Row'"
                 >
                   <span [appIcon]="'plus'"></span>
@@ -619,24 +620,11 @@ export interface FlatNavigationItem {
               </div>
               <div class="form-group">
                 <label class="form-label">Icon</label>
-                <select class="form-control" [(ngModel)]="navForm.icon">
-                  <option value="dashboard">Dashboard</option>
-                  <option value="company">Company</option>
-                  <option value="employees">Employees</option>
-                  <option value="user">Profile</option>
-                  <option value="clock">Shift</option>
-                  <option value="attendance">Attendance</option>
-                  <option value="leave">Leave</option>
-                  <option value="payroll">Payroll</option>
-                  <option value="payslip">Payslip</option>
-                  <option value="onboarding">Onboarding</option>
-                  <option value="approvals">Approvals</option>
-                  <option value="reports">Reports</option>
-                  <option value="settings">Settings</option>
-                  <option value="grid">Grid</option>
-                  <option value="list">List</option>
-                  <option value="lock">Lock</option>
-                </select>
+                <app-select
+                  width="100%"
+                  [options]="navIconOptions"
+                  [(ngModel)]="navForm.icon"
+                />
               </div>
             </div>
             <div class="form-group" style="margin-bottom: 12px;">
@@ -663,12 +651,11 @@ export interface FlatNavigationItem {
             </div>
             <div class="form-group" style="margin-bottom: 12px;">
               <label class="form-label">Parent Navigation (Nesting Hierarchy)</label>
-              <select class="form-control" [(ngModel)]="navForm.parentId">
-                <option [ngValue]="null">Root Level (No Parent)</option>
-                @for (p of availableParents(); track p.id) {
-                  <option [ngValue]="p.id">{{ p.title }} ({{ p.code }})</option>
-                }
-              </select>
+              <app-select
+                width="100%"
+                [options]="parentNavOptions()"
+                [(ngModel)]="navForm.parentId"
+              />
             </div>
             <div class="grid grid-2" style="gap: 12px; margin-bottom: 12px;">
               <div class="form-group">
@@ -1020,6 +1007,30 @@ export class SettingsComponent implements OnInit {
     const editId = this.editingNavId();
     return this.flatNavigations().filter((n) => n.id !== editId && n.level < 2);
   });
+
+  protected readonly navIconOptions: SelectOption[] = [
+    { v: 'dashboard', l: 'Dashboard' },
+    { v: 'company', l: 'Company' },
+    { v: 'employees', l: 'Employees' },
+    { v: 'user', l: 'Profile' },
+    { v: 'clock', l: 'Shift' },
+    { v: 'attendance', l: 'Attendance' },
+    { v: 'leave', l: 'Leave' },
+    { v: 'payroll', l: 'Payroll' },
+    { v: 'payslip', l: 'Payslip' },
+    { v: 'onboarding', l: 'Onboarding' },
+    { v: 'approvals', l: 'Approvals' },
+    { v: 'reports', l: 'Reports' },
+    { v: 'settings', l: 'Settings' },
+    { v: 'grid', l: 'Grid' },
+    { v: 'list', l: 'List' },
+    { v: 'lock', l: 'Lock' },
+  ];
+
+  protected readonly parentNavOptions = computed<SelectOption[]>(() => [
+    { v: null, l: 'Root Level (No Parent)' },
+    ...this.availableParents().map((p) => ({ v: p.id, l: `${p.title} (${p.code})` })),
+  ]);
 
   private normalizeTab(val?: string | null): 'keygroup' | 'navigation' | 'role' | null {
     if (!val) return null;

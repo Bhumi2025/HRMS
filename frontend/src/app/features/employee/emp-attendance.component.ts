@@ -1,11 +1,13 @@
 import { CommonModule } from '@angular/common';
-import { AfterViewInit, Component, ElementRef, OnInit, computed, inject, signal, viewChild } from '@angular/core';
+import { AfterViewInit, Component, ElementRef, OnInit, computed, effect, inject, signal, viewChild } from '@angular/core';
 import Chart from 'chart.js/auto';
 import { ApiService } from '../../core/api/api.service';
 import { AttendanceRecord, EmployeeDashboard, MonthlyMusterDay } from '../../core/api/api.models';
 import { IconDirective } from '../../core/icons/icon.directive';
+import { ThemeService } from '../../core/services/theme.service';
 import { ToastService } from '../../core/services/toast.service';
 import { TablePaginationComponent, paginateSlice } from '../../shared/table-pagination.component';
+import { SelectComponent, SelectOption } from '../../shared/select.component';
 
 interface LogRow {
   d: string;
@@ -31,7 +33,7 @@ interface CalendarDay {
 /** My Attendance — ported from pages/emp-attendance.html. */
 @Component({
   selector: 'app-emp-attendance',
-  imports: [CommonModule, IconDirective, TablePaginationComponent],
+  imports: [CommonModule, IconDirective, TablePaginationComponent, SelectComponent],
   template: `
     <div class="grid-2" style="margin-bottom: 15px">
       <!-- 1. Left Card: Attendance Trend Graph & Bottom Weekly 2D Tracker -->
@@ -81,11 +83,12 @@ interface CalendarDay {
       <div class="card">
         <div class="card-header" style="margin-bottom: 12px">
           <div class="card-title">Monthly Summary</div>
-          <select class="form-control form-select" style="width: 160px" [value]="selectedMonth()" (change)="onMonthChange($event)">
-            @for (m of monthOptions(); track m.value) {
-              <option [value]="m.value">{{ m.label }}</option>
-            }
-          </select>
+          <app-select
+            width="160px"
+            [options]="monthSelectOptions()"
+            [value]="selectedMonth()"
+            (valueChange)="onMonthChange($event)"
+          />
         </div>
         <div class="card-body" style="padding-top: 0">
           <div style="display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; text-align: center; margin-bottom: 8px">
@@ -119,11 +122,12 @@ interface CalendarDay {
       <div class="card-header" style="margin-bottom: 12px">
         <div class="card-title">Attendance Log</div>
         <div style="display: flex; gap: 8px">
-          <select class="form-control form-select" style="width: 160px" [value]="selectedMonth()" (change)="onMonthChange($event)">
-            @for (m of monthOptions(); track m.value) {
-              <option [value]="m.value">{{ m.label }}</option>
-            }
-          </select>
+          <app-select
+            width="160px"
+            [options]="monthSelectOptions()"
+            [value]="selectedMonth()"
+            (valueChange)="onMonthChange($event)"
+          />
           <button class="btn btn-outline btn-sm" style="display: flex; align-items: center; gap: 6px" (click)="exportCsv()">
             <span [appIcon]="'download'"></span> Export
           </button>
@@ -258,10 +262,25 @@ interface CalendarDay {
 export class EmpAttendanceComponent implements OnInit, AfterViewInit {
   private readonly toast = inject(ToastService);
   private readonly api = inject(ApiService);
+  private readonly theme = inject(ThemeService);
   private readonly trendCanvas = viewChild<ElementRef<HTMLCanvasElement>>('trendChart');
 
-  private trendChart?: { destroy(): void };
+  private trendChart?: Chart;
   private renderScheduled = false;
+
+  constructor() {
+    effect(() => {
+      const dark = this.theme.mode() === 'dark';
+      if (!this.trendChart) return;
+      const gridColor = dark ? 'rgba(148, 163, 184, 0.14)' : 'rgba(15, 23, 42, 0.06)';
+      const tickColor = dark ? '#94a3b8' : '#64748b';
+      const scales = this.trendChart.options.scales as any;
+      if (scales?.x?.ticks) scales.x.ticks.color = tickColor;
+      if (scales?.y?.ticks) scales.y.ticks.color = tickColor;
+      if (scales?.y?.grid) scales.y.grid.color = gridColor;
+      this.trendChart.update('none');
+    });
+  }
 
   protected readonly weekDays = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
 
@@ -372,6 +391,10 @@ export class EmpAttendanceComponent implements OnInit, AfterViewInit {
     });
   });
 
+  protected readonly monthSelectOptions = computed<SelectOption[]>(() =>
+    this.monthOptions().map((m) => ({ v: m.value, l: m.label })),
+  );
+
   protected readonly calendar = computed<CalendarDay[]>(() =>
     this.muster().map((day) => ({
       d: Number(day.date.slice(8, 10)),
@@ -403,9 +426,10 @@ export class EmpAttendanceComponent implements OnInit, AfterViewInit {
     });
   }
 
-  protected onMonthChange(event: Event): void {
-    const target = event.target as HTMLSelectElement | HTMLInputElement;
-    const val = target?.value;
+  protected onMonthChange(eventOrVal: Event | string): void {
+    const val = typeof eventOrVal === 'string'
+      ? eventOrVal
+      : (eventOrVal.target as HTMLSelectElement | HTMLInputElement | null)?.value;
     if (!val) return;
     this.selectedMonth.set(val);
     const [y, m] = val.split('-').map(Number);
@@ -631,17 +655,17 @@ export class EmpAttendanceComponent implements OnInit, AfterViewInit {
             grid: { display: false },
             ticks: {
               font: { size: mode === 'month' ? (labels.length > 20 ? 9 : 10) : 11, weight: '500' },
-              color: '#64748b',
+              color: this.theme.isDark() ? '#94a3b8' : '#64748b',
               maxRotation: 0,
             },
           },
           y: {
             min: 0,
             suggestedMax: 10,
-            grid: { color: 'rgba(0, 0, 0, 0.05)' },
+            grid: { color: this.theme.isDark() ? 'rgba(148, 163, 184, 0.14)' : 'rgba(15, 23, 42, 0.06)' },
             ticks: {
               font: { size: 10 },
-              color: '#64748b',
+              color: this.theme.isDark() ? '#94a3b8' : '#64748b',
               stepSize: 2,
               callback: (v) => `${v}h`,
             },

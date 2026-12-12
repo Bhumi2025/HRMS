@@ -74,6 +74,11 @@ public sealed class EmployeeConfiguration : IEntityTypeConfiguration<Employee>
             .WithMany()
             .HasForeignKey(e => e.ReportingManagerId)
             .OnDelete(DeleteBehavior.Restrict);
+
+        builder.HasOne(e => e.PayrollGroup)
+            .WithMany()
+            .HasForeignKey(e => e.PayrollGroupId)
+            .OnDelete(DeleteBehavior.SetNull);
     }
 }
 

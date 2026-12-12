@@ -17,6 +17,7 @@ import { SessionService } from '../../core/services/session.service';
 import { ToastService } from '../../core/services/toast.service';
 import { FaceRecognitionService } from '../../core/services/face-recognition.service';
 import { NoAutofillDirective } from '../../shared/no-autofill.directive';
+import { SelectComponent, SelectOption } from '../../shared/select.component';
 
 interface RecentKioskPunch {
   name: string;
@@ -30,7 +31,7 @@ interface RecentKioskPunch {
 @Component({
   selector: 'app-face-kiosk',
   standalone: true,
-  imports: [CommonModule, FormsModule, RouterModule, NoAutofillDirective],
+  imports: [CommonModule, FormsModule, RouterModule, NoAutofillDirective, SelectComponent],
   template: `
     <div class="kiosk-container" [class.fullscreen]="isFullscreen()">
       <!-- TOP NAVIGATION BAR -->
@@ -330,16 +331,13 @@ interface RecentKioskPunch {
             <div class="pin-body">
               <div style="margin-bottom: 14px;">
                 <label class="pin-label">Select Employee</label>
-                <select
-                  class="pin-input"
-                  style="width: 100%; padding: 10px; font-size: 14px; background: #1e293b; color: #fff; border: 1px solid #334155; border-radius: 8px; cursor: pointer;"
+                <app-select
+                  width="100%"
+                  [dark]="true"
+                  placeholder="-- Choose employee --"
+                  [options]="candidateEmployeeOptions()"
                   [(ngModel)]="selectedEmployeeId"
-                >
-                  <option value="" disabled>-- Choose employee --</option>
-                  @for (emp of candidateEmployees(); track emp.id) {
-                    <option [value]="emp.id">{{ emp.fullName }} ({{ emp.employeeCode }}) - {{ emp.department }}</option>
-                  }
-                </select>
+                />
               </div>
 
               <!-- Photo Snapshot Area -->
@@ -1185,6 +1183,12 @@ export class KioskComponent implements OnInit, OnDestroy {
   protected readonly pinModalOpen = signal(false);
   protected readonly enrollModalOpen = signal(false);
   protected readonly candidateEmployees = signal<EmployeeListItem[]>([]);
+  protected readonly candidateEmployeeOptions = computed<SelectOption[]>(() =>
+    this.candidateEmployees().map((emp) => ({
+      v: emp.id,
+      l: `${emp.fullName} (${emp.employeeCode}) - ${emp.department}`,
+    })),
+  );
   protected readonly enrollSnapshotPreview = signal<string | null>(null);
   protected readonly savingEnrollment = signal(false);
   protected selectedEmployeeId = '';

@@ -149,79 +149,15 @@ END
 IF OBJECT_ID('ShiftAssignments', 'U') IS NOT NULL
     DROP TABLE ShiftAssignments;
 
--- 11b. Ensure PayrollGroups table & Employee.AllowMobilePunch / Employee.PayrollGroupId & LeaveBalanceAdjustments table
-IF OBJECT_ID('PayrollGroups', 'U') IS NULL
-BEGIN
-    CREATE TABLE PayrollGroups (
-        Id UNIQUEIDENTIFIER NOT NULL PRIMARY KEY DEFAULT NEWID(),
-        Name NVARCHAR(80) NOT NULL,
-        PayFrequency NVARCHAR(40) NOT NULL DEFAULT 'Monthly',
-        Description NVARCHAR(250) NULL,
-        IsActive BIT NOT NULL DEFAULT 1,
-        CreatedAtUtc DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME(),
-        UpdatedAtUtc DATETIME2 NULL
-    );
-END
-IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'Employees' AND COLUMN_NAME = 'AllowMobilePunch')
-    ALTER TABLE Employees ADD AllowMobilePunch BIT NOT NULL CONSTRAINT DF_Employees_AllowMobilePunch DEFAULT 1;
-IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'Employees' AND COLUMN_NAME = 'PayrollGroupId')
-    ALTER TABLE Employees ADD PayrollGroupId UNIQUEIDENTIFIER NULL;
-IF OBJECT_ID('LeaveBalanceAdjustments', 'U') IS NULL
-BEGIN
-    CREATE TABLE LeaveBalanceAdjustments (
-        Id UNIQUEIDENTIFIER NOT NULL PRIMARY KEY DEFAULT NEWID(),
-        EmployeeId UNIQUEIDENTIFIER NOT NULL,
-        LeaveTypeId UNIQUEIDENTIFIER NOT NULL,
-        [Year] INT NOT NULL,
-        AdjustedDays INT NOT NULL,
-        Reason NVARCHAR(250) NULL,
-        CreatedAtUtc DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME(),
-        UpdatedAtUtc DATETIME2 NULL,
-        CONSTRAINT FK_LeaveBalanceAdjustments_Employees FOREIGN KEY (EmployeeId) REFERENCES Employees(Id) ON DELETE CASCADE,
-        CONSTRAINT FK_LeaveBalanceAdjustments_LeaveTypes FOREIGN KEY (LeaveTypeId) REFERENCES LeaveTypes(Id) ON DELETE CASCADE
-    );
-END
-
 -- 12. Clean up legacy ApprovalRequests with Type = 'Leave' so LeaveRequests is the single source of truth
 IF OBJECT_ID('ApprovalRequests', 'U') IS NOT NULL
     DELETE FROM ApprovalRequests WHERE [Type] = 'Leave' OR [Type] = '1';
 
--- 13. Fix legacy Payslips: remove allowances, and calculate deductions strictly by unpaid days * daily rate
-IF OBJECT_ID('Payslips', 'U') IS NOT NULL
-BEGIN
-    UPDATE p
-    SET p.Allowances = 0,
-        p.Deductions = CASE 
-            WHEN e.EmployeeCode = 'EMP-1001' THEN 0
-            WHEN e.EmployeeCode = 'EMP-1002' THEN ROUND(p.BasicSalary / 31.0, 2)
-            WHEN e.EmployeeCode = 'EMP-1003' THEN 0
-            WHEN e.EmployeeCode = 'EMP-1004' THEN ROUND(2.0 * (p.BasicSalary / 31.0), 2)
-            WHEN e.EmployeeCode = 'EMP-1005' THEN 0
-            WHEN e.EmployeeCode = 'EMP-1006' THEN ROUND(p.BasicSalary / 31.0, 2)
-            ELSE 0
-        END,
-        p.NetPay = p.BasicSalary - (
-            CASE 
-                WHEN e.EmployeeCode = 'EMP-1001' THEN 0
-                WHEN e.EmployeeCode = 'EMP-1002' THEN ROUND(p.BasicSalary / 31.0, 2)
-                WHEN e.EmployeeCode = 'EMP-1003' THEN 0
-                WHEN e.EmployeeCode = 'EMP-1004' THEN ROUND(2.0 * (p.BasicSalary / 31.0), 2)
-                WHEN e.EmployeeCode = 'EMP-1005' THEN 0
-                WHEN e.EmployeeCode = 'EMP-1006' THEN ROUND(p.BasicSalary / 31.0, 2)
-                ELSE 0
-            END
-        )
-    FROM Payslips p
-    JOIN Employees e ON p.EmployeeId = e.Id
-    WHERE p.Allowances > 0 OR p.Deductions = 250;
-
-    UPDATE pr
-    SET pr.TotalGross = (SELECT ISNULL(SUM(p.BasicSalary), 0) FROM Payslips p WHERE p.PayrollRunId = pr.Id),
-        pr.TotalAllowances = 0,
-        pr.TotalDeductions = (SELECT ISNULL(SUM(p.Deductions), 0) FROM Payslips p WHERE p.PayrollRunId = pr.Id),
-        pr.TotalNet = (SELECT ISNULL(SUM(p.NetPay), 0) FROM Payslips p WHERE p.PayrollRunId = pr.Id)
-    FROM PayrollRuns pr;
-END
+-- 13. Ensure Holidays.EndDate and PayrollGroups.DeductionPercent columns exist
+IF OBJECT_ID('Holidays', 'U') IS NOT NULL AND NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'Holidays' AND COLUMN_NAME = 'EndDate')
+    ALTER TABLE Holidays ADD EndDate DATE NULL;
+IF OBJECT_ID('PayrollGroups', 'U') IS NOT NULL AND NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'PayrollGroups' AND COLUMN_NAME = 'DeductionPercent')
+    ALTER TABLE PayrollGroups ADD DeductionPercent DECIMAL(5,2) NOT NULL CONSTRAINT DF_PayrollGroups_DeductionPercent2 DEFAULT 0;
 
 -- 14. Ensure default currency is INR for CompanySettings and Employees
 IF OBJECT_ID('CompanySettings', 'U') IS NOT NULL
@@ -243,20 +179,6 @@ BEGIN
     UPDATE Employees
     SET MaritalStatus = 'Single'
     WHERE MaritalStatus IN ('Divorced', 'Widowed', '3', '4');
-
-    IF COL_LENGTH('Employees', 'FaceDescriptor') IS NOT NULL
-       AND COL_LENGTH('Employees', 'FacePhotoUrl') IS NOT NULL
-       AND COL_LENGTH('Employees', 'FaceEnrolledAtUtc') IS NOT NULL
-    BEGIN
-        EXEC(N'
-            UPDATE Employees
-            SET FaceDescriptor = NULL,
-                FaceEnrolledAtUtc = NULL
-            WHERE FaceDescriptor IS NOT NULL
-              AND FacePhotoUrl LIKE ''https://images.unsplash.com/%''
-              AND LEN(FaceDescriptor) < 1000;
-        ');
-    END
 END
 
 -- 15. Clean up obsolete Grade/Level key group and restricted Gender/MaritalStatus options
@@ -301,6 +223,7 @@ IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'Comp
         var defaultDbName = tenant.Database.GetDbConnection().Database;
         await tenant.Database.MigrateAsync(ct);
         await tenant.Database.ExecuteSqlRawAsync(EnsureSchemaSql, ct);
+        await tenant.Database.ExecuteSqlRawAsync(Hrms.Infrastructure.Persistence.Tenancy.TenantDatabaseService.FeatureExtensionSchemaSql, ct);
         await RunOneTimeKeyGroupCleanupMigrationAsync(tenant, DefaultCompanyCode, defaultDbName, logger, ct);
         await EnsureDefaultKeyGroupsBackfilledAsync(tenant, DefaultCompanyCode, defaultDbName, logger, ct);
         await RunPunchAndTenantSettingsMigrationAsync(tenant, DefaultCompanyCode, defaultDbName, configuration, logger, ct);
@@ -361,6 +284,7 @@ IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'Comp
                     {
                         await tenantDb.Database.MigrateAsync(ct);
                         await tenantDb.Database.ExecuteSqlRawAsync(EnsureSchemaSql, ct);
+                        await tenantDb.Database.ExecuteSqlRawAsync(Hrms.Infrastructure.Persistence.Tenancy.TenantDatabaseService.FeatureExtensionSchemaSql, ct);
                         await RunOneTimeKeyGroupCleanupMigrationAsync(tenantDb, company.Code, company.DatabaseName, logger, ct);
                         await EnsureDefaultKeyGroupsBackfilledAsync(tenantDb, company.Code, company.DatabaseName, logger, ct);
                         await RunPunchAndTenantSettingsMigrationAsync(tenantDb, company.Code, company.DatabaseName, configuration, logger, ct);
@@ -368,7 +292,6 @@ IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'Comp
                         await EnsureShiftTemplatesSeededAsync(tenantDb, logger, ct);
                         await EnsureHolidayTemplatesSeededAsync(tenantDb, logger, ct);
                         await EnsureNavigationItemsSeededAsync(tenantDb, logger, ct);
-                        await EnsureDefaultSystemUsersAsync(tenantDb, hasher, logger, ct);
                         await EnsureEmployeeUsersSynchronizedAsync(tenantDb, hasher, logger, ct);
                         logger.LogInformation("Successfully updated schema on existing tenant database '{DatabaseName}'", company.DatabaseName);
                     }
@@ -381,8 +304,23 @@ IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'Comp
         }
 
         logger.LogInformation(
-            "Databases ready. Seeded logins: {SuperAdmin}, {HrManager}, {Employee}",
-            DbSeeder.SuperAdminEmail, DbSeeder.HrManagerEmail, DbSeeder.EmployeeEmail);
+            "Databases ready. Seeded logins: {SuperAdmin}, {CompanyAdmin}, {HrManager}, {Employee}",
+            DbSeeder.SuperAdminEmail, DbSeeder.CompanyAdminEmail, DbSeeder.HrManagerEmail, DbSeeder.EmployeeEmail);
+    }
+
+    private static bool NormalizeDefaultCompanyAdmin(Company company)
+    {
+        if (!string.Equals(company.AdminEmail.Trim(), DbSeeder.SuperAdminEmail, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        company.AdminEmail = DbSeeder.CompanyAdminEmail;
+        if (string.Equals(company.AdminFullName.Trim(), "Alex Johnson", StringComparison.OrdinalIgnoreCase))
+        {
+            company.AdminFullName = "David Vance";
+        }
+        return true;
     }
 
     private static async Task EnsureDefaultCompanyAsync(
@@ -391,8 +329,26 @@ IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'Comp
         ILogger logger,
         CancellationToken ct)
     {
-        if (await master.Companies.GetDefaultAsync(ct) is not null)
+        if (await master.Companies.GetDefaultAsync(ct) is { } existingDefault)
         {
+            if (NormalizeDefaultCompanyAdmin(existingDefault))
+            {
+                master.Companies.Update(existingDefault);
+                await master.SaveChangesAsync(ct);
+
+                var superInvitations = await master.Invitations.ToListAsync(
+                    master.Invitations.Query().Where(i => i.CompanyId == existingDefault.Id && i.Email.ToLower() == DbSeeder.SuperAdminEmail),
+                    ct);
+                foreach (var inv in superInvitations)
+                {
+                    inv.Email = existingDefault.AdminEmail;
+                    master.Invitations.Update(inv);
+                }
+                if (superInvitations.Count > 0)
+                {
+                    await master.SaveChangesAsync(ct);
+                }
+            }
             return;
         }
 
@@ -409,8 +365,8 @@ IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'Comp
                 Code = DefaultCompanyCode,
                 DatabaseName = databaseName,
                 IsDefault = true,
-                AdminFullName = "Alex Johnson",
-                AdminEmail = DbSeeder.SuperAdminEmail,
+                AdminFullName = "David Vance",
+                AdminEmail = DbSeeder.CompanyAdminEmail,
                 Status = CompanyStatus.Active,
                 ProvisionedAtUtc = DateTime.UtcNow,
             };
@@ -420,6 +376,7 @@ IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'Comp
         {
             company.IsDefault = true;
             company.DatabaseName ??= databaseName;
+            NormalizeDefaultCompanyAdmin(company);
             master.Companies.Update(company);
         }
 
@@ -820,61 +777,56 @@ IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_AttendanceRecords_Empl
             var companyAdminRole = await db.Roles.FirstOrDefaultAsync(r => r.Code == "CompanyAdmin", ct);
             var hrRole = await db.Roles.FirstOrDefaultAsync(r => r.Code == "HrManager", ct);
 
-            // 1. Ensure SuperAdmin: admin@hrnexus.com / Admin@123
+            // 1. Ensure SuperAdmin: admin@hrnexus.com / Admin@12345
             if (superAdminRole != null)
             {
-                var admin = await db.Users.FirstOrDefaultAsync(u => u.NormalizedEmail == "ADMIN@HRNEXUS.COM", ct);
+                var superNorm = DbSeeder.SuperAdminEmail.ToUpperInvariant();
+                var admin = await db.Users.FirstOrDefaultAsync(u => u.NormalizedEmail == superNorm, ct);
                 if (admin == null)
                 {
                     admin = new User
                     {
-                        Email = "admin@hrnexus.com",
-                        NormalizedEmail = "ADMIN@HRNEXUS.COM",
+                        Email = DbSeeder.SuperAdminEmail,
+                        NormalizedEmail = superNorm,
                         FullName = "Alex Johnson",
                         Initials = "SA",
                         RoleId = superAdminRole.Id,
                         IsActive = true,
-                        PasswordHash = hasher.Hash("Admin@123")
+                        PasswordHash = hasher.Hash(DbSeeder.SuperAdminPassword)
                     };
                     db.Users.Add(admin);
                 }
                 else
                 {
+                    admin.Email = DbSeeder.SuperAdminEmail;
+                    admin.NormalizedEmail = superNorm;
                     admin.IsActive = true;
                     admin.RoleId = superAdminRole.Id;
-                    if (!hasher.Verify("Admin@123", admin.PasswordHash))
+                    if (!hasher.Verify(DbSeeder.SuperAdminPassword, admin.PasswordHash))
                     {
-                        admin.PasswordHash = hasher.Hash("Admin@123");
+                        admin.PasswordHash = hasher.Hash(DbSeeder.SuperAdminPassword);
                     }
                 }
             }
 
-            // 2. Ensure CompanyAdmin: companyadmin@hrnexus.com / Admin@123
+            // 2. Ensure default tenant CompanyAdmin exists (never overwrite an edited email/password on restart)
             if (companyAdminRole != null)
             {
-                var ca = await db.Users.FirstOrDefaultAsync(u => u.NormalizedEmail == "COMPANYADMIN@HRNEXUS.COM", ct);
-                if (ca == null)
+                var hasCompanyAdmin = await db.Users.AnyAsync(u => u.RoleId == companyAdminRole.Id, ct);
+                if (!hasCompanyAdmin)
                 {
-                    ca = new User
+                    var caNorm = DbSeeder.CompanyAdminEmail.ToUpperInvariant();
+                    var ca = new User
                     {
-                        Email = "companyadmin@hrnexus.com",
-                        NormalizedEmail = "COMPANYADMIN@HRNEXUS.COM",
+                        Email = DbSeeder.CompanyAdminEmail,
+                        NormalizedEmail = caNorm,
                         FullName = "David Vance",
                         Initials = "CA",
                         RoleId = companyAdminRole.Id,
                         IsActive = true,
-                        PasswordHash = hasher.Hash("Admin@123")
+                        PasswordHash = hasher.Hash(DbSeeder.CompanyAdminPassword)
                     };
                     db.Users.Add(ca);
-                }
-                else
-                {
-                    ca.IsActive = true;
-                    ca.RoleId = companyAdminRole.Id;
-                    if (!hasher.Verify("Admin@123", ca.PasswordHash))
-                    {
-                        ca.PasswordHash = hasher.Hash("Admin@123");
-                    }
                 }
             }
 

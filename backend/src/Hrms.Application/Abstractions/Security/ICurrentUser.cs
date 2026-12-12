@@ -18,3 +18,27 @@ public interface ICurrentUser
 
     bool IsInRole(string role);
 }
+
+public static class CurrentUserExtensions
+{
+    public static bool IsHrOrAdmin(this ICurrentUser currentUser)
+    {
+        if (currentUser.IsInRole("Admin") ||
+            currentUser.IsInRole("HR") ||
+            currentUser.IsInRole("SuperAdmin") ||
+            currentUser.IsInRole("Super Admin") ||
+            currentUser.IsInRole("CompanyAdmin") ||
+            currentUser.IsInRole("Company Admin") ||
+            currentUser.IsInRole("HRManager") ||
+            currentUser.IsInRole("HrManager") ||
+            currentUser.IsInRole("HR Manager") ||
+            currentUser.IsInRole("HrAdmin"))
+        {
+            return true;
+        }
+
+        return currentUser.IsAuthenticated
+               && !string.IsNullOrWhiteSpace(currentUser.Role)
+               && !currentUser.IsInRole("Employee");
+    }
+}

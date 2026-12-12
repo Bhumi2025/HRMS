@@ -71,6 +71,8 @@ public class Holiday : BaseEntity
 
     public DateOnly Date { get; set; }
 
+    public DateOnly? EndDate { get; set; }
+
     public HolidayType Type { get; set; } = HolidayType.National;
 
     public Guid? HolidayTemplateId { get; set; }

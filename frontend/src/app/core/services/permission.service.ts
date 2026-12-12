@@ -1,5 +1,6 @@
 import { Injectable, computed, inject, signal } from '@angular/core';
 import { SessionService } from './session.service';
+import type { NavigationItem } from '../api/api.models';
 
 export interface ModulePermission {
   moduleId: string;
@@ -79,9 +80,35 @@ const STORAGE_PREFIX = 'hrms.perm.';
 export class PermissionService {
   private readonly session = inject(SessionService);
   private readonly version = signal(0);
+  private readonly syncedNavModules = signal<{ roleKey: string; modules: Set<string> } | null>(null);
 
   constructor() {
     this.purgeLegacyStorage();
+  }
+
+  /** Syncs allowed modules from DB-driven /navigation/user for custom roles */
+  syncFromUserNavigation(items: NavigationItem[]): void {
+    const roleKey = (this.session.activeRole() || '').toUpperCase().replace(/\s+/g, '');
+    const allowed = new Set<string>();
+    const visit = (nodes: NavigationItem[]) => {
+      for (const n of nodes || []) {
+        if (n.title) {
+          allowed.add(this.normKey(n.title));
+        }
+        if (n.route) {
+          const baseRoute = n.route.split(/[?#]/)[0].replace(/^\/+/, '').toLowerCase();
+          if (baseRoute) {
+            allowed.add(this.normKey(baseRoute));
+          }
+        }
+        if (Array.isArray(n.children) && n.children.length > 0) {
+          visit(n.children);
+        }
+      }
+    };
+    visit(items);
+    this.syncedNavModules.set({ roleKey, modules: allowed });
+    this.version.update((v) => v + 1);
   }
 
   /** Clears old localStorage permission copies to ensure database-driven permissions are authoritative */
@@ -118,9 +145,20 @@ export class PermissionService {
       if (empSaved) return new Map(empSaved.map((p) => [p.moduleName.toLowerCase(), p]));
     }
 
-    // Otherwise use role permissions
+    // Otherwise use role permissions (incorporating DB-synced navigation modules for custom roles)
     const rolePerms = this.getPermissionsForRole(role);
-    return new Map(rolePerms.map((p) => [p.moduleName.toLowerCase(), p]));
+    const map = new Map(rolePerms.map((p) => [p.moduleName.toLowerCase(), p]));
+    const synced = this.syncedNavModules();
+    const roleNorm = (role || '').toUpperCase().replace(/\s+/g, '');
+    const isStandard = ['SUPERADMIN', 'ADMIN', 'COMPANYADMIN', 'MANAGER', 'HR', 'HRMANAGER', 'EMP', 'EMPLOYEE'].includes(roleNorm);
+    if (!isStandard && synced && synced.roleKey === roleNorm && synced.modules.size > 0) {
+      for (const mod of synced.modules) {
+        if (!map.has(mod) || !map.get(mod)!.canView) {
+          map.set(mod, fullPerm(mod, mod));
+        }
+      }
+    }
+    return map;
   });
 
   /** Normalizes module name matching (e.g. 'Employee' vs 'Employees') */

@@ -35,6 +35,7 @@ public sealed class CompanyManagementService : ICompanyManagementService
     private readonly AppOptions _app;
     private readonly ILogger<CompanyManagementService> _logger;
     private readonly ITenantResolutionService? _tenantResolver;
+    private readonly IGlobalEmailUniquenessService _emailUniqueness;
 
     public CompanyManagementService(
         IMasterUnitOfWork master,
@@ -43,7 +44,8 @@ public sealed class CompanyManagementService : ICompanyManagementService
         IEmailSender emailSender,
         IOptions<AppOptions> app,
         ILogger<CompanyManagementService> logger,
-        ITenantResolutionService? tenantResolver = null)
+        ITenantResolutionService? tenantResolver = null,
+        IGlobalEmailUniquenessService? emailUniqueness = null)
     {
         _master = master;
         _tenantDb = tenantDb;
@@ -52,6 +54,7 @@ public sealed class CompanyManagementService : ICompanyManagementService
         _app = app.Value;
         _logger = logger;
         _tenantResolver = tenantResolver;
+        _emailUniqueness = emailUniqueness ?? new GlobalEmailUniquenessService(master, tenantDb);
     }
 
     public async Task<IReadOnlyList<CompanyListItemDto>> ListAsync(string? search, CancellationToken ct = default)
@@ -118,15 +121,24 @@ public sealed class CompanyManagementService : ICompanyManagementService
         }
 
         var code = TenantNaming.GenerateCode(request.Code, name, codes.Contains);
+        var adminEmail = request.AdminEmail.Trim().ToLowerInvariant();
+        var contactEmail = string.IsNullOrWhiteSpace(request.ContactEmail) ? null : request.ContactEmail.Trim().ToLowerInvariant();
+
+        await EnsureEmailUniqueAsync(adminEmail, excludeCompanyId: null, EmailCheckScope.AllTenants, ct);
+        if (!string.IsNullOrWhiteSpace(contactEmail) &&
+            !string.Equals(contactEmail, adminEmail, StringComparison.OrdinalIgnoreCase))
+        {
+            await EnsureEmailUniqueAsync(contactEmail, excludeCompanyId: null, EmailCheckScope.AllTenants, ct);
+        }
 
         var company = new Company
         {
             Name = name,
             Code = code,
             AdminFullName = request.AdminFullName.Trim(),
-            AdminEmail = request.AdminEmail.Trim().ToLowerInvariant(),
+            AdminEmail = adminEmail,
             ContactName = string.IsNullOrWhiteSpace(request.ContactName) ? null : request.ContactName.Trim(),
-            ContactEmail = string.IsNullOrWhiteSpace(request.ContactEmail) ? null : request.ContactEmail.Trim().ToLowerInvariant(),
+            ContactEmail = contactEmail,
             TimeZone = string.IsNullOrWhiteSpace(request.TimeZone) ? "UTC" : request.TimeZone.Trim(),
             LogoUrl = string.IsNullOrWhiteSpace(request.LogoUrl) ? null : request.LogoUrl.Trim(),
             Status = CompanyStatus.Provisioning,
@@ -144,15 +156,95 @@ public sealed class CompanyManagementService : ICompanyManagementService
                       ?? throw NotFoundException.For("Company", id);
 
         var oldCode = company.Code;
+        var oldAdminEmail = company.AdminEmail.Trim().ToLowerInvariant();
+        var newAdminEmail = oldAdminEmail;
+
+        if (!string.IsNullOrWhiteSpace(request.AdminEmail))
+        {
+            newAdminEmail = request.AdminEmail.Trim().ToLowerInvariant();
+            if (!System.Text.RegularExpressions.Regex.IsMatch(newAdminEmail, @"^[^@\s]+@[^@\s]+\.[^@\s]+$"))
+            {
+                throw new ValidationException("Please provide a valid administrator email address.");
+            }
+
+            if (!string.Equals(oldAdminEmail, newAdminEmail, StringComparison.OrdinalIgnoreCase))
+            {
+                await EnsureEmailUniqueAsync(newAdminEmail, excludeCompanyId: company.Id, EmailCheckScope.OtherTenantsOnly, ct);
+            }
+        }
+
         if (!string.IsNullOrWhiteSpace(request.Name)) company.Name = request.Name.Trim();
         if (!string.IsNullOrWhiteSpace(request.AdminFullName)) company.AdminFullName = request.AdminFullName.Trim();
         if (request.ContactName is not null) company.ContactName = string.IsNullOrWhiteSpace(request.ContactName) ? null : request.ContactName.Trim();
-        if (request.ContactEmail is not null) company.ContactEmail = string.IsNullOrWhiteSpace(request.ContactEmail) ? null : request.ContactEmail.Trim().ToLowerInvariant();
+        if (request.ContactEmail is not null)
+        {
+            var contactEmail = string.IsNullOrWhiteSpace(request.ContactEmail) ? null : request.ContactEmail.Trim().ToLowerInvariant();
+            if (!string.IsNullOrWhiteSpace(contactEmail) &&
+                !string.Equals(company.ContactEmail?.Trim(), contactEmail, StringComparison.OrdinalIgnoreCase))
+            {
+                await EnsureEmailUniqueAsync(contactEmail, excludeCompanyId: company.Id, EmailCheckScope.OtherTenantsOnly, ct);
+            }
+            company.ContactEmail = contactEmail;
+        }
         if (request.TimeZone is not null) company.TimeZone = string.IsNullOrWhiteSpace(request.TimeZone) ? "UTC" : request.TimeZone.Trim();
         if (request.LogoUrl is not null) company.LogoUrl = string.IsNullOrWhiteSpace(request.LogoUrl) ? null : request.LogoUrl.Trim();
+        company.AdminEmail = newAdminEmail;
+        var adminEmailChanged = !string.Equals(oldAdminEmail, company.AdminEmail, StringComparison.OrdinalIgnoreCase);
+
+        if (!string.IsNullOrWhiteSpace(company.DatabaseName))
+        {
+            var resetPasswordHash = adminEmailChanged
+                ? _passwordHasher.Hash($"invite:{Guid.NewGuid():N}:{Guid.NewGuid():N}")
+                : null;
+
+            await _tenantDb.SyncCompanyMetadataAsync(
+                company.DatabaseName,
+                oldAdminEmail,
+                company.AdminEmail,
+                company.AdminFullName,
+                company.Name,
+                company.ContactEmail,
+                company.TimeZone,
+                company.LogoUrl,
+                company.IsDefault,
+                resetPasswordHash,
+                ct);
+        }
 
         _master.Companies.Update(company);
         await _master.SaveChangesAsync(ct);
+
+        string? activationUrl = null;
+        if (adminEmailChanged)
+        {
+            if (!string.IsNullOrWhiteSpace(company.DatabaseName))
+            {
+                await ExpirePendingInvitationsAsync(company.Id, ct);
+
+                var (invitation, token) = await CreateInvitationAsync(company, isResend: true, ct);
+                activationUrl = BuildActivationUrl(token, company.Code);
+                await DeliverInvitationAsync(company, invitation, activationUrl, ct, isPasswordReset: true);
+                if (invitation.Status == InvitationStatus.Failed)
+                {
+                    activationUrl = null;
+                }
+            }
+            else
+            {
+                var openInvitations = await _master.Invitations.ToListAsync(
+                    _master.Invitations.Query().Where(i => i.CompanyId == company.Id && i.Status != InvitationStatus.Accepted),
+                    ct);
+                foreach (var inv in openInvitations)
+                {
+                    inv.Email = company.AdminEmail;
+                    _master.Invitations.Update(inv);
+                }
+                if (openInvitations.Count > 0)
+                {
+                    await _master.SaveChangesAsync(ct);
+                }
+            }
+        }
 
         _tenantResolver?.InvalidateCache(company.Id, company.Code);
         if (!string.Equals(oldCode, company.Code, StringComparison.OrdinalIgnoreCase))
@@ -160,7 +252,8 @@ public sealed class CompanyManagementService : ICompanyManagementService
             _tenantResolver?.InvalidateCache(company.Id, oldCode);
         }
 
-        return await GetAsync(id, ct);
+        var detail = await GetAsync(id, ct);
+        return activationUrl is null ? detail : detail with { ActivationUrl = activationUrl };
     }
 
     public async Task<CompanyDetailDto> ActivateAsync(Guid id, CancellationToken ct = default)
@@ -434,9 +527,14 @@ public sealed class CompanyManagementService : ICompanyManagementService
         }
     }
 
-    private async Task DeliverInvitationAsync(Company company, CompanyInvitation invitation, string activationUrl, CancellationToken ct)
+    private async Task DeliverInvitationAsync(
+        Company company,
+        CompanyInvitation invitation,
+        string activationUrl,
+        CancellationToken ct,
+        bool isPasswordReset = false)
     {
-        var result = await SendInvitationEmailAsync(company, activationUrl, ct);
+        var result = await SendInvitationEmailAsync(company, activationUrl, ct, isPasswordReset);
 
         invitation.SentAtUtc = DateTime.UtcNow;
         if (result.Delivered || result.Simulated)
@@ -455,27 +553,62 @@ public sealed class CompanyManagementService : ICompanyManagementService
         await LogAsync(company.Id, StepEmail, result.Delivered || result.Simulated, invitation.Status.ToString(), ct);
     }
 
-    private async Task<EmailResult> SendInvitationEmailAsync(Company company, string activationUrl, CancellationToken ct)
+    private async Task<EmailResult> SendInvitationEmailAsync(
+        Company company,
+        string activationUrl,
+        CancellationToken ct,
+        bool isPasswordReset = false)
     {
+        var intro = isPasswordReset
+            ? $"<p>Your administrator login email for <strong>{WebUtility.HtmlEncode(company.Name)}</strong> has been updated to <strong>{WebUtility.HtmlEncode(company.AdminEmail)}</strong>.</p>"
+            : $"<p>The HR portal for <strong>{WebUtility.HtmlEncode(company.Name)}</strong> is ready.</p>";
+        var actionPrompt = isPasswordReset
+            ? "<p>Use the password reset link below to set a password and sign in with your new email address:</p>"
+            : "<p>Set your password to activate your account:</p>";
+        var linkLabel = isPasswordReset ? "Set your password" : "Activate your account";
+        var subject = isPasswordReset
+            ? $"Reset your {company.Name} administrator password"
+            : $"Your {company.Name} HR portal account";
+
         var body = $"""
             <p>Hello {WebUtility.HtmlEncode(company.AdminFullName)},</p>
-            <p>The HR portal for <strong>{WebUtility.HtmlEncode(company.Name)}</strong> is ready.</p>
+            {intro}
             <p>Company code: <strong>{WebUtility.HtmlEncode(company.Code)}</strong></p>
-            <p>Set your password to activate your account:</p>
-            <p><a href="{activationUrl}">Activate your account</a></p>
+            <p>Login email: <strong>{WebUtility.HtmlEncode(company.AdminEmail)}</strong></p>
+            {actionPrompt}
+            <p><a href="{activationUrl}">{linkLabel}</a></p>
             <p>This link expires in {_app.InvitationExpiryHours} hours.</p>
             """;
 
         try
         {
             return await _emailSender.SendAsync(
-                new EmailMessage(company.AdminEmail, $"Your {company.Name} HR portal account", body),
+                new EmailMessage(company.AdminEmail, subject, body),
                 ct);
         }
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "Invitation email failed for company {CompanyId}", company.Id);
             return EmailResult.Failed(ex.Message);
+        }
+    }
+
+    private async Task EnsureEmailUniqueAsync(string email, Guid? excludeCompanyId, EmailCheckScope scope, CancellationToken ct)
+    {
+        if (string.Equals(email.Trim(), "admin@hrnexus.com", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new ConflictException(
+                "Email 'admin@hrnexus.com' is reserved for the platform Super Admin account and cannot be assigned to a company.");
+        }
+
+        var conflict = await _emailUniqueness.FindConflictAsync(email, excludeCompanyId, scope, ct);
+        if (conflict is not null)
+        {
+            var location = string.IsNullOrWhiteSpace(conflict.CompanyName)
+                ? "another tenant"
+                : $"'{conflict.CompanyName}' ({conflict.CompanyCode})";
+            throw new ConflictException(
+                $"Email '{conflict.Email}' is already registered under {location}. Each email must be unique across all tenants and associated with one role only.");
         }
     }
 

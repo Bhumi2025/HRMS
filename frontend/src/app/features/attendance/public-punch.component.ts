@@ -7,6 +7,7 @@ import { EnrolledFace, FacePunchResult, LoginResponse } from '../../core/api/api
 import { FaceRecognitionService, FaceScanResult } from '../../core/services/face-recognition.service';
 import { safeParseDate } from '../../core/services/punch.service';
 import { SessionService } from '../../core/services/session.service';
+import { ThemeService } from '../../core/services/theme.service';
 
 interface PunchPopupData {
   success: boolean;
@@ -29,7 +30,6 @@ interface TerminalAuthState {
 }
 
 const TERMINAL_AUTH_KEY = 'hrms.punch.terminal.auth';
-const PUNCH_THEME_KEY = 'hrms.punch.theme';
 const ALLOWED_HR_ROLES = new Set(['hr manager', 'company admin', 'hrmanager', 'companyadmin']);
 
 /**
@@ -120,7 +120,7 @@ const ALLOWED_HR_ROLES = new Set(['hr manager', 'company admin', 'hrmanager', 'c
         <button
           type="button"
           class="btn-theme-toggle auth-theme-btn"
-          (click)="toggleTheme()"
+          (click)="toggleTheme($event)"
           [title]="isDarkMode() ? 'Switch to Light Mode' : 'Switch to Dark Mode'"
         >
           @if (isDarkMode()) {
@@ -247,7 +247,7 @@ const ALLOWED_HR_ROLES = new Set(['hr manager', 'company admin', 'hrmanager', 'c
             <button
               type="button"
               class="btn-header-action"
-              (click)="toggleTheme()"
+              (click)="toggleTheme($event)"
               [title]="isDarkMode() ? 'Switch to Light Mode' : 'Switch to Dark Mode'"
             >
               @if (isDarkMode()) {
@@ -1178,6 +1178,7 @@ export class PublicPunchComponent implements OnInit, AfterViewInit, OnDestroy {
   private readonly api = inject(ApiService);
   private readonly route = inject(ActivatedRoute);
   private readonly session = inject(SessionService);
+  private readonly theme = inject(ThemeService);
   protected readonly faceService = inject(FaceRecognitionService);
 
   @ViewChild('faceVideo') private faceVideoRef?: ElementRef<HTMLVideoElement>;
@@ -1188,8 +1189,8 @@ export class PublicPunchComponent implements OnInit, AfterViewInit, OnDestroy {
   private currentLon: number | null = null;
   private geoWatchId: number | null = null;
 
-  // Page-only theme state (defaults to dark mode)
-  protected readonly isDarkMode = signal<boolean>(this.readInitialTheme());
+  // Synced with global ThemeService (includes celestial sunburst/moonlight reveal)
+  protected readonly isDarkMode = this.theme.isDark;
 
   // Auth gate state
   protected readonly isUnlocked = signal(false);
@@ -1269,20 +1270,8 @@ export class PublicPunchComponent implements OnInit, AfterViewInit, OnDestroy {
     this.stopCamera();
   }
 
-  private readInitialTheme(): boolean {
-    try {
-      const saved = localStorage.getItem(PUNCH_THEME_KEY);
-      if (saved === 'light') return false;
-    } catch { }
-    return true;
-  }
-
-  protected toggleTheme(): void {
-    const next = !this.isDarkMode();
-    this.isDarkMode.set(next);
-    try {
-      localStorage.setItem(PUNCH_THEME_KEY, next ? 'dark' : 'light');
-    } catch { }
+  protected toggleTheme(event?: MouseEvent): void {
+    this.theme.toggle(event);
   }
 
   private isAllowedHrRole(role?: string | null): boolean {

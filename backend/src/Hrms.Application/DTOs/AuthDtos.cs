@@ -57,4 +57,4 @@ public sealed record SetPasswordInfoResponse(
 
 public sealed record SetPasswordRequest(
     [Required] string Token,
-    [Required, MinLength(8)] string NewPassword);
+    [Required, MinLength(6)] string NewPassword);

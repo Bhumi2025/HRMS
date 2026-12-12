@@ -20,7 +20,13 @@ import { ControlValueAccessor, NG_VALUE_ACCESSOR } from '@angular/forms';
 import { KeyStoreItem } from '../core/api/api.models';
 import { IconDirective } from '../core/icons/icon.directive';
 import { KeyGroupCacheService } from '../core/services/key-group-cache.service';
-import { attachMenuToBody, computeDropdownCoords, restoreMenuToHost } from './dropdown-position.util';
+import {
+  DROPDOWN_OPEN_EVENT,
+  activateOpenedDropdownMenu,
+  attachMenuToBody,
+  computeDropdownCoords,
+  restoreMenuToHost,
+} from './dropdown-position.util';
 
 export interface KeyOptionItem {
   key: string;
@@ -56,15 +62,15 @@ export interface KeyOptionItem {
         [attr.aria-expanded]="open()"
       >
         <span class="csel-label" [class.muted-label]="!selectedOption()">
-          @if (selectedOption()) {
+          @if (loading()) {
+            <span style="display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px;">
+              <span class="spinner-sm"></span> Loading...
+            </span>
+          } @else if (selectedOption()) {
             {{ selectedOption()!.value }}
             @if (selectedOption()!.isLegacy) {
               <span class="badge" style="font-size: 10px; margin-left: 6px; background: rgba(239,68,68,0.12); color: #dc2626;">Inactive</span>
             }
-          } @else if (loading()) {
-            <span style="display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px;">
-              <span class="spinner-sm"></span> Loading...
-            </span>
           } @else {
             {{ placeholder }}
           }
@@ -81,11 +87,11 @@ export interface KeyOptionItem {
         [style.top]="menuTop() ?? 'auto'"
         [style.bottom]="menuBottom() ?? 'auto'"
         [style.left.px]="menuLeft()"
-        [style.width.px]="menuWidth()"
+        [style.min-width.px]="menuWidth()"
         [style.max-height.px]="menuMaxHeight()"
       >
         @if (allowClear && innerValue()) {
-          <div class="csel-opt text-muted" (mousedown)="pickClear(); $event.preventDefault(); $event.stopPropagation()" (click)="$event.stopPropagation()" style="font-size: 12px; border-bottom: 1px solid var(--border);">
+          <div class="csel-opt text-muted" (click)="pickClear()" style="font-size: 12px; border-bottom: 1px solid var(--border);">
             <em>Clear selection</em>
           </div>
         }
@@ -103,8 +109,7 @@ export interface KeyOptionItem {
             <div
               class="csel-opt"
               [class.csel-active]="opt.value === innerValue() || opt.key === innerValue()"
-              (mousedown)="pick(opt); $event.preventDefault(); $event.stopPropagation()"
-              (click)="$event.stopPropagation()"
+              (click)="pick(opt)"
               style="display: flex; justify-content: space-between; align-items: center;"
             >
               <span>{{ opt.value }}</span>
@@ -202,7 +207,7 @@ export class KeyGroupSelectComponent implements OnInit, OnChanges, OnDestroy, Co
   private onTouched: () => void = () => { };
 
   private norm(s: string | null | undefined): string {
-    return (s || '').trim().toLowerCase().replace(/[\s_]+/g, '');
+    return (s || '').trim().toLowerCase().replace(/[\s_-]+/g, '');
   }
 
   /** Builds the displayed option list, including the current value even if inactive/legacy */
@@ -325,9 +330,11 @@ export class KeyGroupSelectComponent implements OnInit, OnChanges, OnDestroy, Co
   protected toggle(): void {
     if (this.disabledState()) return;
     if (!this.open()) {
-      attachMenuToBody(this.menuEl?.nativeElement);
+      const menu = this.menuEl?.nativeElement;
+      attachMenuToBody(menu);
       this.updatePosition();
       this.open.set(true);
+      activateOpenedDropdownMenu(menu);
       document.addEventListener('scroll', this.onViewportChange, true);
       window.addEventListener('resize', this.onViewportChange);
       this.onTouched();
@@ -339,7 +346,7 @@ export class KeyGroupSelectComponent implements OnInit, OnChanges, OnDestroy, Co
   private updatePosition(): void {
     try {
       const anchor = this.triggerBtn?.nativeElement ?? (this.elementRef.nativeElement as HTMLElement);
-      const coords = computeDropdownCoords(anchor);
+      const coords = computeDropdownCoords(anchor, { minWidth: 120, maxHeight: 230 });
       this.dropUp.set(coords.dropUp);
       this.menuTop.set(coords.top);
       this.menuBottom.set(coords.bottom);
@@ -374,6 +381,20 @@ export class KeyGroupSelectComponent implements OnInit, OnChanges, OnDestroy, Co
     this.onChange('');
     this.valueChange.emit('');
     this.close();
+  }
+
+  @HostListener('document:keydown.escape')
+  onEscapeKey(): void {
+    if (this.open()) {
+      this.close();
+    }
+  }
+
+  @HostListener(`document:${DROPDOWN_OPEN_EVENT}`, ['$event'])
+  onSiblingDropdownOpen(event: CustomEvent<HTMLElement>): void {
+    if (this.open() && event.detail !== this.menuEl?.nativeElement) {
+      this.close();
+    }
   }
 
   @HostListener('document:click', ['$event'])

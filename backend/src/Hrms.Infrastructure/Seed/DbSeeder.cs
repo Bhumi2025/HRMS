@@ -15,7 +15,7 @@ public static class DbSeeder
 {
     // ── Seeded login credentials (documented in README) ──
     public const string SuperAdminEmail = "admin@hrnexus.com";
-    public const string SuperAdminPassword = "Admin@123";
+    public const string SuperAdminPassword = "Admin@12345";
     public const string CompanyAdminEmail = "companyadmin@hrnexus.com";
     public const string CompanyAdminPassword = "Admin@123";
     public const string HrManagerEmail = "hr@hrnexus.com";
@@ -803,6 +803,7 @@ public static class DbSeeder
         Tag = tag,
         Severity = severity,
         PublishedAtUtc = published,
+        ExpiresAtUtc = published.AddDays(Hrms.Application.Services.AnnouncementService.DefaultExpiryDays),
     };
 
     private static Notification NewNotification(string iconKey, string title, string message, string timeLabel, bool read) => new()

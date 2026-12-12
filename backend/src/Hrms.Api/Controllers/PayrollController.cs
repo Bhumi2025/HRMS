@@ -1,11 +1,13 @@
 using Hrms.Application.Abstractions.Services;
 using Hrms.Application.DTOs;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
 namespace Hrms.Api.Controllers;
 
 [ApiController]
 [Route("api/payroll")]
+[Authorize]
 [Tags("Payroll")]
 public sealed class PayrollController : ControllerBase
 {
@@ -60,14 +62,27 @@ public sealed class PayrollController : ControllerBase
 
     /// <summary>Sends payslips to selected employees via registered email.</summary>
     [HttpPost("send-payslips")]
+    [Authorize(Policy = "HrAdmin")]
     [ProducesResponseType(typeof(SendPayslipsResultDto), StatusCodes.Status200OK)]
     public async Task<ActionResult<SendPayslipsResultDto>> SendPayslips(
         [FromBody] SendPayslipsRequest request,
         CancellationToken ct) =>
         Ok(await _payroll.SendPayslipsAsync(request, ct));
 
+    /// <summary>Returns editable employee payroll breakdown before finalizing a monthly run.</summary>
+    [HttpGet("run-preview")]
+    [Authorize(Policy = "HrAdmin")]
+    [ProducesResponseType(typeof(PayrollRunPreviewDto), StatusCodes.Status200OK)]
+    public async Task<ActionResult<PayrollRunPreviewDto>> RunPreview(
+        [FromQuery] int month,
+        [FromQuery] int year,
+        [FromQuery] decimal reductionPercent = 0,
+        CancellationToken ct = default) =>
+        Ok(await _payroll.GetRunPreviewAsync(month, year, reductionPercent, ct));
+
     /// <summary>Processes payroll for a month. Fails with 409 if that period already exists.</summary>
     [HttpPost("run")]
+    [Authorize(Policy = "HrAdmin")]
     [ProducesResponseType(typeof(PayrollRunDto), StatusCodes.Status201Created)]
     [ProducesResponseType(StatusCodes.Status409Conflict)]
     public async Task<ActionResult<PayrollRunDto>> Run(
@@ -79,6 +94,7 @@ public sealed class PayrollController : ControllerBase
     }
 
     [HttpDelete("runs/{runId:guid}")]
+    [Authorize(Policy = "HrAdmin")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> DeleteRun(Guid runId, CancellationToken ct)
@@ -87,12 +103,14 @@ public sealed class PayrollController : ControllerBase
         return deleted ? NoContent() : NotFound();
     }
 
+    // ── Payroll Groups ──
     [HttpGet("groups")]
     [ProducesResponseType(typeof(IReadOnlyList<PayrollGroupDto>), StatusCodes.Status200OK)]
     public async Task<ActionResult<IReadOnlyList<PayrollGroupDto>>> Groups(CancellationToken ct) =>
         Ok(await _payroll.GetGroupsAsync(ct));
 
     [HttpPost("groups")]
+    [Authorize(Policy = "HrAdmin")]
     [ProducesResponseType(typeof(PayrollGroupDto), StatusCodes.Status201Created)]
     public async Task<ActionResult<PayrollGroupDto>> CreateGroup(
         [FromBody] SavePayrollGroupRequest request,
@@ -103,6 +121,7 @@ public sealed class PayrollController : ControllerBase
     }
 
     [HttpPut("groups/{id:guid}")]
+    [Authorize(Policy = "HrAdmin")]
     [ProducesResponseType(typeof(PayrollGroupDto), StatusCodes.Status200OK)]
     public async Task<ActionResult<PayrollGroupDto>> UpdateGroup(
         Guid id,
@@ -111,6 +130,7 @@ public sealed class PayrollController : ControllerBase
         Ok(await _payroll.UpdateGroupAsync(id, request, ct));
 
     [HttpDelete("groups/{id:guid}")]
+    [Authorize(Policy = "HrAdmin")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     public async Task<IActionResult> DeleteGroup(Guid id, CancellationToken ct)
     {

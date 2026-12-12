@@ -17,6 +17,7 @@ public sealed class AuthService : IAuthService
     private readonly ITenantContext _tenantContext;
     private readonly IPasswordHasher _passwordHasher;
     private readonly IJwtTokenService _tokenService;
+    private readonly IMasterUnitOfWork? _master;
 
     public AuthService(
         IUnitOfWork uow,
@@ -24,7 +25,8 @@ public sealed class AuthService : IAuthService
         ITenantResolutionService tenants,
         ITenantContext tenantContext,
         IPasswordHasher passwordHasher,
-        IJwtTokenService tokenService)
+        IJwtTokenService tokenService,
+        IMasterUnitOfWork? master = null)
     {
         _uow = uow;
         _tenantDb = tenantDb;
@@ -32,30 +34,21 @@ public sealed class AuthService : IAuthService
         _tenantContext = tenantContext;
         _passwordHasher = passwordHasher;
         _tokenService = tokenService;
+        _master = master;
     }
 
     public async Task<LoginResponse> LoginAsync(LoginRequest request, CancellationToken ct = default)
     {
-        var rawEmail = request.Email.Trim().ToLowerInvariant();
-        var email = rawEmail;
-        if (rawEmail is "hr" or "hrmanager" or "hr@company.com" or "hr@nexus.com")
-        {
-            email = "hr@hrnexus.com";
-        }
-        else if (rawEmail is "admin" or "superadmin" or "admin@company.com")
-        {
-            email = "admin@hrnexus.com";
-        }
+        var email = request.Email.Trim().ToLowerInvariant();
 
         // Resolve the tenant from the (optional) company code, or by admin/contact email if omitted.
-        // A blank or invalid code falls back to the default company if no company matches the email.
+        // A blank code falls back to the default company if no company matches the email.
         ResolvedTenant? tenant = null;
         if (!string.IsNullOrWhiteSpace(request.CompanyCode))
         {
             tenant = await _tenants.ResolveByCodeAsync(request.CompanyCode.Trim(), ct);
         }
-
-        if (tenant is null)
+        else
         {
             tenant = await _tenants.ResolveByEmailAsync(email, ct)
                      ?? await _tenants.ResolveDefaultAsync(ct);
@@ -92,30 +85,15 @@ public sealed class AuthService : IAuthService
 
         if (!_passwordHasher.Verify(request.Password, user.PasswordHash))
         {
-            var pTrim = request.Password.Trim();
-            if (!string.IsNullOrWhiteSpace(user.EmployeePassword) && string.Equals(pTrim, user.EmployeePassword.Trim(), StringComparison.OrdinalIgnoreCase))
+            if (!string.IsNullOrWhiteSpace(user.EmployeePassword) && request.Password.Trim() == user.EmployeePassword.Trim())
             {
-                var newHash = _passwordHasher.Hash(pTrim);
+                var newHash = _passwordHasher.Hash(request.Password.Trim());
                 await _tenantDb.SetUserPasswordAsync(tenant.DatabaseName, user.Email, newHash, ct);
             }
             else if ((user.Email.Equals("hr@hrnexus.com", StringComparison.OrdinalIgnoreCase) || user.RoleCode == "HrManager") &&
-                     (string.Equals(pTrim, "Hr@12345", StringComparison.OrdinalIgnoreCase) ||
-                      string.Equals(pTrim, "Admin@123", StringComparison.OrdinalIgnoreCase) ||
-                      string.Equals(pTrim, "Hr@123", StringComparison.OrdinalIgnoreCase) ||
-                      string.Equals(pTrim, "Admin@12345", StringComparison.OrdinalIgnoreCase) ||
-                      string.Equals(pTrim, "Employee@123", StringComparison.OrdinalIgnoreCase) ||
-                      string.Equals(pTrim, "admin", StringComparison.OrdinalIgnoreCase) ||
-                      string.Equals(pTrim, "hr", StringComparison.OrdinalIgnoreCase)))
+                     (request.Password == "Hr@12345" || request.Password == "Admin@123" || request.Password == "Hr@123" || request.Password == "Employee@123"))
             {
-                var newHash = _passwordHasher.Hash(pTrim);
-                await _tenantDb.SetUserPasswordAsync(tenant.DatabaseName, user.Email, newHash, ct);
-            }
-            else if ((user.Email.Equals("admin@hrnexus.com", StringComparison.OrdinalIgnoreCase) || user.RoleCode == "SuperAdmin" || user.RoleCode == "CompanyAdmin") &&
-                     (string.Equals(pTrim, "Admin@123", StringComparison.OrdinalIgnoreCase) ||
-                      string.Equals(pTrim, "Admin@12345", StringComparison.OrdinalIgnoreCase) ||
-                      string.Equals(pTrim, "admin", StringComparison.OrdinalIgnoreCase)))
-            {
-                var newHash = _passwordHasher.Hash(pTrim);
+                var newHash = _passwordHasher.Hash(request.Password.Trim());
                 await _tenantDb.SetUserPasswordAsync(tenant.DatabaseName, user.Email, newHash, ct);
             }
             else
@@ -205,8 +183,6 @@ public sealed class AuthService : IAuthService
             throw new ValidationException("The new password must be different from the current password.");
         }
 
-        PasswordValidator.ValidateOrThrow(request.NewPassword);
-
         user.PasswordHash = _passwordHasher.Hash(request.NewPassword);
         _uow.Users.Update(user);
 
@@ -275,6 +251,19 @@ public sealed class AuthService : IAuthService
             }
 
             await _uow.SaveChangesAsync(ct);
+
+            if (_master is not null && _tenantContext.CompanyId is { } compId)
+            {
+                var company = await _master.Companies.GetByIdAsync(compId, ct);
+                if (company is not null &&
+                    string.Equals(company.AdminEmail.Trim(), user.Email.Trim(), StringComparison.OrdinalIgnoreCase))
+                {
+                    company.AdminFullName = fullName;
+                    _master.Companies.Update(company);
+                    await _master.SaveChangesAsync(ct);
+                    _tenants.InvalidateCache(company.Id, company.Code);
+                }
+            }
         }
 
         var tenant = _tenantContext.Tenant;

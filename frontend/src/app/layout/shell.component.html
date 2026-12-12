@@ -36,22 +36,32 @@
         <!-- Company Tenant Badge (tenant roles only, not for Super Admin) -->
         @if (role() !== 'Super Admin') {
         <div class="tenant-switcher-wrap" style="position: relative; margin-left: 8px;">
-          <div class="tenant-btn"
-            style="display: flex; align-items: center; gap: 8px; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 6px 12px; color: var(--text); font-weight: 700; font-size: 13px;">
+          @if (role() !== 'Employee') {
+          <a routerLink="/company" class="tenant-btn is-clickable" title="Open Company Module">
             <img [src]="companyLogo() || selectedTenant()?.logo || 'assets/images/shape-logo.png'" alt="Logo"
               (error)="$any($event.target).src = 'assets/images/shape-logo.png'"
-              style="width: 20px; height: 20px; object-fit: contain; border-radius: 4px;" />
-            <span>{{ currentCompanyName() }}</span>
+              class="tenant-logo-img" />
+            <span class="tenant-title-text">{{ currentCompanyName() }}</span>
+          </a>
+          } @else {
+          <div class="tenant-btn">
+            <img [src]="companyLogo() || selectedTenant()?.logo || 'assets/images/shape-logo.png'" alt="Logo"
+              (error)="$any($event.target).src = 'assets/images/shape-logo.png'"
+              class="tenant-logo-img" />
+            <span class="tenant-title-text">{{ currentCompanyName() }}</span>
           </div>
+          }
         </div>
         }
 
-        <!-- Header Greeting (Moved from Dashboard) -->
+        <!-- Header Greeting (Letter-by-letter intro on initial load) -->
         <div class="header-greeting"
           style="margin-left: 14px; display: flex; flex-direction: column; justify-content: center; min-width: 0;">
           <span
-            style="font-size: 13px; font-weight: 600; color: var(--text); line-height: 1.25; white-space: nowrap;">{{
-            greeting() }}, {{ userDisplayName() }}</span>
+            class="greet-text"
+            [class.is-animating]="animateGreeting()"
+            [attr.aria-label]="fullGreeting()"
+          >@for (ch of greetingChars(); track $index) {<span class="greet-char" [style.--char-idx]="$index">{{ ch }}</span>}</span>
         </div>
       </div>
       <div class="header-right" style="display: flex; align-items: center; gap: 8px;">
@@ -68,13 +78,7 @@
         </div>
         <!-- <div class="header-btn header-fullscreen-btn" data-tooltip="Fullscreen" style="cursor: pointer" (click)="toggleFullscreen()"
           [appIcon]="'expand'"></div> -->
-        <!-- <div
-          class="header-btn"
-          [attr.data-tooltip]="theme.isDark() ? 'Light Mode' : 'Dark Mode'"
-          style="cursor: pointer"
-          (click)="toggleDark()"
-          [appIcon]="theme.isDark() ? 'sun' : 'moon'"
-        ></div> -->
+        <app-theme-toggle />
         @if (role() !== 'Super Admin') {
         <div class="header-btn" data-tooltip="Notifications" id="notifBtn" (click)="ui.togglePanel('notif')"
           style="position: relative">

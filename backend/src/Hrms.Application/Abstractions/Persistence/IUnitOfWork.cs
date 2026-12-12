@@ -98,9 +98,9 @@ public interface IUnitOfWork
 
     IRepository<OffboardingRecord> OffboardingRecords { get; }
 
-    IRepository<PayrollGroup> PayrollGroups { get; }
-
     IRepository<LeaveBalanceAdjustment> LeaveBalanceAdjustments { get; }
+
+    IRepository<PayrollGroup> PayrollGroups { get; }
 
     Task<int> SaveChangesAsync(CancellationToken ct = default);
 

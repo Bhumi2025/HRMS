@@ -240,14 +240,14 @@ interface Tile {
         border-radius: 20px;
         line-height: 1.4;
       }
-      .ic-blue { background: #e8f0fe; color: #2563eb; }
-      .ic-indigo { background: #ede9fe; color: #6366f1; }
-      .ic-green { background: #dcfce7; color: #16a34a; }
-      .ic-teal { background: #ccfbf1; color: #0d9488; }
-      .ic-orange { background: #ffedd5; color: #ea580c; }
-      .ic-purple { background: #f3e8ff; color: #9333ea; }
-      .ic-amber { background: #fef3c7; color: #d97706; }
-      .ic-cyan { background: #cffafe; color: #0891b2; }
+      .ic-blue { background: var(--info-soft); color: var(--p); }
+      .ic-indigo { background: rgba(99, 102, 241, 0.14); color: #6366f1; }
+      .ic-green { background: var(--success-soft); color: var(--success); }
+      .ic-teal { background: rgba(20, 184, 166, 0.14); color: #14b8a6; }
+      .ic-orange { background: rgba(249, 115, 22, 0.14); color: #f97316; }
+      .ic-purple { background: rgba(168, 85, 247, 0.14); color: #a855f7; }
+      .ic-amber { background: var(--warning-soft); color: var(--warning); }
+      .ic-cyan { background: rgba(6, 182, 212, 0.14); color: #06b6d4; }
       .team-quick {
         display: grid;
         grid-template-columns: repeat(5, 1fr);

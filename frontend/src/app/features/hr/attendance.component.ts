@@ -3,14 +3,17 @@ import { AfterViewInit, Component, ElementRef, OnDestroy, OnInit, ViewChild, com
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterModule } from '@angular/router';
 import { ApiService } from '../../core/api/api.service';
-import { AttendanceRecord, EmployeeListItem, EmployeePunch, MonthlyMusterDay, TodayAttendanceOverview } from '../../core/api/api.models';
+import { AttendanceRecord, EmployeeListItem, EmployeePunch, MonthlyMusterDay, ShiftTemplateDto, TodayAttendanceOverview } from '../../core/api/api.models';
 import { IconDirective } from '../../core/icons/icon.directive';
 import { PermissionService } from '../../core/services/permission.service';
 import { SessionService } from '../../core/services/session.service';
 import { ToastService } from '../../core/services/toast.service';
 import { UiService } from '../../core/services/ui.service';
+import { extractApiError } from '../../core/utils/validation.util';
 import { TablePaginationComponent, paginateSlice } from '../../shared/table-pagination.component';
 import { NoAutofillDirective } from '../../shared/no-autofill.directive';
+import { SelectComponent, SelectOption } from '../../shared/select.component';
+import { Time12hPickerComponent, normalizeTime24h } from '../../shared/time-12h-picker.component';
 
 interface Regularization {
   id: string;
@@ -22,6 +25,7 @@ interface Regularization {
   outTime: string;
   reason: string;
   status: 'Pending' | 'Approved' | 'Rejected' | string;
+  dayType?: string | null;
 }
 
 interface DynamicAttendanceRow {
@@ -91,12 +95,12 @@ interface MusterDay {
 
 @Component({
   selector: 'app-attendance',
-  imports: [CommonModule, FormsModule, IconDirective, RouterModule, TablePaginationComponent, NoAutofillDirective],
+  imports: [CommonModule, FormsModule, IconDirective, RouterModule, TablePaginationComponent, NoAutofillDirective, SelectComponent, Time12hPickerComponent],
   template: `
-    <!-- Top Action Header (only shown in Daily Punch Log & Regularization) -->
+    <!-- Top Action Header -->
     @if (tab() !== 'muster') {
       <div class="flex justify-end items-center" style="margin-bottom: 20px; flex-wrap: wrap; gap: 12px;">
-        <div class="flex gap-2">
+        <div class="flex gap-2" style="flex-wrap: wrap;">
           <button class="btn btn-outline btn-sm" style="display: flex; align-items: center; gap: 6px;" (click)="exportCsv()">
             <span [appIcon]="'download'"></span> Export CSV
           </button>
@@ -129,45 +133,43 @@ interface MusterDay {
     }
 
     <!-- Main Navigation Tabs -->
-    @if (tab() !== 'muster') {
-      <div class="tabs-nav-bar" style="display: flex; gap: 8px; border-bottom: 1px solid var(--border); margin-bottom: 20px;">
-        <button 
-          class="tab-btn" 
-          [class.active]="tab() === 'daily'" 
-          (click)="tab.set('daily')"
+    <div class="tabs-nav-bar" style="display: flex; gap: 8px; border-bottom: 1px solid var(--border); margin-bottom: 20px; flex-wrap: wrap;">
+      <button
+        class="tab-btn"
+        [class.active]="tab() === 'daily'"
+        (click)="tab.set('daily')"
+        style="padding: 10px 18px; font-weight: 700; font-size: 13px; border: none; background: transparent; cursor: pointer; border-bottom: 2.5px solid transparent;"
+        [style.border-bottom-color]="tab() === 'daily' ? 'var(--p)' : 'transparent'"
+        [style.color]="tab() === 'daily' ? 'var(--p)' : 'var(--muted)'"
+      >
+        Daily Punch Log
+      </button>
+      <button
+        class="tab-btn"
+        [class.active]="tab() === 'muster'"
+        (click)="openMusterTab()"
+        style="padding: 10px 18px; font-weight: 700; font-size: 13px; border: none; background: transparent; cursor: pointer; border-bottom: 2.5px solid transparent;"
+        [style.border-bottom-color]="tab() === 'muster' ? 'var(--p)' : 'transparent'"
+        [style.color]="tab() === 'muster' ? 'var(--p)' : 'var(--muted)'"
+      >
+        Monthly Muster (Employee View)
+      </button>
+      @if (canReg()) {
+        <button
+          class="tab-btn"
+          [class.active]="tab() === 'reg'"
+          (click)="tab.set('reg')"
           style="padding: 10px 18px; font-weight: 700; font-size: 13px; border: none; background: transparent; cursor: pointer; border-bottom: 2.5px solid transparent;"
-          [style.border-bottom-color]="tab() === 'daily' ? 'var(--p)' : 'transparent'"
-          [style.color]="tab() === 'daily' ? 'var(--p)' : 'var(--muted)'"
+          [style.border-bottom-color]="tab() === 'reg' ? 'var(--p)' : 'transparent'"
+          [style.color]="tab() === 'reg' ? 'var(--p)' : 'var(--muted)'"
         >
-          Daily Punch Log
+          Regularization Requests
+          <span style="background: var(--p); color: #fff; font-size: 11px; font-weight: 700; padding: 2px 7px; border-radius: 20px; margin-left: 6px;">
+            {{ pendingCount() }}
+          </span>
         </button>
-        <button 
-          class="tab-btn" 
-          [class.active]="tab() === 'muster'" 
-          (click)="openMusterTab()"
-          style="padding: 10px 18px; font-weight: 700; font-size: 13px; border: none; background: transparent; cursor: pointer; border-bottom: 2.5px solid transparent;"
-          [style.border-bottom-color]="tab() === 'muster' ? 'var(--p)' : 'transparent'"
-          [style.color]="tab() === 'muster' ? 'var(--p)' : 'var(--muted)'"
-        >
-          Monthly Muster (1 Employee)
-        </button>
-        @if (canReg()) {
-          <button 
-            class="tab-btn" 
-            [class.active]="tab() === 'reg'" 
-            (click)="tab.set('reg')"
-            style="padding: 10px 18px; font-weight: 700; font-size: 13px; border: none; background: transparent; cursor: pointer; border-bottom: 2.5px solid transparent;"
-            [style.border-bottom-color]="tab() === 'reg' ? 'var(--p)' : 'transparent'"
-            [style.color]="tab() === 'reg' ? 'var(--p)' : 'var(--muted)'"
-          >
-            Regularization Requests
-            <span style="background: var(--p); color: #fff; font-size: 11px; font-weight: 700; padding: 2px 7px; border-radius: 20px; margin-left: 6px;">
-              {{ pendingCount() }}
-            </span>
-          </button>
-        }
-      </div>
-    }
+      }
+    </div>
 
     <!-- TAB 1: DAILY PUNCH LOG WIDGET -->
     @if (tab() === 'daily') {
@@ -236,43 +238,22 @@ interface MusterDay {
             />
 
             <!-- Status Dropdown Filter -->
-            <select 
-              class="form-control" 
-              style="width: 130px; font-size: 12px; padding: 6px 10px;"
-              [ngModel]="filterStatus()"
-              (ngModelChange)="onFilterStatusChange($event)"
-            >
-              <option value="">All Statuses</option>
-              <option value="Present">Present</option>
-              <option value="Late">Late</option>
-              <option value="HalfDay">Half Day</option>
-              <option value="Absent">Absent</option>
-              <option value="OnLeave">On Leave</option>
-            </select>
+            <app-select
+              width="140px"
+              [options]="dailyStatusOptions"
+              [value]="filterStatus()"
+              (valueChange)="onFilterStatusChange($event)"
+            />
 
             <!-- Refresh Button -->
             <button 
               class="btn btn-outline btn-sm" 
-              style="display: flex; align-items: center; gap: 6px; padding: 6px 14px; cursor: pointer; transition: all 0.2s ease;"
-              [disabled]="isRefreshingDaily()"
+              style="display: flex; align-items: center; gap: 5px; padding: 6px 12px;"
               (click)="refreshDailyAttendance()"
               title="Refresh live attendance"
             >
-              <svg 
-                width="14" 
-                height="14" 
-                viewBox="0 0 24 24" 
-                fill="none" 
-                stroke="currentColor" 
-                stroke-width="2.2"
-                [class.refresh-icon-spin]="isRefreshingDaily()"
-              >
-                <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/>
-                <path d="M3 3v5h5"/>
-                <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/>
-                <path d="M16 21h5v-5"/>
-              </svg>
-              <span>{{ isRefreshingDaily() ? 'Refreshing...' : 'Refresh' }}</span>
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 21h5v-5"/></svg>
+              Refresh
             </button>
           </div>
         </div>
@@ -281,7 +262,7 @@ interface MusterDay {
           <span [appIcon]="'chevron-right'"></span> Swipe horizontally to view all employee punch records
         </div>
 
-        <div class="table-wrap custom-scroll daily-punch-table-wrap" [class.table-refresh-blink]="isRefreshingDaily()">
+        <div class="table-wrap custom-scroll daily-punch-table-wrap">
           <table class="daily-punch-table" style="width: 100%; min-width: 1080px; border-collapse: collapse;">
             <thead style="position: sticky; top: 0; z-index: 5; background: var(--surface, #fff); box-shadow: 0 1px 2px rgba(0,0,0,0.06);">
               <tr>
@@ -590,14 +571,13 @@ interface MusterDay {
                 </div>
 
                 <!-- Status select filter -->
-                <select class="status-dropdown-pill" [ngModel]="timelineStatusFilter()" (ngModelChange)="timelineStatusFilter.set($event); musterPage.set(1)">
-                  <option value="">All Status</option>
-                  <option value="present">Present</option>
-                  <option value="late">Late</option>
-                  <option value="dayoff">Day Off</option>
-                  <option value="overtime">Overtime</option>
-                  <option value="absent">Absent</option>
-                </select>
+                <app-select
+                  [pill]="true"
+                  width="126px"
+                  [options]="timelineStatusOptions"
+                  [value]="timelineStatusFilter()"
+                  (valueChange)="timelineStatusFilter.set($event); musterPage.set(1)"
+                />
 
                 <!-- Quick jump to Today button -->
                 <button
@@ -663,9 +643,9 @@ interface MusterDay {
                           } @else if (day.status === 'Present') {
                             <span class="badge-present-pill">✓ Present</span>
                           } @else if (day.status === 'HalfDay') {
-                            <span class="badge-present-pill" style="background:#ffedd5; color:#ea580c;">Half Day</span>
+                            <span class="badge-present-pill" style="background: var(--warning-soft); color: var(--warning-text);">Half Day</span>
                           } @else if (day.status === 'Late') {
-                            <span class="badge-present-pill" style="background:#fef3c7; color:#d97706;">Late</span>
+                            <span class="badge-present-pill" style="background: var(--warning-soft); color: var(--warning-text);">Late</span>
                           }
                         </div>
                       </div>
@@ -755,6 +735,7 @@ interface MusterDay {
                         <th>Break Hours</th>
                         <th>Productive Hours</th>
                         <th>Extra Time</th>
+                        <th>Shift</th>
                         <th>Location</th>
                         <th>Job</th>
                         <th style="text-align: center;">Actions</th>
@@ -784,21 +765,14 @@ interface MusterDay {
                             }
                           </td>
                           <td>
-                            <div class="action-select-box">
-                              <span class="action-bullet" 
-                                [class.bullet-ongoing]="day.actionStatus === 'On Going'" 
-                                [class.bullet-present]="day.actionStatus === 'Present (P)'" 
-                                [class.bullet-weekend]="day.actionStatus === 'Weekend'" 
+                            <div class="action-select-box" style="padding: 4px 10px;">
+                              <span class="action-bullet"
+                                [class.bullet-ongoing]="day.actionStatus === 'On Going'"
+                                [class.bullet-present]="day.actionStatus === 'Present (P)'"
+                                [class.bullet-weekend]="day.actionStatus === 'Weekend'"
                                 [class.bullet-absent]="day.actionStatus === 'Absent (A)'"
                               ></span>
-                              <select class="action-dropdown" [ngModel]="day.actionStatus" (ngModelChange)="onAttendanceActionChange(day, $event)">
-                                <option value="Present (P)">Present (P)</option>
-                                <option value="On Going">On Going</option>
-                                <option value="Weekend">Weekend</option>
-                                <option value="Absent (A)">Absent (A)</option>
-                                <option value="Half Day">Half Day</option>
-                                <option value="On Leave">On Leave</option>
-                              </select>
+                              <span style="font-size: 12.5px; font-weight: 600;">{{ day.actionStatus }}</span>
                             </div>
                           </td>
                           <td class="cell-clock-in">
@@ -815,6 +789,13 @@ interface MusterDay {
                           <td>{{ day.breakHoursStr }}</td>
                           <td>{{ day.productiveHoursStr }}</td>
                           <td [class.extra-positive]="day.extraTimeStr !== '—'">{{ day.extraTimeStr }}</td>
+                          <td>
+                            @if (day.shiftName && day.shiftName !== '—') {
+                              <span class="shift-badge-link">{{ day.shiftName }}</span>
+                            } @else {
+                              <span class="dash">—</span>
+                            }
+                          </td>
                           <td>{{ day.locationName }}</td>
                           <td>{{ day.jobRole }}</td>
                           <td style="text-align: center;">
@@ -963,32 +944,54 @@ interface MusterDay {
       <div class="modal-overlay open" (click)="showRegModal.set(false)">
         <div class="modal" style="max-width: 480px;" (click)="$event.stopPropagation()">
           <div class="modal-header">
-            <div style="font-size: 1.1rem; font-weight: 700;">Request Attendance Regularization</div>
+            <div style="font-size: 1.1rem; font-weight: 700;">{{ canReg() ? 'Update Attendance Timing' : 'Request Attendance Regularization' }}</div>
             <button class="btn btn-ghost btn-sm" (click)="showRegModal.set(false)"><span [appIcon]="'x'"></span></button>
           </div>
           <div class="modal-body">
             <div class="form-group">
               <label class="form-label">Employee <span style="color: var(--danger)">*</span></label>
-              <select class="form-control" [(ngModel)]="newReg.employeeId" (ngModelChange)="onRegEmpChange($event)">
-                @for (e of employees(); track e.id) {
-                  <option [value]="e.id">{{ e.fullName }} ({{ e.department }})</option>
-                }
-              </select>
-            </div>
-            <div class="form-group">
-              <label class="form-label">Date <span style="color: var(--danger)">*</span></label>
-              <input class="form-control" type="date" [(ngModel)]="newReg.date" />
+              <app-select
+                width="100%"
+                placeholder="Select Employee"
+                [options]="employeeDeptOptions()"
+                [(ngModel)]="newReg.employeeId"
+                (ngModelChange)="onRegEmpChange($event)"
+              />
             </div>
             <div class="grid-2" style="gap: 12px;">
               <div class="form-group">
-                <label class="form-label">Check-In Time <span style="color: var(--danger)">*</span></label>
-                <input class="form-control" type="time" [(ngModel)]="newReg.inTime" />
+                <label class="form-label">Date <span style="color: var(--danger)">*</span></label>
+                <input class="form-control" type="date" [(ngModel)]="newReg.date" />
               </div>
               <div class="form-group">
-                <label class="form-label">Check-Out Time <span style="color: var(--danger)">*</span></label>
-                <input class="form-control" type="time" [(ngModel)]="newReg.outTime" />
+                <label class="form-label">Shift <span style="color: var(--danger)">*</span></label>
+                <app-select
+                  width="100%"
+                  [options]="regShiftModeOptions"
+                  [(ngModel)]="newReg.shiftMode"
+                  (ngModelChange)="onRegShiftModeChange($event)"
+                />
               </div>
             </div>
+            <div style="font-size: 11.5px; color: var(--muted); margin: -4px 0 12px 0;">
+              {{ activeRegShiftInfo() }}
+            </div>
+            @if (newReg.shiftMode === 'Weekend') {
+              <div style="padding: 10px 12px; border-radius: 8px; border: 1px solid rgba(59, 130, 246, 0.3); background: rgba(59, 130, 246, 0.08); color: var(--text); font-size: 12px; margin-bottom: 14px;">
+                Weekend / Day Off selected — Check-In &amp; Check-Out timings will be cleared and this date marked as <strong>Weekend</strong>.
+              </div>
+            } @else {
+              <div class="grid-2" style="gap: 12px;">
+                <div class="form-group">
+                  <label class="form-label">Check-In Time <span style="color: var(--danger)">*</span></label>
+                  <app-time-picker [(ngModel)]="newReg.inTime" />
+                </div>
+                <div class="form-group">
+                  <label class="form-label">Check-Out Time <span style="color: var(--danger)">*</span></label>
+                  <app-time-picker [(ngModel)]="newReg.outTime" />
+                </div>
+              </div>
+            }
             <div class="form-group">
               <label class="form-label">Reason <span style="color: var(--danger)">*</span></label>
               <textarea class="form-control" rows="3" [(ngModel)]="newReg.reason" placeholder="Reason for missed punch or regularization..."></textarea>
@@ -996,7 +999,7 @@ interface MusterDay {
           </div>
           <div class="modal-footer">
             <button class="btn btn-outline" (click)="showRegModal.set(false)">Cancel</button>
-            <button class="btn btn-primary" (click)="submitNewReg()">Submit Request</button>
+            <button class="btn btn-primary" (click)="submitNewReg()">{{ canReg() ? 'Apply Update' : 'Submit Request' }}</button>
           </div>
         </div>
       </div>
@@ -1008,19 +1011,21 @@ interface MusterDay {
         <div class="modal" style="max-width: 520px; width: 100%;" (click)="$event.stopPropagation()">
           <div class="modal-header">
             <div>
-              <div style="font-size: 1.15rem; font-weight: 700; color: var(--text, #0f172a);">Record Live Punch</div>
-              <div style="font-size: 12px; color: var(--muted, #64748b); margin-top: 2px;">Track employee attendance status and manually log a punch</div>
+              <div style="font-size: 1.15rem; font-weight: 700; color: var(--text, #0f172a);">Record Manual / Live Punch</div>
+              <div style="font-size: 12px; color: var(--muted, #64748b); margin-top: 2px;">Log a punch for the current time or specify a past/manual date &amp; time</div>
             </div>
             <button class="btn btn-ghost btn-sm" (click)="showPunchModal.set(false)"><span [appIcon]="'x'"></span></button>
           </div>
           <div class="modal-body" style="padding: 18px 24px;">
             <div class="form-group" style="margin-bottom: 14px;">
               <label class="form-label" style="font-size: 13px; font-weight: 600;">Employee <span style="color: var(--danger)">*</span></label>
-              <select class="form-control" [(ngModel)]="punchForm.employeeId" (change)="updateDefaultPunchTypeForSelected()">
-                @for (e of employees(); track e.id) {
-                  <option [value]="e.id">{{ e.fullName }} ({{ e.department }})</option>
-                }
-              </select>
+              <app-select
+                width="100%"
+                placeholder="Select Employee"
+                [options]="employeeDeptOptions()"
+                [(ngModel)]="punchForm.employeeId"
+                (ngModelChange)="updateDefaultPunchTypeForSelected()"
+              />
             </div>
 
             <!-- Employee Live Tracking Summary Card -->
@@ -1065,7 +1070,21 @@ interface MusterDay {
               </div>
             </div>
 
-            <div class="form-group" style="margin-top: 16px; margin-bottom: 14px;">
+            <div style="display: grid; grid-template-columns: 1fr 1fr auto; gap: 10px; align-items: end; margin-top: 14px; margin-bottom: 4px;">
+              <div class="form-group" style="margin: 0;">
+                <label class="form-label" style="font-size: 13px; font-weight: 600;">Punch Date <span style="color: var(--danger)">*</span></label>
+                <input class="form-control" type="date" [(ngModel)]="punchForm.punchDate" />
+              </div>
+              <div class="form-group" style="margin: 0;">
+                <label class="form-label" style="font-size: 13px; font-weight: 600;">Punch Time <span style="color: var(--danger)">*</span></label>
+                <app-time-picker [(ngModel)]="punchForm.punchTime" />
+              </div>
+              <button type="button" class="btn btn-outline btn-sm" (click)="setPunchNow()" style="height: 38px;">
+                Use Now
+              </button>
+            </div>
+
+            <div class="form-group" style="margin-top: 14px; margin-bottom: 14px;">
               <label class="form-label" style="font-size: 13px; font-weight: 600; margin-bottom: 8px; display: block;">Punch Type <span style="color: var(--danger)">*</span></label>
               <div class="punch-type-selector">
                 <label class="punch-type-option" [class.selected]="punchForm.punchType === 'ClockIn'">
@@ -1084,12 +1103,12 @@ interface MusterDay {
                 </label>
                 <label class="punch-type-option" [class.selected]="punchForm.punchType === 'BreakIn'">
                   <input type="radio" [(ngModel)]="punchForm.punchType" value="BreakIn" name="punchType" />
-                  <span class="punch-type-icon" style="background:#fef3c7; color:#d97706; font-size:12px;">☕</span>
+                  <span class="punch-type-icon" style="background: var(--warning-soft); color: var(--warning-text); font-size:12px;">☕</span>
                   <span class="punch-type-text">Start Break</span>
                 </label>
                 <label class="punch-type-option" [class.selected]="punchForm.punchType === 'BreakOut'">
                   <input type="radio" [(ngModel)]="punchForm.punchType" value="BreakOut" name="punchType" />
-                  <span class="punch-type-icon" style="background:#e0f2fe; color:#0284c7; font-size:12px;">⚡</span>
+                  <span class="punch-type-icon" style="background: var(--info-soft); color: var(--info-text); font-size:12px;">⚡</span>
                   <span class="punch-type-text">End Break</span>
                 </label>
               </div>
@@ -1099,7 +1118,7 @@ interface MusterDay {
               <input class="form-control" type="text" [(ngModel)]="punchForm.note" placeholder="Optional punch note or reason..." style="border-radius: 8px; border: 1px solid #cbd5e1; padding: 9px 12px; font-size: 13.5px;" />
             </div>
           </div>
-          <div class="modal-footer" style="padding: 14px 24px; background: #f8fafc; border-top: 1px solid #e2e8f0;">
+          <div class="modal-footer" style="padding: 14px 24px; background: var(--surface-2); border-top: 1px solid var(--border);">
             <button class="btn btn-outline" (click)="showPunchModal.set(false)" [disabled]="recordingPunch()">Cancel</button>
             <button class="btn btn-primary" (click)="submitQuickPunch()" [disabled]="recordingPunch()">
               @if (recordingPunch()) {
@@ -1125,8 +1144,8 @@ interface MusterDay {
 
       /* ── Employee Live Tracking Summary Card in Quick Punch Modal ── */
       .emp-tracking-card {
-        background: #f8fafc;
-        border: 1px solid #e2e8f0;
+        background: var(--surface-2);
+        border: 1px solid var(--border);
         border-radius: 12px;
         padding: 14px 16px;
         margin-bottom: 16px;
@@ -1162,9 +1181,9 @@ interface MusterDay {
         align-items: center;
         gap: 6px;
         font-size: 11px;
-        color: #64748b;
-        background: #ffffff;
-        border: 1px solid #e2e8f0;
+        color: var(--muted);
+        background: var(--surface);
+        border: 1px solid var(--border);
         padding: 3px 10px;
         border-radius: 6px;
         font-weight: 500;
@@ -1173,8 +1192,8 @@ interface MusterDay {
         display: grid;
         grid-template-columns: repeat(3, 1fr);
         gap: 10px;
-        background: #ffffff;
-        border: 1px solid #edf2f7;
+        background: var(--surface);
+        border: 1px solid var(--border);
         border-radius: 10px;
         padding: 10px 14px;
       }
@@ -1187,24 +1206,24 @@ interface MusterDay {
         font-size: 10px;
         font-weight: 600;
         text-transform: uppercase;
-        color: #64748b;
+        color: var(--muted);
         letter-spacing: 0.04em;
       }
       .tracking-metric-item .t-value {
         font-size: 13px;
         font-weight: 700;
-        color: #0f172a;
+        color: var(--text);
       }
       .tracking-metric-item .t-value.highlight {
-        color: #2563eb;
+        color: var(--p);
       }
       .tracking-bottom-row {
         display: flex;
         align-items: center;
         justify-content: space-between;
         font-size: 11px;
-        color: #64748b;
-        border-top: 1px dashed #e2e8f0;
+        color: var(--muted);
+        border-top: 1px dashed var(--border-strong);
         padding-top: 8px;
       }
       .t-last-punch {
@@ -1220,11 +1239,11 @@ interface MusterDay {
       }
       .t-last-val {
         font-weight: 600;
-        color: #334155;
+        color: var(--text-2);
       }
       .t-punch-count {
-        background: #edf2f7;
-        color: #475569;
+        background: var(--surface-3);
+        color: var(--text-2);
         font-size: 10px;
         font-weight: 700;
         padding: 2px 8px;
@@ -1246,27 +1265,27 @@ interface MusterDay {
         gap: 8px;
         padding: 10px 16px;
         border-radius: 8px;
-        border: 1.5px solid #e2e8f0;
-        background: #ffffff;
+        border: 1.5px solid var(--border-strong);
+        background: var(--surface);
         cursor: pointer;
         font-weight: 600;
         font-size: 13.5px;
-        color: #475569;
+        color: var(--text-2);
         transition: all 0.15s ease-in-out;
         user-select: none;
       }
       .punch-type-option:hover {
-        border-color: #cbd5e1;
-        background: #f8fafc;
+        border-color: var(--border-strong);
+        background: var(--surface-2);
       }
       .punch-type-option.selected {
-        border-color: #2563eb;
-        background: #eff6ff;
-        color: #1d4ed8;
+        border-color: var(--p);
+        background: var(--p-soft);
+        color: var(--info-text);
         box-shadow: 0 1px 3px rgba(37, 99, 235, 0.12);
       }
       .punch-type-option input[type="radio"] {
-        accent-color: #2563eb;
+        accent-color: var(--p);
         cursor: pointer;
         margin: 0;
       }
@@ -1299,9 +1318,9 @@ interface MusterDay {
 
       /* ── Daily Records Action Button (Fix Image 1 Overlap) ── */
       .btn-view-muster {
-        background: #eff6ff;
-        color: #2563eb;
-        border: 1px solid #bfdbfe;
+        background: var(--info-soft);
+        color: var(--p);
+        border: 1px solid rgba(59, 130, 246, 0.3);
         font-size: 11px;
         font-weight: 700;
         padding: 5px 12px;
@@ -1315,9 +1334,9 @@ interface MusterDay {
         transition: all 0.15s ease;
       }
       .btn-view-muster:hover {
-        background: #2563eb;
+        background: var(--p);
         color: #ffffff;
-        border-color: #2563eb;
+        border-color: var(--p);
         transform: translateY(-1px);
       }
 
@@ -1330,15 +1349,15 @@ interface MusterDay {
         height: 6px;
       }
       .custom-scroll::-webkit-scrollbar-track {
-        background: #f1f5f9;
+        background: var(--surface-3);
         border-radius: 4px;
       }
       .custom-scroll::-webkit-scrollbar-thumb {
-        background: #cbd5e1;
+        background: var(--border-strong);
         border-radius: 4px;
       }
       .custom-scroll::-webkit-scrollbar-thumb:hover {
-        background: #94a3b8;
+        background: var(--muted);
       }
 
       /* ── Time Management & Muster Split View (Image 2) ── */
@@ -1499,21 +1518,21 @@ interface MusterDay {
         overflow-y: auto;
         padding-right: 4px;
         scrollbar-width: thin;
-        scrollbar-color: #94a3b8 #f1f5f9;
+        scrollbar-color: var(--muted) var(--surface-3);
       }
       .roster-scroll-container::-webkit-scrollbar {
         width: 6px;
       }
       .roster-scroll-container::-webkit-scrollbar-track {
-        background: #f1f5f9;
+        background: var(--surface-3);
         border-radius: 4px;
       }
       .roster-scroll-container::-webkit-scrollbar-thumb {
-        background: #94a3b8;
+        background: var(--border-strong);
         border-radius: 4px;
       }
       .roster-scroll-container::-webkit-scrollbar-thumb:hover {
-        background: #64748b;
+        background: var(--muted);
       }
       .roster-item-card {
         display: flex;
@@ -1529,8 +1548,8 @@ interface MusterDay {
         background: var(--bg);
       }
       .roster-item-card.active {
-        background: #f0fdf4;
-        border-color: #bbf7d0;
+        background: var(--success-soft);
+        border-color: rgba(16, 185, 129, 0.35);
       }
       .roster-user-left {
         display: flex;
@@ -1623,9 +1642,9 @@ interface MusterDay {
         transition: all 0.15s ease;
       }
       .detail-close-btn:hover {
-        background: #fee2e2;
-        color: #ef4444;
-        border-color: #fca5a5;
+        background: var(--danger-soft);
+        color: var(--danger-text);
+        border-color: rgba(239, 68, 68, 0.4);
       }
 
       /* Employee Profile Banner */
@@ -1650,8 +1669,8 @@ interface MusterDay {
         width: 48px;
         height: 48px;
         border-radius: 50%;
-        background: #dbeafe;
-        color: #1e40af;
+        background: var(--p-soft);
+        color: var(--info-text);
         font-size: 18px;
         font-weight: 800;
         display: flex;
@@ -1675,15 +1694,15 @@ interface MusterDay {
       .meta-val { color: var(--text); font-weight: 700; }
       .meta-divider { color: var(--muted); opacity: 0.6; }
       .emp-id-badge {
-        background: #f1f5f9;
-        color: #334155;
+        background: var(--surface-3);
+        color: var(--text-2);
         font-weight: 700;
         padding: 2px 7px;
         border-radius: 4px;
       }
       .phone-badge {
-        background: #f0fdf4;
-        color: #15803d;
+        background: var(--success-soft);
+        color: var(--success-text);
         font-weight: 700;
         padding: 2px 7px;
         border-radius: 4px;
@@ -1753,21 +1772,21 @@ interface MusterDay {
         overflow-y: auto;
         padding: 12px 16px;
         scrollbar-width: thin;
-        scrollbar-color: #94a3b8 #f1f5f9;
+        scrollbar-color: var(--muted) var(--surface-3);
       }
       .timeline-widget-scroll::-webkit-scrollbar {
         width: 7px;
       }
       .timeline-widget-scroll::-webkit-scrollbar-track {
-        background: #f1f5f9;
+        background: var(--surface-3);
         border-radius: 6px;
       }
       .timeline-widget-scroll::-webkit-scrollbar-thumb {
-        background: #94a3b8;
+        background: var(--border-strong);
         border-radius: 6px;
       }
       .timeline-widget-scroll::-webkit-scrollbar-thumb:hover {
-        background: #64748b;
+        background: var(--muted);
       }
       .search-clear-mini {
         border: none;
@@ -1916,8 +1935,8 @@ interface MusterDay {
         box-shadow: 0 3px 10px rgba(0,0,0,0.04);
       }
       .is-today-card {
-        border-color: #3b82f6;
-        background: #f8faff;
+        border-color: var(--p);
+        background: var(--p-soft);
         box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.2);
       }
       .btn-today-pill {
@@ -1925,9 +1944,9 @@ interface MusterDay {
         align-items: center;
         gap: 4px;
         padding: 5px 12px;
-        background: #eff6ff;
-        color: #1d4ed8;
-        border: 1px solid #bfdbfe;
+        background: var(--info-soft);
+        color: var(--info-text);
+        border: 1px solid rgba(59, 130, 246, 0.35);
         border-radius: 8px;
         font-size: 11px;
         font-weight: 700;
@@ -1935,8 +1954,8 @@ interface MusterDay {
         transition: all 0.15s ease;
       }
       .btn-today-pill:hover {
-        background: #dbeafe;
-        border-color: #93c5fd;
+        background: var(--p-mid);
+        border-color: var(--p);
       }
 
       .gantt-card-header {
@@ -1969,8 +1988,8 @@ interface MusterDay {
       }
       .btn-ot-reject {
         background: none;
-        border: 1px solid #e2e8f0;
-        color: #ef4444;
+        border: 1px solid var(--border-strong);
+        color: var(--danger);
         width: 22px;
         height: 22px;
         border-radius: 5px;
@@ -1982,7 +2001,7 @@ interface MusterDay {
         cursor: pointer;
       }
       .btn-ot-approve {
-        background: #0f172a;
+        background: var(--p);
         color: #ffffff;
         border: none;
         border-radius: 6px;
@@ -1992,34 +2011,34 @@ interface MusterDay {
         cursor: pointer;
         transition: background 0.15s ease;
       }
-      .btn-ot-approve:hover { background: #1e293b; }
+      .btn-ot-approve:hover { background: var(--p-dark); }
       .ot-badge-approved {
-        background: #dcfce7;
-        color: #15803d;
+        background: var(--success-soft);
+        color: var(--success-text);
         font-size: 11px;
         font-weight: 700;
         padding: 3px 8px;
         border-radius: 6px;
       }
       .badge-requested-off {
-        background: #fef08a;
-        color: #854d0e;
+        background: var(--warning-soft);
+        color: var(--warning-text);
         font-size: 11px;
         font-weight: 700;
         padding: 3px 8px;
         border-radius: 6px;
       }
       .badge-weekend-pill {
-        background: #e0f2fe;
-        color: #0369a1;
+        background: var(--info-soft);
+        color: var(--info-text);
         font-size: 11px;
         font-weight: 700;
         padding: 3px 8px;
         border-radius: 6px;
       }
       .badge-present-pill {
-        background: #f0fdf4;
-        color: #15803d;
+        background: var(--success-soft);
+        color: var(--success-text);
         font-size: 11px;
         font-weight: 700;
         padding: 3px 8px;
@@ -2081,12 +2100,12 @@ interface MusterDay {
       .col-val {
         font-size: 13px;
         font-weight: 700;
-        color: #0f172a;
+        color: var(--text);
         white-space: nowrap;
         margin-top: 2px;
         line-height: 1.25;
       }
-      .early-out-alert { color: #dc2626 !important; }
+      .early-out-alert { color: var(--danger) !important; }
 
       /* Center Visual Track */
       .gantt-track-center {
@@ -2099,14 +2118,14 @@ interface MusterDay {
         height: 16px;
         font-size: 9.5px;
         font-weight: 600;
-        color: #94a3b8;
+        color: var(--muted);
         margin-bottom: 5px;
         padding: 0;
       }
       .gantt-bar-track {
         position: relative;
         height: 24px;
-        background: #f1f5f9;
+        background: var(--surface-3);
         border-radius: 6px;
         overflow: visible;
       }
@@ -2159,9 +2178,9 @@ interface MusterDay {
         color: #7f1d1d;
       }
       .seg-kind-scheduled {
-        background: #e2e8f0;
-        color: #475569;
-        border: 1px dashed #cbd5e1;
+        background: var(--surface-3);
+        color: var(--text-2);
+        border: 1px dashed var(--border-strong);
       }
 
       /* Tooltip Popup on Segment Hover */
@@ -2170,8 +2189,9 @@ interface MusterDay {
         bottom: 115%;
         left: 50%;
         transform: translateX(-50%);
-        background: #0f172a;
-        color: #ffffff;
+        background: #1e293b;
+        color: #f8fafc;
+        border: 1px solid rgba(148, 163, 184, 0.25);
         padding: 6px 10px;
         border-radius: 6px;
         font-size: 11px;
@@ -2181,7 +2201,7 @@ interface MusterDay {
         visibility: hidden;
         transition: opacity 0.15s ease;
         z-index: 30;
-        box-shadow: 0 4px 12px rgba(0,0,0,0.15);
+        box-shadow: 0 4px 12px rgba(0,0,0,0.22);
       }
       .seg-popup-tooltip::after {
         content: '';
@@ -2191,7 +2211,7 @@ interface MusterDay {
         transform: translateX(-50%);
         border-width: 5px;
         border-style: solid;
-        border-color: #0f172a transparent transparent transparent;
+        border-color: #1e293b transparent transparent transparent;
       }
       .gantt-segment:hover .seg-popup-tooltip {
         opacity: 1;
@@ -2256,9 +2276,9 @@ interface MusterDay {
         font-size: 11px;
         font-weight: 800;
       }
-      .status-icon-box.success { background: #dcfce7; color: #16a34a; }
-      .status-icon-box.danger { background: #fee2e2; color: #dc2626; }
-      .status-icon-box.warn { background: #fef3c7; color: #d97706; }
+      .status-icon-box.success { background: var(--success-soft); color: var(--success-text); }
+      .status-icon-box.danger { background: var(--danger-soft); color: var(--danger-text); }
+      .status-icon-box.warn { background: var(--warning-soft); color: var(--warning-text); }
       .status-icon-dash { color: var(--muted); font-weight: 700; }
 
       .action-select-box {
@@ -2427,24 +2447,6 @@ interface MusterDay {
         width: 0 !important;
         height: 0 !important;
       }
-
-      .table-refresh-blink {
-        opacity: 0.28 !important;
-        filter: grayscale(30%) blur(0.5px);
-        transition: opacity 0.18s ease-in-out, filter 0.18s ease-in-out;
-        pointer-events: none;
-      }
-      .daily-punch-table-wrap {
-        transition: opacity 0.25s ease-in-out, filter 0.25s ease-in-out;
-      }
-      .refresh-icon-spin {
-        animation: spinRefresh 0.65s linear infinite;
-        transform-origin: center;
-      }
-      @keyframes spinRefresh {
-        0% { transform: rotate(0deg); }
-        100% { transform: rotate(360deg); }
-      }
     </style>
   `
 })
@@ -2482,7 +2484,6 @@ export class AttendanceComponent implements OnInit, AfterViewInit, OnDestroy {
   protected readonly searchKeyword = signal('');
   protected readonly filterStatus = signal('');
   protected readonly filterDate = signal<string>(new Date().toISOString().slice(0, 10));
-  protected readonly isRefreshingDaily = signal(false);
 
   // Time Management split-view & muster signals
   protected readonly selectedMusterEmpId = signal<string>('');
@@ -2494,6 +2495,31 @@ export class AttendanceComponent implements OnInit, AfterViewInit, OnDestroy {
   protected approvedOvertimes = signal<Set<string>>(new Set());
 
   protected readonly employees = signal<EmployeeListItem[]>([]);
+  protected readonly shiftTemplates = signal<ShiftTemplateDto[]>([]);
+  protected readonly regShiftModeOptions: SelectOption[] = [
+    { v: 'FullDay', l: 'Full Day (Shift Timing)' },
+    { v: 'HalfDay', l: 'Half Day' },
+    { v: 'Weekend', l: 'Weekend (Day Off)' },
+  ];
+  protected readonly employeeDeptOptions = computed<SelectOption[]>(() =>
+    this.employees().map((e) => ({ v: e.id, l: `${e.fullName} (${e.department})` })),
+  );
+  protected readonly dailyStatusOptions: SelectOption[] = [
+    { v: '', l: 'All Statuses' },
+    { v: 'Present', l: 'Present' },
+    { v: 'Late', l: 'Late' },
+    { v: 'HalfDay', l: 'Half Day' },
+    { v: 'Absent', l: 'Absent' },
+    { v: 'OnLeave', l: 'On Leave' },
+  ];
+  protected readonly timelineStatusOptions: SelectOption[] = [
+    { v: '', l: 'All Status' },
+    { v: 'present', l: 'Present' },
+    { v: 'late', l: 'Late' },
+    { v: 'dayoff', l: 'Day Off' },
+    { v: 'overtime', l: 'Overtime' },
+    { v: 'absent', l: 'Absent' },
+  ];
   protected readonly dailyRows = signal<DynamicAttendanceRow[]>([]);
   protected readonly musterDays = signal<MusterDay[]>([]);
   protected readonly showRegModal = signal(false);
@@ -2536,6 +2562,7 @@ export class AttendanceComponent implements OnInit, AfterViewInit, OnDestroy {
     employeeId: '',
     employeeName: '',
     date: new Date().toISOString().slice(0, 10),
+    shiftMode: 'FullDay' as 'FullDay' | 'HalfDay' | 'Weekend',
     inTime: '09:00',
     outTime: '18:00',
     reason: '',
@@ -2544,6 +2571,8 @@ export class AttendanceComponent implements OnInit, AfterViewInit, OnDestroy {
   protected punchForm = {
     employeeId: '',
     punchType: 'ClockIn',
+    punchDate: new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date()),
+    punchTime: '',
     note: '',
   };
 
@@ -2751,6 +2780,7 @@ export class AttendanceComponent implements OnInit, AfterViewInit, OnDestroy {
     });
 
     this.loadEmployees();
+    this.loadShiftTemplates();
     this.loadDailyAttendance();
     this.loadRegularizations();
     this.startLivePolling();
@@ -2820,32 +2850,22 @@ export class AttendanceComponent implements OnInit, AfterViewInit, OnDestroy {
   }
 
   protected refreshDailyAttendance(): void {
-    if (this.isRefreshingDaily()) return;
-    this.isRefreshingDaily.set(true);
-
-    const startTime = Date.now();
-    const minWaitMs = 500;
-
-    this.loadDailyAttendance(false, () => {
-      const elapsed = Date.now() - startTime;
-      const remaining = Math.max(0, minWaitMs - elapsed);
-      setTimeout(() => {
-        this.isRefreshingDaily.set(false);
-        this.toast.show('Attendance records refreshed');
-      }, remaining);
-    });
-
-    this.loadRegularizations();
-    if (this.selectedMusterEmpId() && this.tab() === 'muster') {
-      this.generateMuster();
-    }
+    this.loadDailyAttendance(false);
+    this.toast.show('Attendance records refreshed');
   }
 
   private loadEmployees(): void {
-    this.api.employees({ page: 1, pageSize: 100 }).subscribe({
+    this.api.employees({ page: 1, pageSize: 500 }).subscribe({
       next: (res) => {
         this.employees.set(res.items);
-        if (res.items.length > 0 && !this.selectedMusterEmpId()) {
+        const requestedId = this.selectedMusterEmpId();
+        if (requestedId) {
+          const matched = res.items.find((e) => e.id === requestedId || e.employeeCode === requestedId);
+          if (matched && matched.id !== requestedId) {
+            this.selectedMusterEmpId.set(matched.id);
+          }
+          this.generateMuster();
+        } else if (res.items.length > 0) {
           this.selectedMusterEmpId.set(res.items[0].id);
           this.newReg.employeeId = res.items[0].id;
           this.newReg.employeeName = res.items[0].fullName;
@@ -2857,7 +2877,7 @@ export class AttendanceComponent implements OnInit, AfterViewInit, OnDestroy {
     });
   }
 
-  protected loadDailyAttendance(silent: boolean = false, onDone?: () => void): void {
+  protected loadDailyAttendance(silent: boolean = false): void {
     const curDate = this.filterDate();
     const search = this.searchKeyword()?.trim() || undefined;
     this.api.todayAttendanceOverview(curDate, search).subscribe({
@@ -2891,8 +2911,8 @@ export class AttendanceComponent implements OnInit, AfterViewInit, OnDestroy {
               status: p.status || 'Present',
               device: 'Face Terminal / Web',
               dayStatusBadge: isLate ? 'HD' : 'FD',
-              dayStatusColor: isLate ? '#ea580c' : '#15803d',
-              dayStatusBg: isLate ? '#ffedd5' : '#dcfce7',
+              dayStatusColor: isLate ? 'var(--warning-text)' : 'var(--success-text)',
+              dayStatusBg: isLate ? 'var(--warning-soft)' : 'var(--success-soft)',
             });
           }
 
@@ -2910,8 +2930,8 @@ export class AttendanceComponent implements OnInit, AfterViewInit, OnDestroy {
               status: 'On Leave',
               device: p.leaveReason ? `Leave: ${p.leaveReason}` : 'Approved Leave',
               dayStatusBadge: 'LV',
-              dayStatusColor: '#9333ea',
-              dayStatusBg: '#f3e8ff',
+              dayStatusColor: '#a855f7',
+              dayStatusBg: 'rgba(168, 85, 247, 0.15)',
             });
           }
 
@@ -2929,8 +2949,8 @@ export class AttendanceComponent implements OnInit, AfterViewInit, OnDestroy {
               status: 'Absent',
               device: '—',
               dayStatusBadge: 'AB',
-              dayStatusColor: '#dc2626',
-              dayStatusBg: '#fee2e2',
+              dayStatusColor: 'var(--danger-text)',
+              dayStatusBg: 'var(--danger-soft)',
             });
           }
 
@@ -2938,13 +2958,11 @@ export class AttendanceComponent implements OnInit, AfterViewInit, OnDestroy {
         } else {
           this.dailyRows.set([]);
         }
-        onDone?.();
       },
       error: () => {
         if (!silent) {
           this.dailyRows.set([]);
         }
-        onDone?.();
       },
     });
   }
@@ -2958,12 +2976,12 @@ export class AttendanceComponent implements OnInit, AfterViewInit, OnDestroy {
   }
 
   protected openMusterTab(): void {
-    const id = this.selectedMusterEmpId() || this.employees()[0]?.id || this.dailyRows()[0]?.id || '';
-    if (id) {
-      this.viewEmployeeMuster(id);
-    } else {
-      this.tab.set('muster');
+    this.tab.set('muster');
+    this.musterPage.set(1);
+    if (!this.selectedMusterEmpId() && this.employees().length > 0) {
+      this.selectedMusterEmpId.set(this.employees()[0].id);
     }
+    this.generateMuster();
   }
 
   protected viewEmployeeMuster(employeeId: string): void {
@@ -3154,7 +3172,7 @@ export class AttendanceComponent implements OnInit, AfterViewInit, OnDestroy {
           const dayOfWeek = dateObj.toLocaleDateString('en-US', { weekday: 'short' });
           const dayLabel = d.date === todayStr ? 'Today' : `${dateObj.toLocaleDateString('en-US', { weekday: 'long' })}, ${dayNum}`;
           const dateFormatted = `${dayOfWeek} ${String(dayNum).padStart(2, '0')} ${dateObj.toLocaleDateString('en-US', { month: 'short' })}, ${dateObj.getFullYear()}`;
-          const isWeekendDay = dateObj.getDay() === 0 || dateObj.getDay() === 6;
+          const isWeekendDay = d.isWeekOff ?? (dateObj.getDay() === 0);
           const hasWorkActivity = !!(
             d.checkIn ||
             (d.punches && d.punches.length > 0) ||
@@ -3175,29 +3193,29 @@ export class AttendanceComponent implements OnInit, AfterViewInit, OnDestroy {
           const isEarlyOut = !!(d.checkOut && this.isEarlyCheckOut(d.checkOut));
 
           let dayStatusBadge: 'FD' | 'HD' | 'WK' | 'AB' | 'LV' | 'HL' | 'OD' | '—' = 'FD';
-          let dayStatusColor = '#15803d';
-          let dayStatusBg = '#dcfce7';
+          let dayStatusColor = 'var(--success-text)';
+          let dayStatusBg = 'var(--success-soft)';
 
           if (d.status === 'Weekend' && !hasWorkActivity) {
             dayStatusBadge = 'WK';
-            dayStatusColor = '#0284c7';
-            dayStatusBg = '#e0f2fe';
+            dayStatusColor = 'var(--info-text)';
+            dayStatusBg = 'var(--info-soft)';
           } else if (d.status === 'OnLeave') {
             dayStatusBadge = 'LV';
-            dayStatusColor = '#9333ea';
-            dayStatusBg = '#f3e8ff';
+            dayStatusColor = '#a855f7';
+            dayStatusBg = 'rgba(168, 85, 247, 0.15)';
           } else if (d.status === 'Absent') {
             dayStatusBadge = 'AB';
-            dayStatusColor = '#dc2626';
-            dayStatusBg = '#fee2e2';
+            dayStatusColor = 'var(--danger-text)';
+            dayStatusBg = 'var(--danger-soft)';
           } else if (d.status === 'HalfDay') {
             dayStatusBadge = 'HD';
-            dayStatusColor = '#ea580c';
-            dayStatusBg = '#ffedd5';
+            dayStatusColor = 'var(--warning-text)';
+            dayStatusBg = 'var(--warning-soft)';
           } else if (d.status === 'Scheduled' || isFuture) {
             dayStatusBadge = '—';
-            dayStatusColor = '#94a3b8';
-            dayStatusBg = '#f1f5f9';
+            dayStatusColor = 'var(--muted)';
+            dayStatusBg = 'var(--surface-3)';
           }
 
           // Attendance Status Icon
@@ -3284,8 +3302,8 @@ export class AttendanceComponent implements OnInit, AfterViewInit, OnDestroy {
             breakHoursStr,
             productiveHoursStr,
             extraTimeStr,
-            shiftName: 'DEFAULT',
-            locationName: 'Surat',
+            shiftName: (d.shiftName || '').trim() || '—',
+            locationName: (d.locationName || '').trim() || '—',
             jobRole: emp?.jobTitle || emp?.department || 'Executive',
             workHoursRaw: workHours,
             status: d.status,
@@ -3934,9 +3952,20 @@ export class AttendanceComponent implements OnInit, AfterViewInit, OnDestroy {
     this.newReg.employeeId = emp?.id || this.selectedMusterEmpId();
     this.newReg.employeeName = emp?.fullName || '';
     this.newReg.date = day.dateStr;
-    this.newReg.inTime = day.inTimeRaw || '09:30';
-    this.newReg.outTime = day.outTimeRaw || '18:00';
     this.newReg.reason = 'Attendance Regularization';
+
+    const shift = this.getShiftProfileForReg(this.newReg.employeeId);
+    if (day.status === 'Weekend' && !day.inTimeRaw) {
+      this.applyRegShiftModeTimings('Weekend');
+    } else if (day.status === 'HalfDay') {
+      this.newReg.shiftMode = 'HalfDay';
+      this.newReg.inTime = day.inTimeRaw || shift.halfIn;
+      this.newReg.outTime = day.outTimeRaw || shift.halfOut;
+    } else {
+      this.newReg.shiftMode = 'FullDay';
+      this.newReg.inTime = day.inTimeRaw || shift.fullIn;
+      this.newReg.outTime = day.outTimeRaw || shift.fullOut;
+    }
     this.showRegModal.set(true);
   }
 
@@ -3945,11 +3974,23 @@ export class AttendanceComponent implements OnInit, AfterViewInit, OnDestroy {
     this.openRegularizeForDay(day);
   }
 
+  protected setPunchNow(): void {
+    const now = new Date();
+    this.punchForm.punchDate = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(now);
+    const hh = String(now.getHours()).padStart(2, '0');
+    const mm = String(now.getMinutes()).padStart(2, '0');
+    this.punchForm.punchTime = `${hh}:${mm}`;
+  }
+
   protected openQuickPunchModal(): void {
     if (this.tab() === 'muster' && this.selectedMusterEmpId()) {
       this.punchForm.employeeId = this.selectedMusterEmpId();
     } else if (this.employees().length > 0 && !this.punchForm.employeeId) {
       this.punchForm.employeeId = this.employees()[0].id;
+    }
+    this.setPunchNow();
+    if (this.tab() === 'daily' && this.filterDate()) {
+      this.punchForm.punchDate = this.filterDate();
     }
     this.updateDefaultPunchTypeForSelected();
     this.showPunchModal.set(true);
@@ -4074,12 +4115,24 @@ export class AttendanceComponent implements OnInit, AfterViewInit, OnDestroy {
       this.toast.show('Please select an employee', 'danger');
       return;
     }
+    if (!this.punchForm.punchDate || !this.punchForm.punchTime) {
+      this.toast.show('Please specify punch date and time', 'warning');
+      return;
+    }
 
+    const normTime = normalizeTime24h(this.punchForm.punchTime);
+    if (!normTime) {
+      this.toast.show('Please select a valid punch time', 'warning');
+      return;
+    }
+    const timeVal = `${normTime}:00`;
     this.recordingPunch.set(true);
     this.api
       .recordPunch({
         employeeId: this.punchForm.employeeId,
         punchType: this.punchForm.punchType,
+        punchDate: this.punchForm.punchDate,
+        punchTime: timeVal,
         note: this.punchForm.note || 'Manual Punch (HR Console)',
         device: 'HR Console',
       })
@@ -4094,8 +4147,7 @@ export class AttendanceComponent implements OnInit, AfterViewInit, OnDestroy {
         },
         error: (err) => {
           this.recordingPunch.set(false);
-          const msg = err?.error?.title ?? err?.error?.detail ?? err?.error?.message ?? 'Failed to record punch';
-          this.toast.show(msg, 'danger');
+          this.toast.show(extractApiError(err, 'Failed to record punch'), 'danger');
         },
       });
   }
@@ -4187,6 +4239,95 @@ export class AttendanceComponent implements OnInit, AfterViewInit, OnDestroy {
     if (e) {
       this.newReg.employeeName = e.fullName;
     }
+    this.applyRegShiftModeTimings(this.newReg.shiftMode);
+  }
+
+  private loadShiftTemplates(): void {
+    this.api.shiftTemplates().subscribe({
+      next: (list) => this.shiftTemplates.set(list || []),
+      error: () => { },
+    });
+  }
+
+  private addHoursToTime24(time24: string, hours: number): string {
+    const norm = normalizeTime24h(time24) || '09:00';
+    const [hh, mm] = norm.split(':').map(Number);
+    const totalMins = Math.round(((hh * 60 + mm) + hours * 60) % (24 * 60));
+    const outH = Math.floor(totalMins / 60);
+    const outM = totalMins % 60;
+    return `${String(outH).padStart(2, '0')}:${String(outM).padStart(2, '0')}`;
+  }
+
+  protected getShiftProfileForReg(empId: string): {
+    shiftName: string;
+    fullIn: string;
+    fullOut: string;
+    halfIn: string;
+    halfOut: string;
+    fullDayHours: number;
+    halfDayHours: number;
+  } {
+    const emp = this.employees().find((e) => e.id === empId);
+    const templates = this.shiftTemplates();
+    const match =
+      (emp?.department && templates.find((t) => (t.departmentName || '').toLowerCase() === emp.department.toLowerCase())) ||
+      templates.find((t) => t.isDefault) ||
+      templates[0];
+
+    const daysList: ShiftTemplateDto['shiftdays'] = match?.shiftdays ?? [];
+    const activeDay = daysList.find((d) => !d.isWeekOff) || daysList[0];
+    const fullDayHours = match?.fullDayHours && match.fullDayHours > 0 ? match.fullDayHours : 9;
+    const halfDayHours = match?.halfDayHours && match.halfDayHours > 0 ? match.halfDayHours : 4.5;
+    const start = normalizeTime24h(activeDay?.startTime) || '09:00';
+    const end = normalizeTime24h(activeDay?.endTime) || this.addHoursToTime24(start, fullDayHours);
+    const halfEnd = this.addHoursToTime24(start, halfDayHours);
+
+    return {
+      shiftName: match?.name || 'General Shift',
+      fullIn: start,
+      fullOut: end,
+      halfIn: start,
+      halfOut: halfEnd,
+      fullDayHours,
+      halfDayHours,
+    };
+  }
+
+  protected activeRegShiftInfo(): string {
+    const s = this.getShiftProfileForReg(this.newReg.employeeId);
+    if (this.newReg.shiftMode === 'HalfDay') {
+      return `${s.shiftName} · Half Day (${s.halfDayHours}h: ${this.formatTime12(s.halfIn)} – ${this.formatTime12(s.halfOut)})`;
+    }
+    if (this.newReg.shiftMode === 'Weekend') {
+      return `${s.shiftName} · Weekend / Week Off`;
+    }
+    return `${s.shiftName} · Full Day (${this.formatTime12(s.fullIn)} – ${this.formatTime12(s.fullOut)})`;
+  }
+
+  protected applyRegShiftModeTimings(mode: 'FullDay' | 'HalfDay' | 'Weekend'): void {
+    this.newReg.shiftMode = mode;
+    const s = this.getShiftProfileForReg(this.newReg.employeeId);
+    if (mode === 'FullDay') {
+      this.newReg.inTime = s.fullIn;
+      this.newReg.outTime = s.fullOut;
+      if (this.newReg.reason === 'Weekend / Day Off' || this.newReg.reason === 'Half Day Attendance') {
+        this.newReg.reason = 'Attendance Regularization';
+      }
+    } else if (mode === 'HalfDay') {
+      this.newReg.inTime = s.halfIn;
+      this.newReg.outTime = s.halfOut;
+      if (!this.newReg.reason || this.newReg.reason === 'Attendance Regularization' || this.newReg.reason === 'Weekend / Day Off') {
+        this.newReg.reason = 'Half Day Attendance';
+      }
+    } else {
+      if (!this.newReg.reason || this.newReg.reason === 'Attendance Regularization' || this.newReg.reason === 'Half Day Attendance') {
+        this.newReg.reason = 'Weekend / Day Off';
+      }
+    }
+  }
+
+  protected onRegShiftModeChange(mode: 'FullDay' | 'HalfDay' | 'Weekend'): void {
+    this.applyRegShiftModeTimings(mode);
   }
 
   protected openRegModal(): void {
@@ -4194,6 +4335,10 @@ export class AttendanceComponent implements OnInit, AfterViewInit, OnDestroy {
       this.newReg.employeeId = this.selectedMusterEmpId() || this.employees()[0].id;
       this.newReg.employeeName = this.selectedEmployee()?.fullName || this.employees()[0].fullName;
     }
+    if (!this.newReg.reason) {
+      this.newReg.reason = 'Attendance Regularization';
+    }
+    this.applyRegShiftModeTimings(this.newReg.shiftMode || 'FullDay');
     this.showRegModal.set(true);
   }
 
@@ -4203,19 +4348,32 @@ export class AttendanceComponent implements OnInit, AfterViewInit, OnDestroy {
       return;
     }
 
+    const isWeekend = this.newReg.shiftMode === 'Weekend';
+    const inTime = isWeekend ? '00:00' : normalizeTime24h(this.newReg.inTime);
+    const outTime = isWeekend ? '00:00' : normalizeTime24h(this.newReg.outTime);
+    if (!isWeekend && (!inTime || !outTime)) {
+      this.toast.show('Please select valid Check-In and Check-Out times', 'warning');
+      return;
+    }
+
     this.api
       .createRegularization({
         employeeId: this.newReg.employeeId,
         date: this.newReg.date,
-        inTime: this.newReg.inTime,
-        outTime: this.newReg.outTime,
+        inTime,
+        outTime,
         reason: this.newReg.reason,
+        dayType: this.newReg.shiftMode,
       })
       .subscribe({
         next: () => {
           this.showRegModal.set(false);
           this.newReg.reason = '';
-          this.toast.show('Regularization request submitted successfully!');
+          this.toast.show(
+            this.canReg()
+              ? 'Attendance timing updated & applied directly!'
+              : 'Regularization request submitted for HR approval!'
+          );
           this.loadRegularizations();
           this.loadDailyAttendance();
           if (this.tab() === 'muster') {

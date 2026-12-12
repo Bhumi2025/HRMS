@@ -4,7 +4,6 @@ import { FormsModule } from '@angular/forms';
 import { ApiService } from '../../core/api/api.service';
 import { IconDirective } from '../../core/icons/icon.directive';
 import { ToastService } from '../../core/services/toast.service';
-import { validatePasswordStrength } from '../../core/utils/password-validation';
 
 /** Settings — Employee Settings */
 @Component({
@@ -36,19 +35,10 @@ import { validatePasswordStrength } from '../../core/utils/password-validation';
           <input
             class="form-control"
             type="password"
-            placeholder="Min 8 chars, upper, lower, number & symbol"
+            placeholder="Enter new password"
             style="width: 100%; height: 42px;"
             [(ngModel)]="newPassword"
           />
-          @if (newPassword) {
-            <div style="font-size: 11.5px; margin-top: 6px; display: flex; flex-wrap: wrap; gap: 6px 12px;">
-              <span [style.color]="pwCheck().minLength ? '#059669' : '#dc2626'">{{ pwCheck().minLength ? '✓' : '✗' }} 8+ chars</span>
-              <span [style.color]="pwCheck().hasUpper ? '#059669' : '#dc2626'">{{ pwCheck().hasUpper ? '✓' : '✗' }} Uppercase</span>
-              <span [style.color]="pwCheck().hasLower ? '#059669' : '#dc2626'">{{ pwCheck().hasLower ? '✓' : '✗' }} Lowercase</span>
-              <span [style.color]="pwCheck().hasDigit ? '#059669' : '#dc2626'">{{ pwCheck().hasDigit ? '✓' : '✗' }} Number</span>
-              <span [style.color]="pwCheck().hasSpecial ? '#059669' : '#dc2626'">{{ pwCheck().hasSpecial ? '✓' : '✗' }} Symbol</span>
-            </div>
-          }
         </div>
         <div class="form-group" style="margin-bottom: 24px;">
           <label class="form-label" style="display: block; margin-bottom: 8px; font-weight: 600; color: var(--text);">Confirm Password</label>
@@ -86,10 +76,6 @@ export class EmpSettingsComponent {
   protected confirmPassword = '';
   protected readonly isUpdating = signal(false);
 
-  protected pwCheck() {
-    return validatePasswordStrength(this.newPassword);
-  }
-
   protected onUpdatePassword(): void {
     const cur = this.currentPassword.trim();
     const next = this.newPassword.trim();
@@ -103,9 +89,8 @@ export class EmpSettingsComponent {
       this.toast.show('Please enter a new password.', 'danger');
       return;
     }
-    const check = validatePasswordStrength(next);
-    if (!check.valid) {
-      this.toast.show(check.error || 'Password does not meet security requirements.', 'danger');
+    if (next.length < 6) {
+      this.toast.show('New password must be at least 6 characters long.', 'danger');
       return;
     }
     if (next !== conf) {

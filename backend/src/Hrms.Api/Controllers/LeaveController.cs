@@ -115,16 +115,19 @@ public sealed class LeaveController : ControllerBase
         CancellationToken ct) =>
         Ok(await _leave.DecideAsync(id, false, request, ct));
 
-    [HttpGet("balances")]
-    [Authorize(Policy = "HrAdmin")]
-    [ProducesResponseType(typeof(IReadOnlyList<EmployeeLeaveBalanceRowDto>), StatusCodes.Status200OK)]
-    public async Task<ActionResult<IReadOnlyList<EmployeeLeaveBalanceRowDto>>> AllBalances(CancellationToken ct) =>
-        Ok(await _leave.GetAllBalancesAsync(ct));
-
     [HttpGet("balances/{employeeId:guid}")]
     [ProducesResponseType(typeof(IReadOnlyList<LeaveBalanceDto>), StatusCodes.Status200OK)]
     public async Task<ActionResult<IReadOnlyList<LeaveBalanceDto>>> Balances(Guid employeeId, CancellationToken ct) =>
         Ok(await _leave.GetBalancesAsync(employeeId, ct));
+
+    [HttpGet("balances")]
+    [Authorize(Policy = "HrAdmin")]
+    [ProducesResponseType(typeof(IReadOnlyList<EmployeeLeaveBalanceSummaryDto>), StatusCodes.Status200OK)]
+    public async Task<ActionResult<IReadOnlyList<EmployeeLeaveBalanceSummaryDto>>> AllBalances(
+        [FromQuery] int? year,
+        [FromQuery] Guid? employeeId,
+        CancellationToken ct) =>
+        Ok(await _leave.GetAllBalancesAsync(year, employeeId, ct));
 
     [HttpPost("balances/adjust")]
     [Authorize(Policy = "HrAdmin")]

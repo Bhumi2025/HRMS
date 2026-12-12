@@ -119,12 +119,6 @@ public class Employee : BaseEntity
     public string? EmiratesId { get; set; }
 
     // ── Biometric & Face Recognition ──
-    public bool AllowMobilePunch { get; set; } = true;
-
-    public Guid? PayrollGroupId { get; set; }
-
-    public PayrollGroup? PayrollGroup { get; set; }
-
     public string? FaceDescriptor { get; set; }
 
     public string? FacePhotoUrl { get; set; }
@@ -136,6 +130,10 @@ public class Employee : BaseEntity
         !(FacePhotoUrl != null &&
           FacePhotoUrl.StartsWith("https://images.unsplash.com/", StringComparison.OrdinalIgnoreCase) &&
           FaceDescriptor.Length < 1000);
+
+    public Guid? PayrollGroupId { get; set; }
+
+    public PayrollGroup? PayrollGroup { get; set; }
 
     // ── Collections ──
     public ICollection<EmployeeDocument> Documents { get; set; } = new List<EmployeeDocument>();

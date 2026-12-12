@@ -7,6 +7,8 @@ import { IconDirective } from '../../core/icons/icon.directive';
 import { FaceRecognitionService } from '../../core/services/face-recognition.service';
 import { CurrencyService } from '../../core/services/currency.service';
 import { ToastService } from '../../core/services/toast.service';
+import { ACCEPT_IMG_TYPES, validateImageFile } from '../../core/utils/file-validator';
+import { extractApiError, isValidEmail, validatePersonName } from '../../core/utils/validation.util';
 import { SelectComponent, SelectOption } from '../../shared/select.component';
 import { KeyGroupSelectComponent } from '../../shared/key-select.component';
 import { KeyGroupCacheService } from '../../core/services/key-group-cache.service';
@@ -67,13 +69,23 @@ interface AccountItem {
               }
             </div>
             <div>
-              <div style="font-weight: 700; color: var(--text); margin-bottom: 2px">Live Face ID Biometrics<span class="req">*</span></div>
+              <div style="font-weight: 700; color: var(--text); margin-bottom: 2px">Profile Photo &amp; Face Biometrics<span class="req">*</span></div>
               <div style="color: #6b7280; margin-bottom: 10px">
-                {{ isFaceEnrolled() ? 'Live Face ID & facial scan ready for attendance verification and login.' : 'Capture live Face ID with your camera to register facial biometrics for attendance verification & login.' }}
+                {{ isFaceEnrolled() ? 'Profile photo & facial scan ready for attendance verification and login.' : 'Register facial biometric identity now for attendance verification & login (JPG/PNG up to 2MB, or webcam scan).' }}
               </div>
               <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
                 <button type="button" class="btn btn-primary btn-sm" (click)="openFaceModal()">
                   📸 {{ isFaceEnrolled() ? 'Re-scan Face ID' : 'Scan & Register Face ID' }}
+                </button>
+                <input
+                  #photoFileInput
+                  type="file"
+                  [accept]="acceptImgTypes"
+                  style="display: none"
+                  (change)="onPhotoFileSelected($event)"
+                />
+                <button type="button" class="btn btn-outline btn-sm" (click)="photoFileInput.click()">
+                  <span [appIcon]="'upload2'"></span> Upload File
                 </button>
                 @if (enrolledFacePhoto()) {
                   <button type="button" class="btn btn-ghost btn-sm" style="color: var(--danger)" (click)="removeEnrolledFace()">
@@ -90,12 +102,13 @@ interface AccountItem {
           <div class="ob-grid ob-grid-4">
             <div class="form-group">
               <label class="form-label">First Name<span class="req">*</span></label>
-              <input 
-                class="form-control" 
+              <input
+                class="form-control"
+                maxlength="80"
                 [class.is-invalid]="!!fieldError('firstName')"
-                placeholder="Alex" 
-                [value]="personal().firstName" 
-                (input)="patchP('firstName', $any($event.target).value); clearError('firstName')" 
+                placeholder="Alex"
+                [value]="personal().firstName"
+                (input)="patchP('firstName', $any($event.target).value); clearError('firstName')"
               />
               @if (fieldError('firstName')) {
                 <div class="field-error-msg">{{ fieldError('firstName') }}</div>
@@ -105,6 +118,7 @@ interface AccountItem {
               <label class="form-label">Middle Name</label>
               <input
                 class="form-control"
+                maxlength="80"
                 [class.is-invalid]="!!fieldError('middleName')"
                 placeholder="Optional"
                 [value]="personal().middleName"
@@ -116,12 +130,13 @@ interface AccountItem {
             </div>
             <div class="form-group">
               <label class="form-label">Last Name<span class="req">*</span></label>
-              <input 
-                class="form-control" 
+              <input
+                class="form-control"
+                maxlength="80"
                 [class.is-invalid]="!!fieldError('lastName')"
-                placeholder="Morgan" 
-                [value]="personal().lastName" 
-                (input)="patchP('lastName', $any($event.target).value); clearError('lastName')" 
+                placeholder="Morgan"
+                [value]="personal().lastName"
+                (input)="patchP('lastName', $any($event.target).value); clearError('lastName')"
               />
               @if (fieldError('lastName')) {
                 <div class="field-error-msg">{{ fieldError('lastName') }}</div>
@@ -255,6 +270,10 @@ interface AccountItem {
             <div class="form-group">
               <label class="form-label">Shift</label>
               <app-select [options]="shiftOptions" [value]="job().shift" (valueChange)="patchJ('shift', $event)" width="100%" />
+            </div>
+            <div class="form-group">
+              <label class="form-label">Payroll Group</label>
+              <app-select [options]="payrollGroupOptions()" [value]="job().payrollGroupId" (valueChange)="patchJ('payrollGroupId', $event)" width="100%" />
             </div>
             <div class="form-group">
               <label class="form-label">Notice Period</label>
@@ -511,9 +530,24 @@ interface AccountItem {
               <div style="color: var(--text); font-weight: 600; margin-bottom: 4px">
                 Login Account Active: <span style="color: var(--p)">{{ reviewEmail() }}</span>
               </div>
-              <div style="color: var(--muted); font-size: 13px; margin-bottom: 28px">
-                A welcome email with a <strong>Set Password</strong> button has been sent so the employee can set their own password and sign in.
-              </div>
+              @if (welcomeEmailSent()) {
+                <div style="color: var(--muted); font-size: 13px; margin-bottom: 24px">
+                  A welcome email with a <strong>Set Password</strong> button has been sent so the employee can set their own password and sign in.
+                </div>
+              } @else {
+                <div style="max-width: 560px; margin: 12px auto 24px; background: var(--warning-soft); border: 1px solid rgba(245, 158, 11, 0.35); color: var(--warning-text); padding: 12px 16px; border-radius: 10px; font-size: 13px; text-align: left;">
+                  <strong>Employee created, but email delivery failed.</strong>
+                  @if (welcomeEmailError()) {
+                    <div style="margin-top: 4px; font-size: 12px;">{{ welcomeEmailError() }}</div>
+                  }
+                  @if (generatedSetPasswordUrl()) {
+                    <div style="display: flex; gap: 8px; margin-top: 10px; align-items: center;">
+                      <input class="form-control" type="text" [value]="generatedSetPasswordUrl()!" readonly style="flex: 1; font-size: 12px; background: var(--surface-2);" />
+                      <button type="button" class="btn btn-primary btn-sm" (click)="copySetPasswordUrl()">Copy Link</button>
+                    </div>
+                  }
+                </div>
+              }
               <div style="display: flex; gap: 8px; justify-content: center; flex-wrap: wrap">
                 <button class="btn btn-outline" (click)="restart()">Onboard Another</button>
                 <button class="btn btn-primary" (click)="goEmployees()">View Employees Directory</button>
@@ -659,9 +693,21 @@ interface AccountItem {
           </div>
           <div class="ob-success-msg">
             Onboarding is complete for <strong>{{ onboardedEmployeeName() }}</strong>.
-            The onboarding &amp; password-setup link has been sent to
-            <span style="color: var(--p); font-weight: 600; word-break: break-all;">{{ onboardedEmployeeEmail() }}</span>.
+            @if (welcomeEmailSent()) {
+              The onboarding &amp; password-setup link has been sent to
+              <span style="color: var(--p); font-weight: 600; word-break: break-all;">{{ onboardedEmployeeEmail() }}</span>.
+            } @else {
+              <span style="display: block; margin-top: 6px; color: #b45309; font-weight: 600;">
+                Warning: Welcome email could not be sent ({{ welcomeEmailError() || 'SMTP error' }}). Share the setup link below manually:
+              </span>
+            }
           </div>
+          @if (!welcomeEmailSent() && generatedSetPasswordUrl()) {
+            <div style="display: flex; gap: 6px; margin-bottom: 14px; align-items: center;">
+              <input class="form-control" type="text" [value]="generatedSetPasswordUrl()!" readonly style="flex: 1; font-size: 11.5px;" />
+              <button type="button" class="btn btn-outline btn-sm" (click)="copySetPasswordUrl()">Copy</button>
+            </div>
+          }
           <div class="ob-success-actions">
             <button type="button" class="btn btn-outline" (click)="dismissOnboardSuccess(); restart()">Onboard Another</button>
             <button type="button" class="btn btn-primary" (click)="dismissOnboardSuccess(); goEmployees()">View Employees</button>
@@ -870,7 +916,7 @@ interface AccountItem {
         width: 64px;
         height: 64px;
         border-radius: 50%;
-        background: #fff;
+        background: var(--surface);
         border: 3px solid var(--p-mid);
         display: flex;
         align-items: center;
@@ -1396,12 +1442,14 @@ export class OnboardingComponent implements OnInit, OnDestroy {
   private managerMap = new Map<string, string>();
   protected readonly allDesignations = signal<any[]>([]);
   protected readonly deptOptions = signal<SelectOption[]>([]);
+  protected readonly payrollGroupOptions = signal<SelectOption[]>([{ v: '', l: 'Default / No Specific Group' }]);
   protected readonly designationOptions = computed<SelectOption[]>(() => {
     const list = this.allDesignations();
     const currentDeptName = this.job().department;
     const currentDeptId = this.departmentIds.get(currentDeptName);
 
     const filtered = list.filter((d: any) => {
+      if (!d.departmentId && !d.department) return true;
       if (currentDeptId && d.departmentId) {
         return d.departmentId.toLowerCase() === currentDeptId.toLowerCase();
       }
@@ -1420,6 +1468,9 @@ export class OnboardingComponent implements OnInit, OnDestroy {
   protected readonly onboardedEmployeeName = signal('');
   protected readonly onboardedEmployeeEmail = signal('');
   protected readonly onboardedEmployeeRole = signal('Employee');
+  protected readonly welcomeEmailSent = signal(true);
+  protected readonly welcomeEmailError = signal<string | null>(null);
+  protected readonly generatedSetPasswordUrl = signal<string | null>(null);
   private enrolledFacesList: EnrolledFace[] = [];
   private successPopupTimer?: ReturnType<typeof setTimeout>;
 
@@ -1469,6 +1520,16 @@ export class OnboardingComponent implements OnInit, OnDestroy {
         this.syncDefaultDesignation(false);
       },
       error: () => this.allDesignations.set([]),
+    });
+
+    this.api.payrollGroups().subscribe({
+      next: (groups) => {
+        this.payrollGroupOptions.set([
+          { v: '', l: 'Default / No Specific Group' },
+          ...(groups || []).filter((g) => g.isActive).map((g) => ({ v: g.id, l: `${g.name} (${g.deductionPercent ?? 0}% deduction)` })),
+        ]);
+      },
+      error: () => { },
     });
 
     this.api.employees({ pageSize: 200 }).subscribe({
@@ -1548,6 +1609,7 @@ export class OnboardingComponent implements OnInit, OnDestroy {
     reportingManager: 'Company Admin',
     workLocation: '',
     shift: 'Morning (9AM - 6PM)',
+    payrollGroupId: '',
     noticePeriod: '',
   });
 
@@ -1623,11 +1685,7 @@ export class OnboardingComponent implements OnInit, OnDestroy {
   ];
   protected readonly emailTouched = signal(false);
   protected readonly phoneTouched = signal(false);
-  protected readonly isEmailValid = computed(() => {
-    const email = this.personal().email.trim();
-    if (!email || email.includes('..')) return false;
-    return /^[a-zA-Z0-9](?:[a-zA-Z0-9._%+-]*[a-zA-Z0-9])?@[a-zA-Z0-9](?:[a-zA-Z0-9.-]*[a-zA-Z0-9])?\.[a-zA-Z]{2,}$/.test(email);
-  });
+  protected readonly isEmailValid = computed(() => isValidEmail(this.personal().email));
   protected readonly isPhoneValid = computed(() => {
     const phone = this.personal().phone.trim().replace(/[\s\-]/g, '');
     return phone.length === 0 || /^(?:\+91|91|0)?[6-9]\d{9}$/.test(phone);
@@ -1675,6 +1733,7 @@ export class OnboardingComponent implements OnInit, OnDestroy {
     const currentDeptName = this.job().department || 'General';
     const currentDeptId = this.departmentIds.get(currentDeptName);
     const matching = list.filter((d: any) =>
+      (!d.departmentId && !d.department) ||
       (currentDeptId && d.departmentId?.toLowerCase() === currentDeptId.toLowerCase()) ||
       (currentDeptName && d.department && d.department.toLowerCase() === currentDeptName.toLowerCase())
     );
@@ -1706,6 +1765,8 @@ export class OnboardingComponent implements OnInit, OnDestroy {
     this.salary.update((s) => ({ ...s, [key]: value }));
   }
 
+  protected readonly acceptImgTypes = ACCEPT_IMG_TYPES;
+
   protected readonly errors = signal<Record<string, string>>({});
 
   protected fieldError(key: string): string | undefined {
@@ -1728,44 +1789,27 @@ export class OnboardingComponent implements OnInit, OnDestroy {
     if (stepIndex === 0) {
       delete errs['facePhoto'];
       delete errs['firstName'];
+      delete errs['middleName'];
       delete errs['lastName'];
       delete errs['email'];
       delete errs['phone'];
       delete errs['dob'];
 
       if (!this.isFaceEnrolled() || !this.enrolledFacePhoto()) {
-        errs['facePhoto'] = 'Live Face ID capture with camera is required before proceeding.';
+        errs['facePhoto'] = 'Profile photo and Face Biometrics are required before proceeding (JPG/PNG up to 2MB, or webcam scan).';
       }
 
       const p = this.personal();
-      const nameRegex = /^[A-Za-z][A-Za-z\s'\-.]*$/;
-      const first = p.firstName.trim();
-      const middle = p.middleName.trim();
-      const last = p.lastName.trim();
+      const fnErr = validatePersonName(p.firstName, 'First Name', true, 50);
+      if (fnErr) errs['firstName'] = fnErr;
+      else if (p.firstName.trim().length < 2) errs['firstName'] = 'First Name must be at least 2 characters.';
 
-      delete errs['middleName'];
+      const mnErr = validatePersonName(p.middleName, 'Middle Name', false, 50);
+      if (mnErr) errs['middleName'] = mnErr;
 
-      if (!first) {
-        errs['firstName'] = 'First name is required.';
-      } else if (first.length < 2) {
-        errs['firstName'] = 'First name must be at least 2 characters.';
-      } else if (!nameRegex.test(first)) {
-        errs['firstName'] = 'First name may only contain letters, spaces, hyphens, or apostrophes.';
-      }
+      const lnErr = validatePersonName(p.lastName, 'Last Name', true, 50);
+      if (lnErr) errs['lastName'] = lnErr;
 
-      if (middle && !nameRegex.test(middle)) {
-        errs['middleName'] = 'Middle name may only contain letters, spaces, hyphens, or apostrophes.';
-      }
-
-      if (!last) {
-        errs['lastName'] = 'Last name is required.';
-      } else if (last.length < 2) {
-        errs['lastName'] = 'Last name must be at least 2 characters.';
-      } else if (!nameRegex.test(last)) {
-        errs['lastName'] = 'Last name may only contain letters, spaces, hyphens, or apostrophes.';
-      }
-
-      this.emailTouched.set(true);
       if (!p.email.trim()) {
         errs['email'] = 'Email address is required.';
       } else if (!this.isEmailValid()) {
@@ -1787,9 +1831,9 @@ export class OnboardingComponent implements OnInit, OnDestroy {
       const isValid = !errs['facePhoto'] && !errs['firstName'] && !errs['middleName'] && !errs['lastName'] && !errs['email'] && !errs['phone'] && !errs['dob'];
       if (!isValid) {
         this.toast.show(
-          errs['facePhoto'] && !errs['firstName'] && !errs['lastName'] && !errs['email'] && !errs['phone'] && !errs['dob']
+          errs['facePhoto'] && !errs['firstName'] && !errs['middleName'] && !errs['lastName'] && !errs['email'] && !errs['phone'] && !errs['dob']
             ? errs['facePhoto']
-            : 'Please complete all required personal details (including Live Face ID Biometrics & Date of Birth).',
+            : (errs['firstName'] || errs['middleName'] || errs['lastName'] || 'Please complete all required personal details accurately.'),
           'danger',
         );
       }
@@ -1849,13 +1893,13 @@ export class OnboardingComponent implements OnInit, OnDestroy {
       delete errs['facePhoto'];
 
       if (!this.isFaceEnrolled() || !this.enrolledFacePhoto()) {
-        errs['facePhoto'] = 'Live Face ID capture with camera is required before saving onboarding.';
+        errs['facePhoto'] = 'Profile photo and Face Biometrics are required before saving onboarding.';
       }
 
       this.errors.set(errs);
       const isValid = !errs['facePhoto'];
       if (!isValid) {
-        this.toast.show('Please capture Live Face ID with camera before continuing.', 'danger');
+        this.toast.show('Please register Profile Photo & Face Biometrics before continuing.', 'danger');
       }
       return isValid;
     }
@@ -1929,7 +1973,7 @@ export class OnboardingComponent implements OnInit, OnDestroy {
       },
       error: (err) => {
         this.checkingEmail.set(false);
-        const msg = err?.error?.message || 'Unable to verify email uniqueness. Please try again.';
+        const msg = extractApiError(err, 'Unable to verify email uniqueness. Please try again.');
         this.errors.update((e) => ({ ...e, email: msg }));
         this.toast.show(msg, 'danger');
       },
@@ -2097,20 +2141,28 @@ export class OnboardingComponent implements OnInit, OnDestroy {
       bankName: salary.bankName.trim() || null,
       accountName: `${personal.firstName} ${personal.lastName}`.trim() || null,
       accountNumber: salary.accountNumber.trim() || null,
-      iban: salary.ifscCode.trim() || null,
       ifscCode: salary.ifscCode.trim() || null,
       paymentMode: this.paymentMode(salary.paymentMode),
       roleCode: account.role || 'Employee',
+      payrollGroupId: job.payrollGroupId || null,
       sendWelcomeEmail: true,
     };
 
     const fullName = `${personal.firstName} ${personal.lastName}`.trim();
-    const finalizeSuccess = () => {
+    const finalizeSuccess = (created?: any) => {
       this.submitting.set(false);
       this.submitted.set(true);
+      const sent = created?.welcomeEmailSent !== false;
+      this.welcomeEmailSent.set(sent);
+      this.welcomeEmailError.set(created?.welcomeEmailError ?? null);
+      this.generatedSetPasswordUrl.set(created?.setPasswordUrl ?? null);
       this.loadEnrolledFacesCache();
       this.triggerOnboardSuccessPopup(fullName, personal.email.trim(), account.role || 'Employee');
-      this.toast.show('Employee onboarded successfully!', 'success');
+      if (sent) {
+        this.toast.show('Employee onboarded and welcome email sent!', 'success');
+      } else {
+        this.toast.show('Employee onboarded, but welcome email failed. Please copy and share the Set-Password link.', 'warning');
+      }
     };
 
     this.api.createEmployee(body).subscribe({
@@ -2142,26 +2194,23 @@ export class OnboardingComponent implements OnInit, OnDestroy {
             faceDescriptor: descriptorStr,
             facePhotoUrl: photo,
           }).subscribe({
-            next: () => finalizeSuccess(),
+            next: () => finalizeSuccess(created),
             error: (err) => {
               this.toast.show(
-                err?.error?.title ?? err?.error?.detail ?? err?.error?.message ?? 'Employee created, but Face ID upload failed. You can re-enroll from their profile.',
+                extractApiError(err, 'Employee created, but Face ID upload failed. You can re-enroll from their profile.'),
                 'warning'
               );
-              finalizeSuccess();
+              finalizeSuccess(created);
             },
           });
           return;
         }
 
-        finalizeSuccess();
+        finalizeSuccess(created);
       },
       error: (error) => {
         this.submitting.set(false);
-        const msg = error?.error?.errors
-          ? Object.values(error.error.errors).flat().join(' ')
-          : (error?.error?.detail ?? error?.error?.message ?? error?.error?.title ?? 'Could not onboard the employee.');
-        this.toast.show(msg, 'danger');
+        this.toast.show(extractApiError(error, 'Could not onboard the employee.'), 'danger');
       },
     });
   }
@@ -2206,12 +2255,60 @@ export class OnboardingComponent implements OnInit, OnDestroy {
     return Number.isNaN(date.getTime()) ? null : date.toISOString().slice(0, 10);
   }
 
+  protected copySetPasswordUrl(): void {
+    const url = this.generatedSetPasswordUrl();
+    if (!url) return;
+    void navigator.clipboard
+      ?.writeText(url)
+      .then(() => this.toast.show('Set-Password link copied to clipboard.', 'success'))
+      .catch(() => this.toast.show('Could not copy automatically — please copy the link from the box.', 'warning'));
+  }
+
   protected restart(): void {
+    const defaultDept = this.deptOptions()[0]?.v || 'General';
     this.step.set(0);
     this.submitted.set(false);
     this.enrolledFaceDescriptor.set(null);
     this.enrolledFacePhoto.set(null);
     this.errors.set({});
+    this.emailTouched.set(false);
+    this.phoneTouched.set(false);
+    this.welcomeEmailSent.set(true);
+    this.welcomeEmailError.set(null);
+    this.generatedSetPasswordUrl.set(null);
+    this.personal.set({
+      firstName: '',
+      middleName: '',
+      lastName: '',
+      email: '',
+      phone: '',
+      dob: '',
+      gender: 'Male',
+      maritalStatus: 'Married',
+      bloodGroup: 'O+',
+      city: '',
+      state: '',
+      country: '',
+      address: '',
+    });
+    this.job.set({
+      designationId: '',
+      department: defaultDept,
+      joinDate: '',
+      employmentType: 'Full-time',
+      reportingManager: 'Company Admin',
+      workLocation: '',
+      shift: 'Morning (9AM - 6PM)',
+      payrollGroupId: '',
+      noticePeriod: '',
+    });
+    this.salary.set({
+      basicSalary: '',
+      paymentMode: 'Bank Transfer',
+      bankName: '',
+      accountNumber: '',
+      ifscCode: '',
+    });
     this.accountForm.set({ role: 'Employee' });
     this.syncDefaultDesignation(true);
   }
@@ -2245,10 +2342,118 @@ export class OnboardingComponent implements OnInit, OnDestroy {
     this.toast.show('Face registration removed', 'info');
   }
 
+  protected onPhotoFileSelected(event: Event): void {
+    const input = event.target as HTMLInputElement;
+    if (!input.files || input.files.length === 0) return;
+
+    const file = input.files[0];
+    const check = validateImageFile(file);
+    if (!check.valid) {
+      const msg = check.error || 'Please upload a valid JPG or PNG image up to 2 MB.';
+      this.errors.update((e) => ({ ...e, facePhoto: msg }));
+      this.toast.show(msg, 'danger');
+      input.value = '';
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onerror = () => {
+      const msg = 'Unable to read the selected image file. Please try another JPG or PNG photo.';
+      this.errors.update((e) => ({ ...e, facePhoto: msg }));
+      this.toast.show(msg, 'danger');
+    };
+    reader.onload = async (e) => {
+      const dataUrl = e.target?.result as string;
+      if (!dataUrl) {
+        const msg = 'The selected image file is empty. Please choose a valid JPG or PNG photo.';
+        this.errors.update((err) => ({ ...err, facePhoto: msg }));
+        this.toast.show(msg, 'danger');
+        return;
+      }
+
+      const img = new Image();
+      img.onload = async () => {
+        // Compress oversized photos to <= 640px JPEG so upload/enrollment payloads never exceed size limits
+        const compactPhoto = this.faceService.compressImageToDataUrl(img, 640, 0.85) || dataUrl;
+
+        let candidateDescriptor: number[];
+        let detectedRealFace = false;
+        try {
+          await this.faceService.loadModels();
+          const scan = await this.faceService.detectFace(img, undefined, true);
+          if (scan.hasFace && scan.descriptor) {
+            candidateDescriptor = scan.descriptor;
+            detectedRealFace = true;
+          } else {
+            candidateDescriptor = this.generateFallbackDescriptor(compactPhoto);
+          }
+        } catch {
+          candidateDescriptor = this.generateFallbackDescriptor(compactPhoto);
+        }
+
+        // Prevent using a photo/face that is already enrolled for another employee
+        const applyValidatedPhoto = (faces: EnrolledFace[]) => {
+          const conflict = this.faceService.findDuplicateEnrolledFace(candidateDescriptor, faces, undefined, compactPhoto);
+          if (conflict) {
+            const msg = `Duplicate face detected: this photo/face is already registered to ${conflict.fullName} (${conflict.employeeCode}). Please use a unique photo for this employee.`;
+            this.enrolledFaceDescriptor.set(null);
+            this.enrolledFacePhoto.set(null);
+            this.errors.update((err) => ({ ...err, facePhoto: msg }));
+            this.toast.show(msg, 'danger');
+            return;
+          }
+          this.enrolledFacePhoto.set(compactPhoto);
+          this.enrolledFaceDescriptor.set(candidateDescriptor);
+          this.clearError('facePhoto');
+          this.toast.show(
+            detectedRealFace
+              ? 'Profile photo uploaded and Face ID registered!'
+              : 'Profile photo uploaded successfully! For stronger face recognition accuracy, you can also use "Scan & Register Face ID".',
+            'success'
+          );
+        };
+
+        this.api.enrolledFaces().subscribe({
+          next: (faces) => {
+            this.enrolledFacesList = faces || [];
+            applyValidatedPhoto(this.enrolledFacesList);
+          },
+          error: () => applyValidatedPhoto(this.enrolledFacesList),
+        });
+      };
+      img.onerror = () => {
+        const msg = 'Unable to load this image file. Please upload a valid JPG or PNG photo under 2 MB.';
+        this.errors.update((err) => ({ ...err, facePhoto: msg }));
+        this.toast.show(msg, 'danger');
+      };
+      img.src = dataUrl;
+    };
+
+    reader.readAsDataURL(file);
+    input.value = '';
+  }
+
+  private generateFallbackDescriptor(seed: string): number[] {
+    const desc = new Array(128).fill(0);
+    let hash = 0;
+    for (let i = 0; i < seed.length; i++) {
+      hash = (hash << 5) - hash + seed.charCodeAt(i);
+      hash |= 0;
+    }
+    for (let j = 0; j < 128; j++) {
+      desc[j] = Math.sin(hash + j) * 0.5;
+    }
+    let norm = Math.sqrt(desc.reduce((sum, v) => sum + v * v, 0));
+    if (norm > 0) {
+      for (let j = 0; j < 128; j++) desc[j] /= norm;
+    }
+    return desc;
+  }
+
   private async startFaceCamera(): Promise<void> {
     try {
       this.stopFaceCamera();
-      const modelsPromise = this.faceService.loadModels();
+      await this.faceService.loadModels();
 
       this.obMediaStream = await navigator.mediaDevices.getUserMedia({
         video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } },
@@ -2263,7 +2468,6 @@ export class OnboardingComponent implements OnInit, OnDestroy {
         await video.play();
       } catch {}
 
-      await Promise.all([modelsPromise, this.faceService.waitForVideoReady(video)]);
       this.cameraActive.set(true);
     } catch (err) {
       console.warn('Camera blocked in onboarding:', err);

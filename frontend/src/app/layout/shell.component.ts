@@ -16,6 +16,7 @@ import { UiService } from '../core/services/ui.service';
 import { PermissionService } from '../core/services/permission.service';
 import { NotificationStateService, DetailedNotification } from '../core/services/notification-state.service';
 import { FacePunchModalComponent } from '../shared/face-punch-modal.component';
+import { ThemeToggleBtnComponent } from '../shared/theme-toggle-btn.component';
 
 interface MasterNavItem {
   label: string;
@@ -56,7 +57,7 @@ const MASTER_NAV_CATALOGUE: MasterNavItem[] = [
  */
 @Component({
   selector: 'app-shell',
-  imports: [CommonModule, RouterOutlet, RouterLink, RouterLinkActive, IconDirective, FacePunchModalComponent],
+  imports: [CommonModule, RouterOutlet, RouterLink, RouterLinkActive, IconDirective, FacePunchModalComponent, ThemeToggleBtnComponent],
   templateUrl: './shell.component.html',
 })
 export class ShellComponent implements OnInit, OnDestroy {
@@ -128,6 +129,11 @@ export class ShellComponent implements OnInit, OnDestroy {
     if (role === 'HR Manager') return this.user()?.name || 'HR Manager';
     return this.user()?.name || role || 'User';
   });
+
+  protected readonly fullGreeting = computed(() => `${this.greeting()}, ${this.userDisplayName()}`);
+  protected readonly greetingChars = computed(() => Array.from(this.fullGreeting()));
+  protected readonly animateGreeting = signal(true);
+  private greetingAnimTimer: ReturnType<typeof setTimeout> | null = null;
 
   protected readonly todayFormatted = computed(() => {
     return new Intl.DateTimeFormat('en-US', {
@@ -370,6 +376,11 @@ export class ShellComponent implements OnInit, OnDestroy {
   }
 
   ngOnInit(): void {
+    const animDurationMs = Math.max(1800, this.fullGreeting().length * 34 + 480);
+    this.greetingAnimTimer = setTimeout(() => {
+      this.animateGreeting.set(false);
+      this.greetingAnimTimer = null;
+    }, animDurationMs);
     this.refetchBranding();
     this.loadPendingApprovals();
     this.loadUserNavigation();
@@ -448,6 +459,7 @@ export class ShellComponent implements OnInit, OnDestroy {
     if (!this.session.isAuthenticated() || this.role() === 'Employee') return;
     this.api.userNavigation().subscribe({
       next: (items) => {
+        this.perms.syncFromUserNavigation(items || []);
         if (items && items.length > 0) {
           this.backendNavItems.set(items);
         }
@@ -494,6 +506,10 @@ export class ShellComponent implements OnInit, OnDestroy {
 
   ngOnDestroy(): void {
     this.navSub.unsubscribe();
+    if (this.greetingAnimTimer !== null) {
+      clearTimeout(this.greetingAnimTimer);
+      this.greetingAnimTimer = null;
+    }
   }
 
   protected toggleSidebar(): void {

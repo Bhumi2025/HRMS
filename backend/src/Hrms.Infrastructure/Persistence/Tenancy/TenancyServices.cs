@@ -175,7 +175,10 @@ public sealed class TenantResolutionService : ITenantResolutionService
 
         var normalized = email.Trim().ToLowerInvariant();
         var company = await _master.Companies.FirstOrDefaultAsync(
-            _master.Companies.Query().Where(c => c.AdminEmail == normalized || c.ContactEmail == normalized),
+            _master.Companies.Query()
+                .Where(c => c.AdminEmail.ToLower() == normalized || (c.ContactEmail != null && c.ContactEmail.ToLower() == normalized))
+                .OrderByDescending(c => c.IsDefault)
+                .ThenBy(c => c.CreatedAtUtc),
             ct);
 
         if (company is not null)
@@ -186,7 +189,10 @@ public sealed class TenantResolutionService : ITenantResolutionService
         if (_tenantDb is not null)
         {
             var activeCompanies = await _master.Companies.ToListAsync(
-                _master.Companies.Query().Where(c => c.Status == Domain.Enums.CompanyStatus.Active),
+                _master.Companies.Query()
+                    .Where(c => c.Status == Domain.Enums.CompanyStatus.Active)
+                    .OrderByDescending(c => c.IsDefault)
+                    .ThenBy(c => c.CreatedAtUtc),
                 ct);
 
             foreach (var comp in activeCompanies)

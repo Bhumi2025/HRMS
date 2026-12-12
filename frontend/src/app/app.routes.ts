@@ -1,5 +1,6 @@
 import { Routes } from '@angular/router';
 import { adminOnlyGuard, authGuard, landingRedirectGuard, nonEmployeeGuard, superAdminGuard } from './core/guards';
+import { unsavedChangesGuard } from './core/guards/unsaved-changes.guard';
 import { ShellComponent } from './layout/shell.component';
 
 /**
@@ -101,6 +102,7 @@ export const routes: Routes = [
         path: 'company',
         data: { title: 'Company' },
         canActivate: [nonEmployeeGuard],
+        canDeactivate: [unsavedChangesGuard],
         runGuardsAndResolvers: 'always',
         loadComponent: () => import('./features/hr/company.component').then((m) => m.CompanyComponent),
       },

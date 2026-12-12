@@ -54,7 +54,6 @@ export interface EmployeeListItem {
   facePhotoUrl?: string | null;
   roleCode?: string | null;
   roleName?: string | null;
-  allowMobilePunch?: boolean;
   payrollGroupId?: string | null;
   payrollGroupName?: string | null;
 }
@@ -102,11 +101,8 @@ export interface EmployeeDetail {
   bankName?: string | null;
   accountName?: string | null;
   accountNumber?: string | null;
-  iban?: string | null;
   ifscCode?: string | null;
-  swiftCode?: string | null;
   paymentMode: string;
-  wpsId?: string | null;
   passportNumber?: string | null;
   passportExpiry?: string | null;
   visaNumber?: string | null;
@@ -120,9 +116,17 @@ export interface EmployeeDetail {
   emergencyContactPhone?: string | null;
   password?: string | null;
   hasPassword?: boolean;
-  allowMobilePunch?: boolean;
   payrollGroupId?: string | null;
   payrollGroupName?: string | null;
+  welcomeEmailSent?: boolean;
+  welcomeEmailError?: string | null;
+  setPasswordUrl?: string | null;
+}
+
+export interface ResendWelcomeEmailResponse {
+  sent: boolean;
+  setPasswordUrl?: string | null;
+  error?: string | null;
 }
 
 export interface LeaveType {
@@ -157,14 +161,25 @@ export interface LeaveBalance {
   total: number;
   used: number;
   color: string;
+  baseQuota?: number;
+  adjustments?: number;
   leaveTypeId?: string | null;
-  adjustedDays?: number;
+  isPaid?: boolean;
+  isUnlimited?: boolean;
 }
 
-export interface EmployeeLeaveBalanceRow {
+export interface AdjustLeaveBalanceRequest {
+  employeeId: string;
+  leaveTypeId: string;
+  year: number;
+  days: number;
+  reason: string;
+}
+
+export interface EmployeeLeaveBalanceSummary {
   employeeId: string;
   employeeCode: string;
-  employeeName: string;
+  fullName: string;
   department: string;
   balances: LeaveBalance[];
 }
@@ -198,6 +213,9 @@ export interface MonthlyMusterDay {
   status: string;
   breakMinutes?: number;
   punches?: EmployeePunch[];
+  isWeekOff?: boolean;
+  shiftName?: string | null;
+  locationName?: string | null;
 }
 
 export interface Regularization {
@@ -226,16 +244,6 @@ export interface PayrollRun {
   reductionPercent?: number;
 }
 
-export interface PayrollGroupDto {
-  id: string;
-  name: string;
-  payFrequency: string;
-  description?: string | null;
-  isActive: boolean;
-  employeeCount: number;
-  employeeIds: string[];
-}
-
 export interface Payslip {
   id: string;
   employeeId: string;
@@ -260,16 +268,6 @@ export interface Payslip {
   accountNumber?: string;
   ifscCode?: string;
   reductionPercent?: number;
-}
-
-export interface PayrollGroupDto {
-  id: string;
-  name: string;
-  payFrequency: string;
-  description?: string | null;
-  isActive: boolean;
-  employeeCount: number;
-  employeeIds: string[];
 }
 
 export interface PayrollSummary {
@@ -358,6 +356,8 @@ export interface Announcement {
   publishedAtUtc: string;
   publishedLabel: string;
   isActive: boolean;
+  expiresAtUtc?: string | null;
+  isExpired?: boolean;
 }
 
 export interface NotificationItem {
@@ -597,6 +597,8 @@ export interface AttendanceReportRow {
   late: number;
   averageHours: number;
   rating: string;
+  totalHours?: number;
+  employeeCode?: string | null;
 }
 
 export interface LeaveReportRow {
@@ -606,6 +608,93 @@ export interface LeaveReportRow {
   emergencyUsed: number;
   unpaidUsed: number;
   balance: number;
+  otherUsed?: number;
+  totalAllocated?: number;
+  adjustments?: number;
+  department?: string | null;
+}
+
+export interface DailyPunchReportRow {
+  date: string;
+  employeeName: string;
+  employeeCode: string;
+  department: string;
+  checkIn?: string | null;
+  checkOut?: string | null;
+  breakMinutes: number;
+  workHours: number;
+  status: string;
+  punchCount: number;
+  devices: string;
+}
+
+export interface MusterReportRow {
+  employeeName: string;
+  employeeCode: string;
+  department: string;
+  present: number;
+  late: number;
+  halfDay: number;
+  absent: number;
+  leave: number;
+  weekend: number;
+  holiday: number;
+  totalHours: number;
+}
+
+export interface PayrollGroup {
+  id: string;
+  name: string;
+  code: string;
+  description?: string | null;
+  deductionPercent: number;
+  defaultBasicSalary: number;
+  payFrequency: string;
+  isActive: boolean;
+  employeeCount?: number;
+  employeeIds?: string[] | null;
+}
+
+export interface SavePayrollGroupRequest {
+  name: string;
+  code: string;
+  description?: string | null;
+  deductionPercent: number;
+  defaultBasicSalary?: number;
+  payFrequency?: string;
+  isActive?: boolean;
+  employeeIds?: string[] | null;
+}
+
+export interface PayrollRunPreviewRow {
+  employeeId: string;
+  employeeCode: string;
+  employeeName: string;
+  jobTitle: string;
+  department: string;
+  payrollGroupName?: string | null;
+  basicSalary: number;
+  reductionPercent: number;
+  workingDays: number;
+  paidLeaveDays: number;
+  unpaidLeaveDays: number;
+  unpaidDeduction: number;
+  groupReductionAmount: number;
+  bonus: number;
+  extraDeductions: number;
+  totalDeductions: number;
+  netSalary: number;
+}
+
+export interface PayrollRunPreview {
+  month: number;
+  year: number;
+  canRun: boolean;
+  blockReason?: string | null;
+  workingDaysInMonth: number;
+  holidayCount: number;
+  defaultReductionPercent: number;
+  rows: PayrollRunPreviewRow[];
 }
 
 export interface OvertimeReportRow {
@@ -654,8 +743,9 @@ export interface HolidayDto {
   id: string;
   name: string;
   date: string;
+  endDate?: string | null;
   dayLabel: string;
-  type: string;
+  type?: string;
   holidayTemplateId?: string | null;
   templateName?: string | null;
   description?: string | null;
@@ -821,6 +911,7 @@ export interface NoticeBoardItem {
   imageUrl?: string | null;
   linkUrl?: string | null;
   publishedAtUtc: string;
+  expiresAtUtc?: string | null;
 }
 
 export interface CelebrationItem {
@@ -1007,6 +1098,7 @@ export interface CompanyDetail extends CompanyListItem {
   provisioningLogs: ProvisioningLog[];
   employeeCount?: number;
   employees?: CompanyEmployeeSummary[];
+  activationUrl?: string | null;
 }
 
 export interface TimeZoneOption {
@@ -1046,6 +1138,7 @@ export interface CreateCompanyRequest {
 export interface UpdateCompanyRequest {
   name?: string | null;
   adminFullName?: string | null;
+  adminEmail?: string | null;
   contactName?: string | null;
   contactEmail?: string | null;
   timeZone?: string | null;

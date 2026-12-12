@@ -10,7 +10,7 @@ import { KeyStoreItem } from '../api/api.models';
 export class KeyGroupCacheService {
   private readonly api = inject(ApiService);
   private readonly cache = new Map<string, { expiresAt: number; obs: Observable<KeyStoreItem[]> }>();
-  private static readonly TTL_MS = 5 * 60 * 1000;
+  private static readonly TTL_MS = 3000;
 
   /**
    * Retrieves active KeyStores for a given groupCode, sharing in-flight/recent

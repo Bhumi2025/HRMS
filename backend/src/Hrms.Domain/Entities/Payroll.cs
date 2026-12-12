@@ -65,16 +65,20 @@ public class Payslip : BaseEntity
     public DateOnly PayDate { get; set; }
 }
 
-/// <summary>Logical grouping of employees for payroll runs (e.g., Salaried, Contractors, Executives).</summary>
+/// <summary>Configurable payroll / salary group with optional percentage deduction.</summary>
 public class PayrollGroup : BaseEntity
 {
     public string Name { get; set; } = string.Empty;
 
-    public string PayFrequency { get; set; } = "Monthly";
+    public string Code { get; set; } = string.Empty;
 
     public string? Description { get; set; }
 
-    public bool IsActive { get; set; } = true;
+    public decimal DeductionPercent { get; set; }
 
-    public ICollection<Employee> Employees { get; set; } = new List<Employee>();
+    public decimal DefaultBasicSalary { get; set; }
+
+    public string PayFrequency { get; set; } = "Monthly";
+
+    public bool IsActive { get; set; } = true;
 }

@@ -154,8 +154,13 @@ public sealed class CompanyProvisioningTests
         var hasher = new FakePasswordHasher();
         var auth = await BuildAuth(uow, tenant, hasher);
 
-        var defaultLogin = await auth.LoginAsync(new LoginRequest("admin@hrnexus.com", "Admin@123"));
+        var defaultLogin = await auth.LoginAsync(new LoginRequest("admin@hrnexus.com", "Admin@12345"));
         Assert.Equal("HRNEXUS", defaultLogin.User.CompanyCode);
+        Assert.Equal("SuperAdmin", defaultLogin.User.RoleCode);
+
+        var defaultCompanyAdminLogin = await auth.LoginAsync(new LoginRequest("companyadmin@hrnexus.com", "Admin@123", "HRNEXUS"));
+        Assert.Equal("HRNEXUS", defaultCompanyAdminLogin.User.CompanyCode);
+        Assert.Equal("CompanyAdmin", defaultCompanyAdminLogin.User.RoleCode);
 
         var acmeLogin = await auth.LoginAsync(new LoginRequest("admin@acme.test", "Acme@123", "acme"));
         Assert.Equal("ACME", acmeLogin.User.CompanyCode);
@@ -231,8 +236,8 @@ public sealed class CompanyProvisioningTests
             Code = "HRNEXUS",
             DatabaseName = "HRMS",
             IsDefault = true,
-            AdminFullName = "Alex Johnson",
-            AdminEmail = "admin@hrnexus.com",
+            AdminFullName = "David Vance",
+            AdminEmail = "companyadmin@hrnexus.com",
             Status = CompanyStatus.Active,
         };
         var acme = new Company
@@ -249,7 +254,8 @@ public sealed class CompanyProvisioningTests
         await uow.Companies.AddAsync(acme);
         await uow.SaveChangesAsync();
 
-        tenant.SeedUser("HRMS", "admin@hrnexus.com", hasher.Hash("Admin@123"), "Super Admin", "SuperAdmin");
+        tenant.SeedUser("HRMS", "admin@hrnexus.com", hasher.Hash("Admin@12345"), "Super Admin", "SuperAdmin");
+        tenant.SeedUser("HRMS", "companyadmin@hrnexus.com", hasher.Hash("Admin@123"), "Company Admin", "CompanyAdmin");
         tenant.SeedUser("hrms_t_acme", "admin@acme.test", hasher.Hash("Acme@123"));
 
         // IUnitOfWork is only used by the authenticated flows, not by LoginAsync.

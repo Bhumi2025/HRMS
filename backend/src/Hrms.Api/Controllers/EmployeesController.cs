@@ -42,16 +42,15 @@ public sealed class EmployeesController : ControllerBase
     [HttpGet("email-available")]
     [ProducesResponseType(StatusCodes.Status200OK)]
     public async Task<IActionResult> IsEmailAvailable(
-        [FromQuery] string? email = null,
+        [FromQuery] string email,
         [FromQuery] Guid? excludeEmployeeId = null,
         CancellationToken ct = default)
     {
-        var (available, valid, message) = await _employees.CheckEmailAvailabilityAsync(email, excludeEmployeeId, ct);
+        var result = await _employees.CheckEmailAvailabilityAsync(email, excludeEmployeeId, ct);
         return Ok(new
         {
-            available,
-            valid,
-            message
+            available = result.Available,
+            message = result.Message
         });
     }
 
@@ -88,6 +87,12 @@ public sealed class EmployeesController : ControllerBase
         return CreatedAtAction(nameof(Get), new { id = created.Id }, created);
     }
 
+    [HttpPost("{id:guid}/resend-welcome")]
+    [Authorize(Policy = "HrAdmin")]
+    [ProducesResponseType(typeof(ResendWelcomeEmailResponse), StatusCodes.Status200OK)]
+    public async Task<ActionResult<ResendWelcomeEmailResponse>> ResendWelcomeEmail(Guid id, CancellationToken ct) =>
+        Ok(await _employees.ResendWelcomeEmailAsync(id, ct));
+
     [HttpPut("me")]
     [Authorize]
     [ProducesResponseType(typeof(EmployeeDetailDto), StatusCodes.Status200OK)]
@@ -117,15 +122,6 @@ public sealed class EmployeesController : ControllerBase
         await _employees.UpdatePhotoAsync(id, request.PhotoUrl, ct);
         return Ok(new { message = "Photo updated successfully." });
     }
-
-    [HttpPatch("{id:guid}/mobile-punch")]
-    [Authorize(Policy = "HrAdmin")]
-    [ProducesResponseType(typeof(EmployeeDetailDto), StatusCodes.Status200OK)]
-    public async Task<ActionResult<EmployeeDetailDto>> SetMobilePunchAccess(
-        Guid id,
-        [FromBody] SetMobilePunchAccessRequest request,
-        CancellationToken ct) =>
-        Ok(await _employees.SetMobilePunchAccessAsync(id, request.AllowMobilePunch, ct));
 
     [HttpPut("{id:guid}/photo")]
     [Authorize]

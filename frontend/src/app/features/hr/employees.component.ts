@@ -11,6 +11,9 @@ import { ToastService } from '../../core/services/toast.service';
 import { CurrencyService } from '../../core/services/currency.service';
 import { SelectComponent, SelectOption } from '../../shared/select.component';
 import { FaceRecognitionService } from '../../core/services/face-recognition.service';
+import { ConfirmDialogService } from '../../core/services/confirm-dialog.service';
+import { ACCEPT_IMG_TYPES, validateImageFile } from '../../core/utils/file-validator';
+import { extractApiError, isValidEmail, validatePersonName } from '../../core/utils/validation.util';
 import { NoAutofillDirective } from '../../shared/no-autofill.directive';
 
 interface Employee {
@@ -26,9 +29,10 @@ interface Employee {
   roleCode?: string;
   roleName?: string;
   designationId?: string | null;
+  payrollGroupId?: string | null;
+  payrollGroupName?: string | null;
   isFaceEnrolled?: boolean;
   facePhotoUrl?: string | null;
-  allowMobilePunch?: boolean;
 }
 
 /**
@@ -118,7 +122,6 @@ interface Employee {
               <th class="emp-col-salary">Salary</th>
               <th>Status</th>
               <th>Face ID</th>
-              <th>Mobile Punch</th>
               <th>Actions</th>
             </tr>
           </thead>
@@ -131,7 +134,7 @@ interface Employee {
                       [routerLink]="['/employee-profile']" 
                       [queryParams]="{ id: e.apiId || e.id }"
                       class="avatar-placeholder avatar" 
-                      style="background: #dbeafe; color: #1d4ed8; font-weight: 700; text-decoration: none; cursor: pointer;"
+                      style="background: var(--p-soft); color: var(--info-text); font-weight: 700; text-decoration: none; cursor: pointer;"
                     >
                       {{ initials(e.name) }}
                     </a>
@@ -150,24 +153,6 @@ interface Employee {
                 <td style="color: var(--text); font-weight: 600; white-space: nowrap">{{ e.id }}</td>
                 <td class="emp-col-dept">
                   <span style="color: var(--text); font-weight: 600; white-space: nowrap">{{ e.dept }}</span>
-                </td>
-                <td>
-                  @if (canEditEmployee(e)) {
-                    <button
-                      type="button"
-                      class="btn btn-sm"
-                      [style.background]="e.allowMobilePunch !== false ? 'rgba(16, 185, 129, 0.12)' : 'rgba(239, 68, 68, 0.1)'"
-                      [style.color]="e.allowMobilePunch !== false ? '#059669' : '#dc2626'"
-                      [style.border]="e.allowMobilePunch !== false ? '1px solid rgba(16, 185, 129, 0.3)' : '1px solid rgba(239, 68, 68, 0.3)'"
-                      style="font-size: 11px; padding: 3px 9px; border-radius: 999px; font-weight: 600;"
-                      (click)="toggleMobilePunch(e)"
-                      [attr.data-tooltip]="e.allowMobilePunch !== false ? 'Click to revoke mobile punching' : 'Click to grant mobile punching'"
-                    >
-                      {{ e.allowMobilePunch !== false ? 'Allowed' : 'Disabled' }}
-                    </button>
-                  } @else {
-                    <span class="badge" style="font-size: 11px;">{{ e.allowMobilePunch !== false ? 'Allowed' : 'Disabled' }}</span>
-                  }
                 </td>
                 <td>
                   <span class="badge" [class]="roleBadgeClass(e)" style="white-space: nowrap; font-weight: 600;">
@@ -193,26 +178,12 @@ interface Employee {
                   }
                 </td>
                 <td>
-                  @if (canEditEmployee(e)) {
-                    <button
-                      type="button"
-                      class="btn btn-sm"
-                      [style.background]="e.allowMobilePunch !== false ? 'rgba(16, 185, 129, 0.12)' : 'rgba(239, 68, 68, 0.1)'"
-                      [style.color]="e.allowMobilePunch !== false ? '#059669' : '#dc2626'"
-                      [style.border]="e.allowMobilePunch !== false ? '1px solid rgba(16, 185, 129, 0.3)' : '1px solid rgba(239, 68, 68, 0.3)'"
-                      style="font-size: 11px; padding: 3px 9px; border-radius: 999px; font-weight: 600;"
-                      (click)="toggleMobilePunch(e)"
-                      [attr.data-tooltip]="e.allowMobilePunch !== false ? 'Click to revoke mobile punching' : 'Click to grant mobile punching'"
-                    >
-                      {{ e.allowMobilePunch !== false ? 'Allowed' : 'Disabled' }}
-                    </button>
-                  } @else {
-                    <span class="badge" style="font-size: 11px;">{{ e.allowMobilePunch !== false ? 'Allowed' : 'Disabled' }}</span>
-                  }
-                </td>
-                <td>
                   <div style="display: flex; gap: 4px">
                     <a class="btn btn-ghost btn-sm" [routerLink]="['/employee-profile']" [queryParams]="{ id: e.apiId || e.id }" data-tooltip="Full Profile"><span [appIcon]="'user'"></span></a>
+                    <a class="btn btn-ghost btn-sm" [routerLink]="['/attendance']" [queryParams]="{ tab: 'muster', employeeId: e.apiId || e.id }" data-tooltip="Monthly Attendance"><span [appIcon]="'calendar'"></span></a>
+                    @if (canEditEmployee(e)) {
+                      <button class="btn btn-ghost btn-sm" data-tooltip="Resend Welcome Email" (click)="resendWelcome(e)"><span [appIcon]="'mail'"></span></button>
+                    }
                     @if (canDeleteEmployee(e)) {
                       <button class="btn btn-ghost btn-sm" data-tooltip="Remove" (click)="remove(e)"><span [appIcon]="'trash'"></span></button>
                     }
@@ -343,6 +314,29 @@ interface Employee {
                   </button>
                 }
               </div>
+              @if (e.payrollGroupName) {
+                <div style="grid-column: span 2; background: var(--bg); border-radius: 8px; padding: 12px; display: flex; align-items: center; justify-content: space-between; border: 1px solid var(--border); gap: 8px; flex-wrap: wrap;">
+                  <div>
+                    <div style="font-size: 11px; color: var(--muted); font-weight: 600; text-transform: uppercase; margin-bottom: 2px;">
+                      Payroll Group
+                    </div>
+                    <div style="font-size: 12.5px; font-weight: 600;">
+                      {{ e.payrollGroupName }}
+                    </div>
+                  </div>
+                  @if (canEditEmployee(e)) {
+                    <button type="button" class="btn btn-outline btn-sm" (click)="resendWelcome(e)" style="font-size: 12px;">
+                      Resend Welcome Link
+                    </button>
+                  }
+                </div>
+              } @else if (canEditEmployee(e)) {
+                <div style="grid-column: span 2; display: flex; justify-content: flex-end;">
+                  <button type="button" class="btn btn-outline btn-sm" (click)="resendWelcome(e)" style="font-size: 12px;">
+                    Resend Welcome Link
+                  </button>
+                </div>
+              }
             </div>
           }
         </div>
@@ -366,12 +360,12 @@ interface Employee {
           @if (form(); as f) {
             <div class="grid-2">
               <div class="form-group">
-                <label class="form-label">Full Name</label>
-                <input class="form-control" [value]="f.name" (input)="patch('name', $any($event.target).value)" />
+                <label class="form-label">Full Name *</label>
+                <input class="form-control" maxlength="120" [value]="f.name" (input)="patch('name', $any($event.target).value)" />
               </div>
               <div class="form-group">
-                <label class="form-label">Email</label>
-                <input class="form-control" [value]="f.email" (input)="patch('email', $any($event.target).value)" />
+                <label class="form-label">Email *</label>
+                <input class="form-control" type="email" [value]="f.email" (input)="patch('email', $any($event.target).value)" />
               </div>
               <div class="form-group">
                 <label class="form-label">Department</label>
@@ -392,6 +386,15 @@ interface Employee {
                   [options]="designationOptions()"
                   [value]="f.designationId || ''"
                   (valueChange)="patch('designationId', $event)"
+                  width="100%"
+                />
+              </div>
+              <div class="form-group">
+                <label class="form-label">Payroll Group</label>
+                <app-select
+                  [options]="payrollGroupOptions()"
+                  [value]="f.payrollGroupId || ''"
+                  (valueChange)="patch('payrollGroupId', $event)"
                   width="100%"
                 />
               </div>
@@ -453,7 +456,7 @@ interface Employee {
               </div>
               <div style="display: flex; gap: 8px; justify-content: center;">
                 <button class="btn btn-outline btn-sm" (click)="startReEnroll()">
-                  🔄 Re-scan Face ID
+                  🔄 Re-scan / Change Photo
                 </button>
                 <button class="btn btn-outline btn-sm" style="color: #ef4444; border-color: #ef4444;" (click)="removeFaceId(faceTarget()!)">
                   Remove Face ID
@@ -478,8 +481,21 @@ interface Employee {
               }
             </div>
 
+            @if (uploadedPhotoBase64) {
+              <div style="display: flex; align-items: center; gap: 10px; background: rgba(16, 185, 129, 0.1); border: 1px solid rgba(16, 185, 129, 0.3); border-radius: 8px; padding: 8px 12px; margin-bottom: 10px;">
+                <img [src]="uploadedPhotoBase64" alt="Uploaded Preview" style="width: 40px; height: 40px; border-radius: 50%; object-fit: cover;" />
+                <div style="font-size: 12px; color: #10b981; font-weight: 600;">Photo file loaded! Ready to enroll.</div>
+              </div>
+            }
+
             <div style="font-size: 12px; color: var(--muted); text-align: center; margin-bottom: 10px;">
-              Center face live in oval frame, then click <b>Capture &amp; Enroll Face ID</b>.
+              Center face in oval frame, then click <b>Capture &amp; Enroll</b>.
+            </div>
+
+            <!-- Alternative: File Upload -->
+            <div style="background: var(--bg); border: 1px dashed var(--border); border-radius: 8px; padding: 8px 12px; text-align: center; margin-bottom: 10px;">
+              <label style="font-size: 11px; font-weight: 600; color: var(--muted); display: block; margin-bottom: 4px;">OR UPLOAD FACE PHOTO (JPG, PNG - Max 2MB)</label>
+              <input type="file" [accept]="acceptImgTypes" (change)="onFaceFileSelected($event)" style="font-size: 12px;" />
             </div>
           }
         </div>
@@ -603,6 +619,7 @@ export class EmployeesComponent implements OnInit, AfterViewInit {
   private readonly api = inject(ApiService);
   protected readonly currencyService = inject(CurrencyService);
   private readonly faceService = inject(FaceRecognitionService);
+  private readonly confirmDialog = inject(ConfirmDialogService);
 
   @ViewChild('searchInput') private searchInputRef?: ElementRef<HTMLInputElement>;
 
@@ -630,6 +647,7 @@ export class EmployeesComponent implements OnInit, AfterViewInit {
 
   protected readonly addDeptOptions = signal<SelectOption[]>([]);
   protected readonly designationOptions = signal<SelectOption[]>([]);
+  protected readonly payrollGroupOptions = signal<SelectOption[]>([{ v: '', l: 'Default / No Specific Group' }]);
 
   protected readonly employees = signal<Employee[]>([]);
 
@@ -650,6 +668,7 @@ export class EmployeesComponent implements OnInit, AfterViewInit {
   protected readonly cameraActive = signal(false);
   protected readonly enrollingFace = signal(false);
   protected readonly reEnrolling = signal(false);
+  protected uploadedPhotoBase64: string | null = null;
   private cameraStream?: MediaStream;
 
   protected readonly filtered = computed(() => {
@@ -759,6 +778,7 @@ export class EmployeesComponent implements OnInit, AfterViewInit {
   ngOnInit(): void {
     this.loadDepartments();
     this.loadDesignations();
+    this.loadPayrollGroups();
     this.loadEmployees();
   }
 
@@ -802,9 +822,21 @@ export class EmployeesComponent implements OnInit, AfterViewInit {
     });
   }
 
+  private loadPayrollGroups(): void {
+    this.api.payrollGroups().subscribe({
+      next: (groups) => {
+        this.payrollGroupOptions.set([
+          { v: '', l: 'Default / No Specific Group' },
+          ...(groups || []).filter((g) => g.isActive).map((g) => ({ v: g.id, l: `${g.name} (${g.deductionPercent ?? 0}% deduction)` })),
+        ]);
+      },
+      error: () => { },
+    });
+  }
+
   /** Loads the directory from the API. */
   private loadEmployees(): void {
-    this.api.employees({ page: 1, pageSize: 100 }).subscribe({
+    this.api.employees({ page: 1, pageSize: 500 }).subscribe({
       next: (page) => {
         this.employees.set((page?.items || []).map((item) => this.mapEmployee(item)));
         this.selected.set(new Set());
@@ -830,29 +862,11 @@ export class EmployeesComponent implements OnInit, AfterViewInit {
       role: e.jobTitle,
       roleCode: e.roleCode ?? undefined,
       roleName: e.roleName ?? undefined,
+      payrollGroupId: e.payrollGroupId ?? '',
+      payrollGroupName: e.payrollGroupName ?? null,
       isFaceEnrolled: e.isFaceEnrolled ?? false,
       facePhotoUrl: e.facePhotoUrl ?? null,
-      allowMobilePunch: e.allowMobilePunch ?? true,
     };
-  }
-
-  protected toggleMobilePunch(e: Employee): void {
-    const id = e.apiId || e.id;
-    const next = !(e.allowMobilePunch !== false);
-    this.api.setMobilePunchAccess(id, next).subscribe({
-      next: () => {
-        this.employees.update((list) =>
-          list.map((row) => (row.id === e.id ? { ...row, allowMobilePunch: next } : row))
-        );
-        this.toast.show(
-          next ? `Mobile punching enabled for ${e.name}.` : `Mobile punching disabled for ${e.name}.`,
-          'success'
-        );
-      },
-      error: (err) => {
-        this.toast.show(err?.error?.detail ?? err?.error?.title ?? 'Failed to update mobile punch access.', 'danger');
-      },
-    });
   }
 
   protected isHrManager(e: Employee): boolean {
@@ -1037,6 +1051,7 @@ export class EmployeesComponent implements OnInit, AfterViewInit {
           this.form.update((f) => (f ? {
             ...f,
             designationId: detail.designationId || '',
+            payrollGroupId: detail.payrollGroupId ?? '',
             roleCode: detail.roleCode || (detail.jobTitle?.toLowerCase().includes('hr') ? 'HrManager' : 'Employee')
           } : f));
         },
@@ -1055,9 +1070,39 @@ export class EmployeesComponent implements OnInit, AfterViewInit {
     this.form.update((f) => (f ? { ...f, [key]: value } : f));
   }
 
+  protected resendWelcome(e: Employee): void {
+    if (!e.apiId) return;
+    this.api.resendWelcomeEmail(e.apiId).subscribe({
+      next: (res) => {
+        if (res.sent) {
+          this.toast.show(`Welcome / set-password email sent to ${e.email}!`, 'success');
+        } else {
+          if (res.setPasswordUrl) {
+            void navigator.clipboard?.writeText(res.setPasswordUrl);
+          }
+          this.toast.show(
+            `Email delivery failed (${res.error || 'SMTP error'}). ${res.setPasswordUrl ? 'Set-Password link copied to clipboard.' : ''}`,
+            'warning'
+          );
+        }
+      },
+      error: (err) => this.toast.show(extractApiError(err, 'Could not resend welcome email.'), 'danger'),
+    });
+  }
+
   protected saveEdit(): void {
     const f = this.form();
     if (!f || !this.editId) return;
+
+    const nameErr = validatePersonName(f.name, 'Full Name', true, 120);
+    if (nameErr) {
+      this.toast.show(nameErr, 'warning');
+      return;
+    }
+    if (!isValidEmail(f.email)) {
+      this.toast.show('Please enter a valid email address.', 'warning');
+      return;
+    }
 
     const original = this.employees().find((e) => e.id === this.editId);
     if (!original?.apiId) {
@@ -1069,15 +1114,17 @@ export class EmployeesComponent implements OnInit, AfterViewInit {
 
     this.api.employee(original.apiId).subscribe({
       next: (detail) => {
-        const [firstName, ...rest] = f.name.trim().split(' ');
+        const parts = f.name.trim().split(/\s+/);
+        const firstName = parts[0];
+        const lastName = parts.length > 1 ? parts.slice(1).join(' ') : detail.lastName;
         const parsedSalary = this.parseMoney(f.salary);
         const deptId = this.departmentIds.get(f.dept) ?? detail.departmentId;
         const normalizedStatus = (f.status === 'On Leave' ? 'OnLeave' : f.status);
         const body = {
-          firstName: firstName || detail.firstName,
+          firstName,
           middleName: detail.middleName,
-          lastName: rest.join(' ') || detail.lastName,
-          email: f.email,
+          lastName,
+          email: f.email.trim(),
           phone: detail.phone,
           departmentId: deptId,
           designationId: f.designationId ? f.designationId : null,
@@ -1099,16 +1146,14 @@ export class EmployeesComponent implements OnInit, AfterViewInit {
           bankName: detail.bankName,
           accountName: detail.accountName,
           accountNumber: detail.accountNumber,
-          iban: detail.iban,
           ifscCode: detail.ifscCode,
-          swiftCode: detail.swiftCode,
           paymentMode: detail.paymentMode,
-          wpsId: detail.wpsId,
           passportNumber: detail.passportNumber,
           passportExpiry: detail.passportExpiry,
           visaNumber: detail.visaNumber,
           visaExpiry: detail.visaExpiry,
           emiratesId: detail.emiratesId,
+          payrollGroupId: f.payrollGroupId || null,
         };
 
         this.api.updateEmployee(original.apiId!, body).subscribe({
@@ -1117,17 +1162,21 @@ export class EmployeesComponent implements OnInit, AfterViewInit {
             this.toast.show('Employee updated successfully!');
             this.loadEmployees();
           },
-          error: (error) => this.toast.show(error?.error?.detail ?? error?.error?.message ?? error?.error?.title ?? 'Could not update the employee.', 'danger'),
+          error: (error) => this.toast.show(extractApiError(error, 'Could not update the employee.'), 'danger'),
         });
       },
       error: () => this.toast.show('Could not load the employee details.', 'danger'),
     });
   }
 
-  protected remove(e: Employee): void {
-    if (!confirm(`Are you sure you want to delete employee "${e.name}"? This action cannot be undone.`)) {
-      return;
-    }
+  protected async remove(e: Employee): Promise<void> {
+    const ok = await this.confirmDialog.confirm({
+      title: 'Delete Employee',
+      message: `Are you sure you want to delete employee "${e.name}"? This action cannot be undone.`,
+      confirmText: 'Delete',
+      tone: 'danger',
+    });
+    if (!ok) return;
     if (!e.apiId) {
       this.employees.update((list) => list.filter((x) => x.id !== e.id));
       this.toast.show('Employee removed', 'success');
@@ -1139,7 +1188,7 @@ export class EmployeesComponent implements OnInit, AfterViewInit {
         this.toast.show('Employee deleted successfully', 'success');
         this.loadEmployees();
       },
-      error: (error) => this.toast.show(error?.error?.title ?? 'Could not remove the employee.', 'danger'),
+      error: (error) => this.toast.show(extractApiError(error, 'Could not remove the employee.'), 'danger'),
     });
   }
 
@@ -1177,6 +1226,7 @@ export class EmployeesComponent implements OnInit, AfterViewInit {
   protected openFaceEnroll(e: Employee): void {
     this.faceTarget.set(e);
     this.reEnrolling.set(false);
+    this.uploadedPhotoBase64 = null;
     this.faceEnrollModalOpen.set(true);
     if (!e.isFaceEnrolled) {
       void this.startCamera();
@@ -1195,25 +1245,19 @@ export class EmployeesComponent implements OnInit, AfterViewInit {
 
   protected async startCamera(): Promise<void> {
     try {
-      const modelsPromise = this.faceService.loadModels();
       this.cameraStream = await navigator.mediaDevices.getUserMedia({
         video: { facingMode: 'user', width: 640, height: 480 },
         audio: false,
       });
-      setTimeout(async () => {
-        const video = this.enrollVideo?.nativeElement;
-        if (video && this.cameraStream) {
-          video.srcObject = this.cameraStream;
-          try {
-            await video.play();
-          } catch {}
-          await Promise.all([modelsPromise, this.faceService.waitForVideoReady(video)]);
-          this.cameraActive.set(true);
+      this.cameraActive.set(true);
+      setTimeout(() => {
+        if (this.enrollVideo?.nativeElement && this.cameraStream) {
+          this.enrollVideo.nativeElement.srcObject = this.cameraStream;
         }
       }, 150);
     } catch {
       this.cameraActive.set(false);
-      this.toast.show('Camera access unavailable. Live Face ID via camera is required.', 'warning');
+      this.toast.show('Camera access unavailable. You can upload a photo file instead.', 'warning');
     }
   }
 
@@ -1225,6 +1269,29 @@ export class EmployeesComponent implements OnInit, AfterViewInit {
     this.cameraActive.set(false);
     this.faceEnrollModalOpen.set(false);
     this.faceTarget.set(null);
+    this.uploadedPhotoBase64 = null;
+  }
+
+  protected readonly acceptImgTypes = ACCEPT_IMG_TYPES;
+
+  protected onFaceFileSelected(event: Event): void {
+    const input = event.target as HTMLInputElement;
+    if (!input.files || input.files.length === 0) return;
+    const file = input.files[0];
+
+    const check = validateImageFile(file);
+    if (!check.valid) {
+      this.toast.show(check.error || 'Invalid photo file.', 'danger');
+      input.value = '';
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onload = () => {
+      this.uploadedPhotoBase64 = reader.result as string;
+      this.toast.show('Photo loaded. Click "Capture & Enroll Face ID" to save.');
+    };
+    reader.readAsDataURL(file);
   }
 
   protected async captureAndSaveFace(): Promise<void> {
@@ -1235,7 +1302,7 @@ export class EmployeesComponent implements OnInit, AfterViewInit {
     }
 
     this.enrollingFace.set(true);
-    let photoDataUrl = '';
+    let photoDataUrl = this.uploadedPhotoBase64 || '';
     let realDescriptor: number[] | null = null;
 
     try {
@@ -1245,14 +1312,23 @@ export class EmployeesComponent implements OnInit, AfterViewInit {
         const scan = await this.faceService.detectFace(video, canvas, true);
         if (scan.hasFace && scan.descriptor) {
           realDescriptor = scan.descriptor;
-          photoDataUrl = scan.snapshot || this.faceService.captureSnapshot(video, canvas) || '';
+          photoDataUrl = scan.snapshot || this.faceService.captureSnapshot(video, canvas) || photoDataUrl;
+        }
+      } else if (this.uploadedPhotoBase64 && canvas) {
+        const img = new Image();
+        img.src = this.uploadedPhotoBase64;
+        await new Promise((resolve) => (img.onload = resolve));
+        photoDataUrl = this.faceService.compressImageToDataUrl(img, 640, 0.85) || this.uploadedPhotoBase64;
+        const scan = await this.faceService.detectFace(img, canvas, true);
+        if (scan.hasFace && scan.descriptor) {
+          realDescriptor = scan.descriptor;
         }
       }
     } catch {}
 
     if (!realDescriptor || !photoDataUrl) {
       this.enrollingFace.set(false);
-      this.toast.show('No live face detected. Please look directly into the camera in good lighting.', 'warning');
+      this.toast.show('No face detected. Please align a clear face in the camera or upload a clear frontal face photo.', 'warning');
       return;
     }
 
@@ -1297,9 +1373,15 @@ export class EmployeesComponent implements OnInit, AfterViewInit {
     });
   }
 
-  protected removeFaceId(emp: Employee): void {
+  protected async removeFaceId(emp: Employee): Promise<void> {
     if (!emp.apiId) return;
-    if (!confirm(`Are you sure you want to remove Face ID for ${emp.name}?`)) return;
+    const ok = await this.confirmDialog.confirm({
+      title: 'Remove Face ID',
+      message: `Are you sure you want to remove Face ID for ${emp.name}?`,
+      confirmText: 'Remove',
+      tone: 'danger',
+    });
+    if (!ok) return;
     this.api.removeFace(emp.apiId).subscribe({
       next: () => {
         this.toast.show('Face ID removed successfully.', 'success');

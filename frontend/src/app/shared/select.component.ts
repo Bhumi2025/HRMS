@@ -3,25 +3,38 @@ import {
   Component,
   ElementRef,
   HostListener,
+  Input,
   OnDestroy,
   ViewChild,
   computed,
+  forwardRef,
   inject,
   input,
   output,
   signal,
 } from '@angular/core';
+import { ControlValueAccessor, NG_VALUE_ACCESSOR } from '@angular/forms';
 import { IconDirective } from '../core/icons/icon.directive';
-import { attachMenuToBody, computeDropdownCoords, restoreMenuToHost } from './dropdown-position.util';
+import {
+  DROPDOWN_OPEN_EVENT,
+  activateOpenedDropdownMenu,
+  attachMenuToBody,
+  computeDropdownCoords,
+  restoreMenuToHost,
+} from './dropdown-position.util';
 
 export interface SelectOption {
-  v: string;
+  v: any;
   l: string;
+  bg?: string;
+  color?: string;
+  disabled?: boolean;
 }
 
 /**
- * Standalone custom dropdown — renders a portal-positioned menu attached to
- * document.body when open so modal/card overflow or transforms never clip it.
+ * Standalone custom dropdown — always opens downward in a portal-positioned menu
+ * with bounded height & scrollbar so native OS upward menus never clip outside modals.
+ * Supports both `[value]`/`(valueChange)` and Angular `[(ngModel)]` (`ControlValueAccessor`).
  */
 @Component({
   selector: 'app-select',
@@ -29,26 +42,52 @@ export interface SelectOption {
   host: {
     '[class.csel-host-open]': 'open()',
   },
+  providers: [
+    {
+      provide: NG_VALUE_ACCESSOR,
+      useExisting: forwardRef(() => SelectComponent),
+      multi: true,
+    },
+  ],
   template: `
-    <div #wrapEl class="csel-wrap" [class.csel-open]="open()" [class.disabled]="disabled()" [style.width]="width() || null">
-      <button #triggerBtn type="button" class="csel-btn" [class.open]="open()" [disabled]="disabled()" (click)="toggle()">
+    <div #wrapEl class="csel-wrap" [class.csel-open]="open()" [class.disabled]="isDisabled()" [style.width]="width() || null">
+      <button
+        #triggerBtn
+        type="button"
+        class="csel-btn"
+        [class.open]="open()"
+        [class.csel-compact]="compact()"
+        [class.csel-pill]="pill()"
+        [class.csel-dark]="dark()"
+        [disabled]="isDisabled()"
+        (click)="toggle()"
+        [attr.aria-expanded]="open()"
+      >
         <span class="csel-label">{{ selectedLabel() }}</span>
         <span class="csel-arrow" [class.up]="open()" appIcon="chevron"></span>
       </button>
       <div
         #menuEl
         class="csel-menu csel-fixed-portal"
+        [class.csel-dark]="dark()"
         [class.drop-up]="dropUp()"
         style="position: fixed; z-index: 99999;"
         [style.display]="open() ? 'block' : 'none'"
         [style.top]="menuTop() ?? 'auto'"
         [style.bottom]="menuBottom() ?? 'auto'"
         [style.left.px]="menuLeft()"
-        [style.width.px]="menuWidth()"
+        [style.min-width.px]="menuWidth()"
         [style.max-height.px]="menuMaxHeight()"
       >
-        @for (option of options(); track option.v) {
-          <div class="csel-opt" [class.csel-active]="option.v === value()" (click)="pick(option)">
+        @for (option of options(); track (option.v === null ? '__null__' : option.v) + '_' + $index) {
+          <div
+            class="csel-opt"
+            [class.csel-active]="isSelected(option)"
+            [class.csel-opt-disabled]="option.disabled"
+            [style.background]="isSelected(option) ? null : (option.bg || null)"
+            [style.color]="isSelected(option) ? null : (option.color || null)"
+            (click)="!option.disabled && pick(option)"
+          >
             {{ option.l }}
           </div>
         }
@@ -59,10 +98,14 @@ export interface SelectOption {
     :host {
       display: inline-block;
       position: relative;
+      max-width: 100%;
     }
     :host(.csel-host-open),
     :host(.csel-open) {
       z-index: 1000 !important;
+    }
+    .csel-wrap {
+      width: 100%;
     }
     .csel-wrap.csel-open {
       z-index: 1050 !important;
@@ -74,8 +117,9 @@ export interface SelectOption {
       z-index: 99999 !important;
       overflow-y: auto !important;
     }
-    .csel-menu.drop-up {
-      box-shadow: 0 -10px 25px -5px rgba(0, 0, 0, 0.18), 0 -8px 10px -6px rgba(0, 0, 0, 0.1) !important;
+    .csel-opt-disabled {
+      opacity: 0.48;
+      cursor: not-allowed !important;
     }
     .csel-btn[disabled],
     .csel-wrap.disabled .csel-btn {
@@ -87,17 +131,33 @@ export interface SelectOption {
     }
   `],
 })
-export class SelectComponent implements OnDestroy {
+export class SelectComponent implements OnDestroy, ControlValueAccessor {
   private readonly elementRef = inject(ElementRef);
   @ViewChild('wrapEl') private wrapEl?: ElementRef<HTMLDivElement>;
   @ViewChild('triggerBtn') private triggerBtn?: ElementRef<HTMLButtonElement>;
   @ViewChild('menuEl') private menuEl?: ElementRef<HTMLDivElement>;
 
   readonly options = input<SelectOption[]>([]);
-  readonly value = input<string>('');
   readonly width = input<string>('');
-  readonly valueChange = output<string>();
   readonly disabled = input<boolean>(false);
+  readonly placeholder = input<string>('');
+  readonly compact = input<boolean>(false);
+  readonly pill = input<boolean>(false);
+  readonly dark = input<boolean>(false);
+  readonly minMenuWidth = input<number>(90);
+  readonly maxHeight = input<number>(230);
+  readonly valueChange = output<any>();
+
+  @Input() set value(val: any) {
+    this.currentValue.set(val === undefined ? '' : val);
+  }
+
+  protected readonly currentValue = signal<any>('');
+  private readonly cvaDisabled = signal<boolean>(false);
+  protected readonly isDisabled = computed(() => this.disabled() || this.cvaDisabled());
+
+  private onChange: (value: any) => void = () => {};
+  private onTouched: () => void = () => {};
 
   readonly open = signal(false);
   readonly dropUp = signal(false);
@@ -105,7 +165,7 @@ export class SelectComponent implements OnDestroy {
   readonly menuBottom = signal<string | null>(null);
   readonly menuLeft = signal(0);
   readonly menuWidth = signal(150);
-  readonly menuMaxHeight = signal(280);
+  readonly menuMaxHeight = signal(230);
 
   private rafId: number | null = null;
 
@@ -130,9 +190,28 @@ export class SelectComponent implements OnDestroy {
     });
   };
 
+  protected isSelected(option: SelectOption): boolean {
+    const cur = this.currentValue();
+    if (option.v === cur) return true;
+    if (cur !== '' && cur !== null && cur !== undefined && option.v !== null && option.v !== undefined) {
+      return String(option.v) === String(cur);
+    }
+    return false;
+  }
+
   readonly selectedLabel = computed(() => {
-    const current = this.options().find((o) => o.v === this.value());
-    return (current ?? this.options()[0])?.l ?? '';
+    const opts = this.options();
+    const cur = this.currentValue();
+    const match = opts.find((o) => {
+      if (o.v === cur) return true;
+      if (cur !== '' && cur !== null && cur !== undefined && o.v !== null && o.v !== undefined) {
+        return String(o.v) === String(cur);
+      }
+      return false;
+    });
+    if (match) return match.l;
+    if (this.placeholder()) return this.placeholder();
+    return opts[0]?.l ?? '';
   });
 
   @HostListener('document:click', ['$event'])
@@ -146,14 +225,31 @@ export class SelectComponent implements OnDestroy {
     }
   }
 
+  @HostListener('document:keydown.escape')
+  onEscapeKey(): void {
+    if (this.open()) {
+      this.close();
+    }
+  }
+
+  @HostListener(`document:${DROPDOWN_OPEN_EVENT}`, ['$event'])
+  onSiblingDropdownOpen(event: CustomEvent<HTMLElement>): void {
+    if (this.open() && event.detail !== this.menuEl?.nativeElement) {
+      this.close();
+    }
+  }
+
   toggle(): void {
-    if (this.disabled()) return;
+    if (this.isDisabled()) return;
     if (!this.open()) {
-      attachMenuToBody(this.menuEl?.nativeElement);
+      const menu = this.menuEl?.nativeElement;
+      attachMenuToBody(menu);
       this.updatePosition();
       this.open.set(true);
+      activateOpenedDropdownMenu(menu);
       document.addEventListener('scroll', this.onViewportChange, true);
       window.addEventListener('resize', this.onViewportChange);
+      this.onTouched();
     } else {
       this.close();
     }
@@ -162,7 +258,10 @@ export class SelectComponent implements OnDestroy {
   private updatePosition(): void {
     try {
       const anchor = this.triggerBtn?.nativeElement ?? (this.elementRef.nativeElement as HTMLElement);
-      const coords = computeDropdownCoords(anchor);
+      const coords = computeDropdownCoords(anchor, {
+        minWidth: this.minMenuWidth(),
+        maxHeight: this.maxHeight(),
+      });
       this.dropUp.set(coords.dropUp);
       this.menuTop.set(coords.top);
       this.menuBottom.set(coords.bottom);
@@ -186,8 +285,26 @@ export class SelectComponent implements OnDestroy {
   }
 
   pick(option: SelectOption): void {
+    this.currentValue.set(option.v);
+    this.onChange(option.v);
     this.valueChange.emit(option.v);
     this.close();
+  }
+
+  writeValue(val: any): void {
+    this.currentValue.set(val === undefined ? '' : val);
+  }
+
+  registerOnChange(fn: (value: any) => void): void {
+    this.onChange = fn;
+  }
+
+  registerOnTouched(fn: () => void): void {
+    this.onTouched = fn;
+  }
+
+  setDisabledState(isDisabled: boolean): void {
+    this.cvaDisabled.set(isDisabled);
   }
 
   ngOnDestroy(): void {

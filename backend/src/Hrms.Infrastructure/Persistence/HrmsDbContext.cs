@@ -104,9 +104,9 @@ public class HrmsDbContext : DbContext
 
     public DbSet<OffboardingRecord> OffboardingRecords => Set<OffboardingRecord>();
 
-    public DbSet<PayrollGroup> PayrollGroups => Set<PayrollGroup>();
-
     public DbSet<LeaveBalanceAdjustment> LeaveBalanceAdjustments => Set<LeaveBalanceAdjustment>();
+
+    public DbSet<PayrollGroup> PayrollGroups => Set<PayrollGroup>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {

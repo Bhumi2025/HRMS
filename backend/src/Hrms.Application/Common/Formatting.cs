@@ -41,5 +41,57 @@ public static class Formatting
     public static string Money(decimal value, string currency = "$") =>
         $"{currency}{value.ToString("N0", Culture)}";
 
+    public static string CurrencySymbol(string? currencyCode) => (currencyCode ?? "INR").Trim().ToUpperInvariant() switch
+    {
+        "USD" => "$",
+        "EUR" => "€",
+        "GBP" => "£",
+        "AED" => "AED ",
+        _ => "₹",
+    };
+
+    public static TimeZoneInfo ResolveTimeZone(string? timeZoneId)
+    {
+        if (string.IsNullOrWhiteSpace(timeZoneId))
+        {
+            return TimeZoneInfo.FindSystemTimeZoneById("India Standard Time");
+        }
+
+        var trimmed = timeZoneId.Trim();
+        if (TimeZoneInfo.TryFindSystemTimeZoneById(trimmed, out var tz)) return tz;
+        if (trimmed.StartsWith("UTC", StringComparison.OrdinalIgnoreCase)) return TimeZoneInfo.Utc;
+
+        var cleanId = trimmed;
+        var parenIdx = cleanId.IndexOf('(');
+        if (parenIdx > 0)
+        {
+            cleanId = cleanId[..parenIdx].Trim();
+            if (TimeZoneInfo.TryFindSystemTimeZoneById(cleanId, out var tzParen)) return tzParen;
+        }
+
+        var lower = cleanId.ToLowerInvariant();
+        if (lower.Contains("kolkata") || lower.Contains("calcutta") || lower.Contains("india") || lower.Contains("ist"))
+        {
+            return TimeZoneInfo.FindSystemTimeZoneById("India Standard Time");
+        }
+        if (lower.Contains("dubai") || lower.Contains("gst"))
+        {
+            return TimeZoneInfo.FindSystemTimeZoneById("Arabian Standard Time");
+        }
+
+        return TimeZoneInfo.Utc;
+    }
+
+    public static string HolidayDayLabel(DateOnly start, DateOnly? end)
+    {
+        if (end is { } e && e > start)
+        {
+            var days = e.DayNumber - start.DayNumber + 1;
+            return $"{start.ToString("ddd", Culture)} - {e.ToString("ddd", Culture)} ({days} days)";
+        }
+
+        return start.DayOfWeek.ToString();
+    }
+
     public static string Time(TimeOnly? time) => time?.ToString("HH:mm", Culture) ?? "—";
 }

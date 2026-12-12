@@ -15,6 +15,8 @@ public interface IAuthService
     Task<UserDto> UpdateProfileAsync(Guid userId, UpdateProfileRequest request, CancellationToken ct = default);
 }
 
+public sealed record EmailAvailabilityResult(bool Available, string? Message);
+
 public interface IFaceRecognitionService
 {
     Task<FaceLoginResponse> FaceLoginAsync(FaceLoginRequest request, CancellationToken ct = default);
@@ -40,11 +42,11 @@ public interface IEmployeeService
 
     Task UpdatePhotoAsync(Guid id, string photoUrl, CancellationToken ct = default);
 
-    Task<EmployeeDetailDto> SetMobilePunchAccessAsync(Guid id, bool allowMobilePunch, CancellationToken ct = default);
-
     Task<bool> IsEmailAvailableAsync(string email, Guid? excludeEmployeeId = null, CancellationToken ct = default);
 
-    Task<(bool Available, bool Valid, string? Message)> CheckEmailAvailabilityAsync(string? email, Guid? excludeEmployeeId = null, CancellationToken ct = default);
+    Task<EmailAvailabilityResult> CheckEmailAvailabilityAsync(string email, Guid? excludeEmployeeId = null, CancellationToken ct = default);
+
+    Task<ResendWelcomeEmailResponse> ResendWelcomeEmailAsync(Guid id, CancellationToken ct = default);
 
     /// <summary>Resolves the employee record linked to the current user (or the first employee).</summary>
     Task<Guid> ResolveEmployeeIdAsync(Guid? explicitEmployeeId, CancellationToken ct = default);
@@ -93,7 +95,7 @@ public interface ILeaveService
     Task<LeaveRequestDto> DecideAsync(Guid id, bool approved, LeaveDecisionRequest? request, CancellationToken ct = default);
 
     Task<IReadOnlyList<LeaveBalanceDto>> GetBalancesAsync(Guid employeeId, CancellationToken ct = default);
-    Task<IReadOnlyList<EmployeeLeaveBalanceRowDto>> GetAllBalancesAsync(CancellationToken ct = default);
+    Task<IReadOnlyList<EmployeeLeaveBalanceSummaryDto>> GetAllBalancesAsync(int? year = null, Guid? employeeId = null, CancellationToken ct = default);
     Task<IReadOnlyList<LeaveBalanceDto>> AdjustBalanceAsync(AdjustLeaveBalanceRequest request, CancellationToken ct = default);
     Task<LeaveSummaryDto> GetSummaryAsync(CancellationToken ct = default);
 }
@@ -116,7 +118,7 @@ public interface IAttendanceService
 
     Task<RegularizationDto> CreateRegularizationAsync(CreateRegularizationRequest request, CancellationToken ct = default);
 
-    Task<RegularizationDto> DecideRegularizationAsync(Guid id, bool approved, CancellationToken ct = default);
+    Task<RegularizationDto> DecideRegularizationAsync(Guid id, bool approved, CancellationToken ct = default, string? note = null);
 
     Task<EmployeePunchDto> RecordPunchAsync(CreatePunchRequest request, CancellationToken ct = default);
 
@@ -147,6 +149,8 @@ public interface IPayrollService
 
     Task<IReadOnlyList<PayslipDto>> GetPayslipsForEmployeeAsync(Guid employeeId, CancellationToken ct = default);
 
+    Task<PayrollRunPreviewDto> GetRunPreviewAsync(int month, int year, decimal defaultReductionPercent = 0, CancellationToken ct = default);
+
     Task<PayrollRunDto> RunPayrollAsync(RunPayrollRequest request, CancellationToken ct = default);
 
     Task<PayrollPreflightCheckDto> PreflightCheckAsync(int month, int year, CancellationToken ct = default);
@@ -156,7 +160,10 @@ public interface IPayrollService
     Task<bool> DeletePayrollRunAsync(Guid runId, CancellationToken ct = default);
 
     Task<IReadOnlyList<PayrollGroupDto>> GetGroupsAsync(CancellationToken ct = default);
+
     Task<PayrollGroupDto> CreateGroupAsync(SavePayrollGroupRequest request, CancellationToken ct = default);
+
     Task<PayrollGroupDto> UpdateGroupAsync(Guid id, SavePayrollGroupRequest request, CancellationToken ct = default);
+
     Task DeleteGroupAsync(Guid id, CancellationToken ct = default);
 }

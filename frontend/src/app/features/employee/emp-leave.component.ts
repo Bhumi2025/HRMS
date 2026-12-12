@@ -1,18 +1,24 @@
 import { CommonModule } from '@angular/common';
 import { Component, OnInit, computed, inject, signal } from '@angular/core';
 import { ApiService } from '../../core/api/api.service';
-import { EmployeeDashboard, LeaveRequest, LeaveType } from '../../core/api/api.models';
+import { EmployeeDashboard, HolidayDto, LeaveRequest, LeaveType } from '../../core/api/api.models';
 import { IconDirective } from '../../core/icons/icon.directive';
+import { ConfirmDialogService } from '../../core/services/confirm-dialog.service';
 import { ToastService } from '../../core/services/toast.service';
 import { UiService } from '../../core/services/ui.service';
+import { extractApiError } from '../../core/utils/validation.util';
+import { summarizeLeaveHolidays } from '../../shared/leave-holiday.util';
 import { SelectComponent, SelectOption } from '../../shared/select.component';
 
 interface LeaveBalance {
   t: string;
+  fullName: string;
   bal: number;
   total: number;
   used: number;
   c: string;
+  isUnlimited: boolean;
+  exhausted: boolean;
 }
 
 interface LeaveHistory {
@@ -45,28 +51,49 @@ interface LeaveHistory {
   ],
   template: `
     <div class="flex justify-end items-center" style="margin-bottom: 24px">
-      <button class="btn btn-primary btn-sm" style="display: flex; align-items: center; gap: 6px" (click)="ui.open('applyModal')">
+      <button class="btn btn-primary btn-sm" style="display: flex; align-items: center; gap: 6px" (click)="openApplyModal()">
         <span [appIcon]="'plus'"></span> Apply Leave
       </button>
     </div>
 
     <div class="grid-4" style="margin-bottom: 15px">
       @for (l of balances(); track l.t) {
-        <div class="kpi-card">
+        <div
+          class="kpi-card"
+          [style.background]="l.exhausted ? 'var(--danger-soft)' : 'var(--success-soft)'"
+          [style.border-color]="l.exhausted ? 'rgba(239, 68, 68, 0.35)' : 'rgba(16, 185, 129, 0.35)'"
+        >
           <div class="flex items-center gap-3" style="margin-bottom: 10px">
-            <div class="kpi-icon" [style.background]="l.c + '18'" [style.color]="l.c" style="margin-bottom: 0">
+            <div
+              class="kpi-icon"
+              [style.background]="l.exhausted ? 'rgba(239, 68, 68, 0.16)' : 'rgba(16, 185, 129, 0.16)'"
+              [style.color]="l.exhausted ? 'var(--danger)' : 'var(--success)'"
+              style="margin-bottom: 0"
+            >
               <span [appIcon]="'leave'"></span>
             </div>
             <div>
-              <div class="kpi-value" [style.color]="l.c">{{ l.bal }}</div>
-              <div class="kpi-label">{{ l.t }} Leave</div>
+              <div class="kpi-value" [style.color]="l.exhausted ? 'var(--danger-text)' : 'var(--success-text)'" [style.font-size]="l.isUnlimited ? '1.35rem' : null">
+                {{ l.isUnlimited ? 'Unlimited' : l.bal }}
+              </div>
+              <div class="kpi-label">{{ l.fullName }}</div>
             </div>
           </div>
-          <div style="font-size: 0.86rem; color: var(--muted); margin-top: 4px">
-            {{ l.total ? l.used + ' used of ' + l.total : 'No limit' }}
+          <div style="font-size: 0.84rem; margin-top: 4px; font-weight: 600;" [style.color]="l.exhausted ? '#b91c1c' : '#166534'">
+            @if (l.isUnlimited) {
+              No limit · {{ l.used }} used (salary cut/day)
+            } @else if (l.exhausted) {
+              Exhausted ({{ l.used }} used of {{ l.total }})
+            } @else {
+              {{ l.used }} used of {{ l.total }}
+            }
           </div>
-          <div class="progress" style="margin-top: 8px">
-            <div class="progress-bar" [style.width.%]="l.total ? (l.used / l.total) * 100 : 0" [style.background]="l.c"></div>
+          <div class="progress" style="margin-top: 8px; background: rgba(0, 0, 0, 0.08);">
+            <div
+              class="progress-bar"
+              [style.width.%]="l.isUnlimited ? 100 : (l.total ? Math.min(100, (l.used / l.total) * 100) : 0)"
+              [style.background]="l.exhausted ? '#dc2626' : '#16a34a'"
+            ></div>
           </div>
         </div>
       }
@@ -122,68 +149,136 @@ interface LeaveHistory {
       </div>
     </div>
 
-    <div class="modal-overlay" [class.open]="ui.isOpen('applyModal')" (click)="ui.onOverlayClick($event, 'applyModal')">
-      <div class="modal">
-        <div class="modal-header">
-          <div style="font-size: 1.1rem; font-weight: 700">Apply for Leave</div>
-          <button class="btn btn-ghost btn-sm" (click)="ui.close('applyModal')"><span [appIcon]="'x'"></span></button>
-        </div>
-        <div class="modal-body">
-          <div class="form-group">
-            <label class="form-label">Leave Type</label>
-            <app-select [options]="typeOptions()" [value]="type()" (valueChange)="type.set($event)" width="100%" />
+    @if (ui.isOpen('applyModal')) {
+      <div class="modal-overlay open" (click)="ui.onOverlayClick($event, 'applyModal')">
+        <div class="modal" (click)="$event.stopPropagation()">
+          <div class="modal-header">
+            <div style="font-size: 1.1rem; font-weight: 700">Apply for Leave</div>
+            <button class="btn btn-ghost btn-sm" (click)="ui.close('applyModal')"><span [appIcon]="'x'"></span></button>
           </div>
-          <div class="grid-2">
+          <div class="modal-body">
+            @if (balances().length > 0) {
+              <div style="display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px;">
+                @for (b of balances(); track b.t) {
+                  <span
+                    class="badge"
+                    [style.background]="b.exhausted ? 'var(--danger-soft)' : 'var(--success-soft)'"
+                    [style.color]="b.exhausted ? 'var(--danger-text)' : 'var(--success-text)'"
+                    [style.border]="b.exhausted ? '1px solid rgba(239, 68, 68, 0.35)' : '1px solid rgba(16, 185, 129, 0.35)'"
+                    style="font-size: 11px; padding: 3px 8px; border-radius: 999px; font-weight: 600;"
+                  >
+                    {{ b.fullName }}: {{ b.isUnlimited ? 'Unlimited' : (b.exhausted ? '0 left (Exhausted)' : b.bal + ' left') }}
+                  </span>
+                }
+              </div>
+            }
             <div class="form-group">
-              <label class="form-label">From Date</label>
-              <input 
-                class="form-control" 
-                type="date" 
-                [value]="from()" 
-                [min]="todayIso"
-                (input)="onFromDateChange($any($event.target).value)" 
-              />
+              <label class="form-label">Leave Type</label>
+              <app-select [options]="typeOptions()" [value]="type()" (valueChange)="type.set($event)" width="100%" />
+              @if (typeOptions().length === 0) {
+                <div style="font-size: 11.5px; color: var(--danger); margin-top: 4px; font-weight: 600;">
+                  All paid leave quotas are exhausted.
+                </div>
+              }
             </div>
+            <div class="grid-2">
+              <div class="form-group">
+                <label class="form-label">From Date</label>
+                <input 
+                  class="form-control" 
+                  type="date" 
+                  [value]="from()" 
+                  [min]="todayIso"
+                  (input)="onFromDateChange($any($event.target).value)" 
+                />
+              </div>
+              <div class="form-group">
+                <label class="form-label">To Date</label>
+                <input class="form-control" type="date" [value]="to()" [min]="from() || todayIso" (input)="to.set($any($event.target).value)" />
+              </div>
+            </div>
+            @if (holidaySummary().allHolidays) {
+              <div style="background: rgba(239,68,68,0.08); border: 1px solid rgba(239,68,68,0.35); border-radius: 8px; padding: 10px 12px; margin-bottom: 12px; font-size: 12px; color: var(--danger-text, #b91c1c); font-weight: 600;">
+                Cannot apply: All selected dates are already company holiday(s) ({{ holidaySummary().overlappingHolidayLabels.join(', ') }}).
+              </div>
+            } @else if (holidaySummary().leaveDays > 0) {
+              <div style="font-size: 12px; color: var(--p); font-weight: 600; margin-bottom: 12px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+                <span [appIcon]="'clock'"></span>
+                <span>Duration: {{ holidaySummary().leaveDays }} day(s)</span>
+                @if (holidaySummary().holidayDays > 0) {
+                  <span style="color: var(--muted); font-weight: 500;">({{ holidaySummary().holidayDays }} holiday day(s) excluded: {{ holidaySummary().overlappingHolidayLabels.join(', ') }})</span>
+                }
+              </div>
+            }
             <div class="form-group">
-              <label class="form-label">To Date</label>
-              <input class="form-control" type="date" [value]="to()" [min]="from() || todayIso" (input)="to.set($any($event.target).value)" />
+              <label class="form-label">Reason</label>
+              <textarea class="form-control" rows="3" placeholder="Reason for leave..." [value]="reason()" (input)="reason.set($any($event.target).value)"></textarea>
             </div>
           </div>
-          <div class="form-group">
-            <label class="form-label">Reason</label>
-            <textarea class="form-control" rows="3" placeholder="Reason for leave..." [value]="reason()" (input)="reason.set($any($event.target).value)"></textarea>
+          <div class="modal-footer">
+            <button class="btn btn-outline" (click)="ui.close('applyModal')">Cancel</button>
+            <button class="btn btn-primary" (click)="submit()">Submit</button>
           </div>
-        </div>
-        <div class="modal-footer">
-          <button class="btn btn-outline" (click)="ui.close('applyModal')">Cancel</button>
-          <button class="btn btn-primary" (click)="submit()">Submit</button>
         </div>
       </div>
-    </div>
+    }
   `,
 })
 export class EmpLeaveComponent implements OnInit {
+  protected readonly Math = Math;
   protected readonly ui = inject(UiService);
   private readonly toast = inject(ToastService);
   private readonly api = inject(ApiService);
+  private readonly confirmDialog = inject(ConfirmDialogService);
 
   protected readonly weekDays = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
 
   protected readonly types = signal<LeaveType[]>([]);
   protected readonly dashboard = signal<EmployeeDashboard | null>(null);
   protected readonly requests = signal<LeaveRequest[]>([]);
-
-  protected readonly typeOptions = computed<SelectOption[]>(() => this.types().map((t) => ({ v: t.id, l: t.name })));
+  protected readonly holidays = signal<HolidayDto[]>([]);
+  protected readonly holidaySummary = computed(() =>
+    summarizeLeaveHolidays(this.from(), this.to(), this.holidays().length > 0 ? this.holidays() : (this.dashboard()?.upcomingHolidays ?? [])),
+  );
 
   protected readonly balances = computed<LeaveBalance[]>(() =>
-    (this.dashboard()?.leaveBalances ?? []).map((b) => ({
-      t: b.type.replace(/ Leave$/, ''),
-      bal: b.balance,
-      total: b.total,
-      used: b.used,
-      c: b.color,
-    })),
+    (this.dashboard()?.leaveBalances ?? []).map((b) => {
+      const isUnlimited = !!b.isUnlimited || b.isPaid === false || b.type.toLowerCase().includes('unpaid');
+      return {
+        t: b.type.replace(/ Leave$/, ''),
+        fullName: b.type,
+        bal: b.balance,
+        total: b.total,
+        used: b.used,
+        c: b.color,
+        isUnlimited,
+        exhausted: !isUnlimited && b.balance <= 0,
+      };
+    }),
   );
+
+  protected readonly typeOptions = computed<SelectOption[]>(() => {
+    const bals = this.balances();
+    return this.types()
+      .filter((t) => {
+        if (!t.isPaid || t.name.toLowerCase().includes('unpaid')) return true;
+        const match = bals.find((b) => b.fullName.toLowerCase() === t.name.toLowerCase());
+        return match ? match.bal > 0 : t.maxDaysPerYear > 0;
+      })
+      .map((t) => {
+        const isUnlimited = !t.isPaid || t.name.toLowerCase().includes('unpaid');
+        const match = bals.find((b) => b.fullName.toLowerCase() === t.name.toLowerCase());
+        const suffix = isUnlimited
+          ? 'No limit — salary cut/day'
+          : `${match ? match.bal : t.maxDaysPerYear} days available`;
+        return {
+          v: t.id,
+          l: `${t.name} (${suffix})`,
+          bg: 'var(--success-soft)',
+          color: 'var(--success-text)',
+        };
+      });
+  });
 
   protected readonly monthLabel = computed(() => {
     const now = new Date();
@@ -201,11 +296,15 @@ export class EmpLeaveComponent implements OnInit {
     const month = now.getMonth();
     const daysInMonth = new Date(year, month + 1, 0).getDate();
 
-    const holidays = new Set(
-      (this.dashboard()?.upcomingHolidays ?? [])
-        .filter((h) => new Date(h.date).getFullYear() === year && new Date(h.date).getMonth() === month)
-        .map((h) => new Date(h.date).getDate()),
-    );
+    const holidays = new Set<number>();
+    const holidaySource = this.holidays().length > 0 ? this.holidays() : (this.dashboard()?.upcomingHolidays ?? []);
+    for (const h of holidaySource) {
+      const from = new Date(h.date + 'T00:00:00');
+      const to = new Date((h.endDate || h.date) + 'T00:00:00');
+      for (const day = new Date(from); day <= to; day.setDate(day.getDate() + 1)) {
+        if (day.getFullYear() === year && day.getMonth() === month) holidays.add(day.getDate());
+      }
+    }
 
     const leaveDays = new Set<number>();
     for (const request of this.requests()) {
@@ -247,6 +346,11 @@ export class EmpLeaveComponent implements OnInit {
   protected readonly to = signal(this.todayIso);
   protected readonly reason = signal('');
 
+  protected openApplyModal(): void {
+    this.loadHolidays();
+    this.ui.open('applyModal');
+  }
+
   protected onFromDateChange(val: string): void {
     this.from.set(val);
     if (this.to() && this.to() < val) {
@@ -265,13 +369,27 @@ export class EmpLeaveComponent implements OnInit {
       },
     });
 
+    this.loadHolidays();
     this.reload();
+  }
+
+  private loadHolidays(): void {
+    this.api.holidays().subscribe({
+      next: (list) => this.holidays.set(list || []),
+      error: () => { },
+    });
   }
 
   private reload(): void {
     this.api.dashboardMe().subscribe({
       next: (dashboard) => {
         this.dashboard.set(dashboard);
+        const avail = this.typeOptions();
+        if (avail.length > 0 && !avail.some((o) => o.v === this.type())) {
+          this.type.set(avail[0].v);
+        } else if (avail.length === 0) {
+          this.type.set('');
+        }
         this.api.leaveRequestsForEmployee(dashboard.employeeId).subscribe({
           next: (requests) => this.requests.set(requests),
           error: () => {
@@ -301,7 +419,7 @@ export class EmpLeaveComponent implements OnInit {
     return `badge-${s === 'Approved' ? 'success' : s === 'Rejected' ? 'danger' : 'warning'}`;
   }
 
-  protected submit(): void {
+  protected async submit(): Promise<void> {
     const employeeId = this.dashboard()?.employeeId;
     if (!employeeId) {
       this.toast.show('Your profile is still loading — please try again.', 'danger');
@@ -323,6 +441,28 @@ export class EmpLeaveComponent implements OnInit {
       return;
     }
 
+    const summary = this.holidaySummary();
+    if (summary.allHolidays) {
+      await this.confirmDialog.alert({
+        title: 'Holiday Period Selected',
+        message: `Cannot apply for leave on company holiday period (${summary.overlappingHolidayLabels.join(', ')}). Leave cannot be submitted for dates that are already company holidays.`,
+        tone: 'danger',
+      });
+      return;
+    }
+
+    const chosenType = this.types().find((t) => t.id === this.type());
+    const days = summary.leaveDays;
+    const matchedBal = this.balances().find((b) => chosenType && b.fullName.toLowerCase() === chosenType.name.toLowerCase());
+    if (matchedBal && !matchedBal.isUnlimited && days > matchedBal.bal) {
+      await this.confirmDialog.alert({
+        title: 'Insufficient Leave Balance',
+        message: `You have ${matchedBal.bal} day(s) of ${matchedBal.fullName} remaining, but requested ${days} day(s). Please select Unpaid Leave (one day's salary deducted per day) or reduce your dates.`,
+        tone: 'warning',
+      });
+      return;
+    }
+
     this.api
       .createLeaveRequest({
         employeeId,
@@ -338,13 +478,29 @@ export class EmpLeaveComponent implements OnInit {
           this.reason.set('');
           this.reload();
         },
-        error: (error) => {
+        error: async (error) => {
           const reasonErr = error?.error?.errors?.Reason?.[0] || error?.error?.errors?.reason?.[0];
           if (reasonErr || !this.reason()?.trim() || error?.error?.title === 'Enter the reason first' || error?.error?.detail === 'Enter the reason first') {
             this.toast.show('Enter the reason first', 'danger');
             return;
           }
-          const msg = error?.error?.detail || error?.error?.message || error?.error?.title || 'Could not submit the leave request.';
+          const msg = extractApiError(error, 'Could not submit the leave request.');
+          if (msg.toLowerCase().includes('holiday')) {
+            await this.confirmDialog.alert({
+              title: 'Leave Request Rejected',
+              message: msg,
+              tone: 'danger',
+            });
+            return;
+          }
+          if (msg.toLowerCase().includes('insufficient')) {
+            await this.confirmDialog.alert({
+              title: 'Insufficient Leave Balance',
+              message: msg,
+              tone: 'warning',
+            });
+            return;
+          }
           this.toast.show(msg, 'danger');
         },
       });

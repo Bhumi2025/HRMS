@@ -13,7 +13,7 @@ public sealed record LeaveTypeDto(
 
 public sealed record SaveLeaveTypeRequest(
     [Required, MaxLength(80)] string Name,
-    [Range(1, 365)] int MaxDaysPerYear,
+    [Range(0, 365)] int MaxDaysPerYear,
     bool IsPaid,
     string Color,
     string? Description);
@@ -43,21 +43,31 @@ public sealed record CreateLeaveRequest(
 
 public sealed record LeaveDecisionRequest(string? Note);
 
-public sealed record LeaveBalanceDto(string Type, int Balance, int Total, int Used, string Color, Guid? LeaveTypeId = null, int AdjustedDays = 0);
-
-public sealed record EmployeeLeaveBalanceRowDto(
-    Guid EmployeeId,
-    string EmployeeCode,
-    string EmployeeName,
-    string Department,
-    IReadOnlyList<LeaveBalanceDto> Balances);
+public sealed record LeaveBalanceDto(
+    string Type,
+    int Balance,
+    int Total,
+    int Used,
+    string Color,
+    int BaseQuota = 0,
+    int Adjustments = 0,
+    Guid? LeaveTypeId = null,
+    bool IsPaid = true,
+    bool IsUnlimited = false);
 
 public sealed record AdjustLeaveBalanceRequest(
     [Required] Guid EmployeeId,
     [Required] Guid LeaveTypeId,
-    [Range(-365, 365)] int AdjustedDays,
-    [MaxLength(250)] string? Reason,
-    int? Year = null);
+    [Range(2000, 2100)] int Year,
+    [Range(-365, 365)] int Days,
+    [Required, MaxLength(500)] string Reason);
+
+public sealed record EmployeeLeaveBalanceSummaryDto(
+    Guid EmployeeId,
+    string EmployeeCode,
+    string FullName,
+    string Department,
+    IReadOnlyList<LeaveBalanceDto> Balances);
 
 public sealed record LeaveSummaryDto(
     int TotalRequests,

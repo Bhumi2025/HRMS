@@ -34,7 +34,6 @@ public class LeaveRequest : BaseEntity
     public string? DecisionNote { get; set; }
 }
 
-/// <summary>HR adjustment to an employee's annual leave balance for a specific leave type and year.</summary>
 public class LeaveBalanceAdjustment : BaseEntity
 {
     public Guid EmployeeId { get; set; }
@@ -47,7 +46,9 @@ public class LeaveBalanceAdjustment : BaseEntity
 
     public int Year { get; set; }
 
-    public int AdjustedDays { get; set; }
+    public int Days { get; set; }
 
-    public string? Reason { get; set; }
+    public string Reason { get; set; } = string.Empty;
+
+    public Guid? AdjustedByUserId { get; set; }
 }

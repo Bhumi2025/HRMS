@@ -37,6 +37,8 @@ public class RegularizationRequest : BaseEntity
 
     public TimeOnly OutTime { get; set; }
 
+    public string? DayType { get; set; }
+
     public string Reason { get; set; } = string.Empty;
 
     public ApprovalStatus Status { get; set; } = ApprovalStatus.Pending;

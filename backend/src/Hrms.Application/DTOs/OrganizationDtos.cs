@@ -8,7 +8,7 @@ public sealed record DepartmentDto(Guid Id, string Name, string Code, string? De
 public sealed record SaveDepartmentRequest(
     [Required, MaxLength(80)] string Name,
     [Required, MaxLength(20)] string Code,
-    string? Description,
+    [MaxLength(250)] string? Description,
     bool IsActive = true);
 
 public sealed record DesignationDto(Guid Id, string Name, string Grade, Guid? DepartmentId, string? Department, string? Description, int EmployeeCount = 0);
@@ -17,7 +17,7 @@ public sealed record SaveDesignationRequest(
     [Required, MaxLength(80)] string Name,
     [MaxLength(10)] string? Grade,
     Guid? DepartmentId,
-    string? Description);
+    [MaxLength(250)] string? Description);
 
 public sealed record BranchDto(Guid Id, string Name, string Location, string ManagerName, int EmployeeCount, bool IsActive);
 
@@ -32,19 +32,21 @@ public sealed record HolidayDto(
     string Name,
     DateOnly Date,
     string DayLabel,
-    string Type,
+    string Type = "Holiday",
     Guid? HolidayTemplateId = null,
     string? TemplateName = null,
     string? Description = null,
-    string? Icon = null);
+    string? Icon = null,
+    DateOnly? EndDate = null);
 
 public sealed record SaveHolidayRequest(
     [Required, MaxLength(120)] string Name,
     DateOnly Date,
-    HolidayType Type,
+    HolidayType Type = HolidayType.National,
     Guid? HolidayTemplateId = null,
     string? Description = null,
-    string? Icon = null);
+    string? Icon = null,
+    DateOnly? EndDate = null);
 
 public sealed record HolidayTemplateDto(
     Guid Id,

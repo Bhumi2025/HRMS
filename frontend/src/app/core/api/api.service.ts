@@ -19,7 +19,6 @@ import {
   DocumentDto,
   DocumentSummary,
   EmployeeDetail,
-  EmployeeLeaveBalanceRow,
   EmployeeListItem,
   ExpoAlert,
   LeaveBalance,
@@ -31,7 +30,6 @@ import {
   MonthlyMusterDay,
   NotificationItem,
   Paged,
-  PayrollGroupDto,
   PayrollRun,
   PayrollSummary,
   Payslip,
@@ -40,6 +38,8 @@ import {
   Regularization,
   ApiUser,
   AttendanceReportRow,
+  DailyPunchReportRow,
+  MusterReportRow,
   BranchDto,
   CompanyLogoResponse,
   CompanySettings,
@@ -51,6 +51,12 @@ import {
   HolidayTemplateDto,
   HolidayTemplateAssignmentDto,
   LeaveReportRow,
+  AdjustLeaveBalanceRequest,
+  EmployeeLeaveBalanceSummary,
+  ResendWelcomeEmailResponse,
+  PayrollGroup,
+  SavePayrollGroupRequest,
+  PayrollRunPreview,
   NotificationPreference,
   OvertimeReportRow,
   PayrollReportRow,
@@ -236,8 +242,8 @@ export class ApiService {
     });
   }
 
-  setMobilePunchAccess(id: string, allowMobilePunch: boolean): Observable<EmployeeDetail> {
-    return this.http.patch<EmployeeDetail>(this.url(`/employees/${id}/mobile-punch`), { allowMobilePunch });
+  resendWelcomeEmail(id: string): Observable<ResendWelcomeEmailResponse> {
+    return this.http.post<ResendWelcomeEmailResponse>(this.url(`/employees/${id}/resend-welcome`), {});
   }
 
   // ── Leave ──
@@ -281,11 +287,13 @@ export class ApiService {
     return this.http.get<LeaveBalance[]>(this.url(`/leave/balances/${employeeId}`));
   }
 
-  leaveBalancesAll(): Observable<EmployeeLeaveBalanceRow[]> {
-    return this.http.get<EmployeeLeaveBalanceRow[]>(this.url('/leave/balances'));
+  allLeaveBalances(year?: number, employeeId?: string): Observable<EmployeeLeaveBalanceSummary[]> {
+    return this.http.get<EmployeeLeaveBalanceSummary[]>(this.url('/leave/balances'), {
+      params: toParams({ year, employeeId }),
+    });
   }
 
-  adjustLeaveBalance(body: { employeeId: string; leaveTypeId: string; adjustedDays: number; reason?: string; year?: number }): Observable<LeaveBalance[]> {
+  adjustLeaveBalance(body: AdjustLeaveBalanceRequest): Observable<LeaveBalance[]> {
     return this.http.post<LeaveBalance[]>(this.url('/leave/balances/adjust'), body);
   }
 
@@ -322,8 +330,8 @@ export class ApiService {
     return this.http.post<Regularization>(this.url(`/attendance/regularizations/${id}/approve`), {});
   }
 
-  rejectRegularization(id: string): Observable<Regularization> {
-    return this.http.post<Regularization>(this.url(`/attendance/regularizations/${id}/reject`), {});
+  rejectRegularization(id: string, note?: string): Observable<Regularization> {
+    return this.http.post<Regularization>(this.url(`/attendance/regularizations/${id}/reject`), { note: note ?? null });
   }
 
   // ── Payroll ──
@@ -347,6 +355,12 @@ export class ApiService {
     return this.http.get<Payslip[]>(this.url('/payroll/me/payslips'), { params: toParams({ employeeId }) });
   }
 
+  payrollRunPreview(month: number, year: number, reductionPercent = 0): Observable<PayrollRunPreview> {
+    return this.http.get<PayrollRunPreview>(this.url('/payroll/run-preview'), {
+      params: toParams({ month, year, reductionPercent }),
+    });
+  }
+
   runPayroll(body: unknown): Observable<PayrollRun> {
     return this.http.post<PayrollRun>(this.url('/payroll/run'), body);
   }
@@ -355,24 +369,22 @@ export class ApiService {
     return this.http.delete<void>(this.url(`/payroll/runs/${runId}`));
   }
 
-  payrollGroups(): Observable<PayrollGroupDto[]> {
-    return this.http.get<PayrollGroupDto[]>(this.url('/payroll/groups'));
-  }
-
-  createPayrollGroup(body: { name: string; payFrequency?: string; description?: string | null; isActive?: boolean; employeeIds?: string[] }): Observable<PayrollGroupDto> {
-    return this.http.post<PayrollGroupDto>(this.url('/payroll/groups'), body);
-  }
-
-  updatePayrollGroup(id: string, body: { name: string; payFrequency?: string; description?: string | null; isActive?: boolean; employeeIds?: string[] }): Observable<PayrollGroupDto> {
-    return this.http.put<PayrollGroupDto>(this.url(`/payroll/groups/${id}`), body);
-  }
-
-  deletePayrollGroup(id: string): Observable<void> {
-    return this.http.delete<void>(this.url(`/payroll/groups/${id}`));
-  }
-
-  payrollPreflightCheck(month: number, year: number): Observable<{ canRun: boolean; pendingLeavesCount: number; message: string; pendingEmployeeNames: string[] }> {
-    return this.http.get<{ canRun: boolean; pendingLeavesCount: number; message: string; pendingEmployeeNames: string[] }>(
+  payrollPreflightCheck(month: number, year: number): Observable<{
+    canRun: boolean;
+    pendingLeavesCount: number;
+    message: string;
+    pendingEmployeeNames: string[];
+    missingBankDetailsCount?: number;
+    missingBankEmployeeNames?: string[];
+  }> {
+    return this.http.get<{
+      canRun: boolean;
+      pendingLeavesCount: number;
+      message: string;
+      pendingEmployeeNames: string[];
+      missingBankDetailsCount?: number;
+      missingBankEmployeeNames?: string[];
+    }>(
       this.url('/payroll/preflight-check'),
       { params: toParams({ month, year }) }
     );
@@ -383,6 +395,22 @@ export class ApiService {
       this.url('/payroll/send-payslips'),
       body
     );
+  }
+
+  payrollGroups(): Observable<PayrollGroup[]> {
+    return this.http.get<PayrollGroup[]>(this.url('/payroll/groups'));
+  }
+
+  createPayrollGroup(body: SavePayrollGroupRequest): Observable<PayrollGroup> {
+    return this.http.post<PayrollGroup>(this.url('/payroll/groups'), body);
+  }
+
+  updatePayrollGroup(id: string, body: SavePayrollGroupRequest): Observable<PayrollGroup> {
+    return this.http.put<PayrollGroup>(this.url(`/payroll/groups/${id}`), body);
+  }
+
+  deletePayrollGroup(id: string): Observable<void> {
+    return this.http.delete<void>(this.url(`/payroll/groups/${id}`));
   }
 
   // ── Loans ──
@@ -636,11 +664,28 @@ export class ApiService {
     return this.http.get<Announcement[]>(this.url('/announcements'));
   }
 
-  createAnnouncement(payload: { title: string; message: string; tag: string; severity: string }): Observable<Announcement> {
+  createAnnouncement(payload: {
+    title: string;
+    message: string;
+    tag: string;
+    severity: string;
+    expiresAtUtc?: string | null;
+    neverExpire?: boolean;
+  }): Observable<Announcement> {
     return this.http.post<Announcement>(this.url('/announcements'), payload);
   }
 
-  updateAnnouncement(id: string, payload: { title: string; message: string; tag: string; severity: string }): Observable<Announcement> {
+  updateAnnouncement(
+    id: string,
+    payload: {
+      title: string;
+      message: string;
+      tag: string;
+      severity: string;
+      expiresAtUtc?: string | null;
+      neverExpire?: boolean;
+    },
+  ): Observable<Announcement> {
     return this.http.put<Announcement>(this.url(`/announcements/${id}`), payload);
   }
 
@@ -751,12 +796,20 @@ export class ApiService {
     return this.http.get<PayrollReportRow[]>(this.url('/reports/payroll'));
   }
 
-  reportsAttendance(year?: number, month?: number): Observable<AttendanceReportRow[]> {
-    return this.http.get<AttendanceReportRow[]>(this.url('/reports/attendance'), { params: toParams({ year, month }) });
+  reportsAttendance(year?: number, month?: number, employeeId?: string): Observable<AttendanceReportRow[]> {
+    return this.http.get<AttendanceReportRow[]>(this.url('/reports/attendance'), { params: toParams({ year, month, employeeId }) });
   }
 
-  reportsLeave(): Observable<LeaveReportRow[]> {
-    return this.http.get<LeaveReportRow[]>(this.url('/reports/leave'));
+  reportsLeave(year?: number, employeeId?: string): Observable<LeaveReportRow[]> {
+    return this.http.get<LeaveReportRow[]>(this.url('/reports/leave'), { params: toParams({ year, employeeId }) });
+  }
+
+  reportsDailyPunches(date?: string, employeeId?: string): Observable<DailyPunchReportRow[]> {
+    return this.http.get<DailyPunchReportRow[]>(this.url('/reports/daily-punches'), { params: toParams({ date, employeeId }) });
+  }
+
+  reportsMuster(year?: number, month?: number, employeeId?: string): Observable<MusterReportRow[]> {
+    return this.http.get<MusterReportRow[]>(this.url('/reports/muster'), { params: toParams({ year, month, employeeId }) });
   }
 
   reportsOvertime(): Observable<OvertimeReportRow[]> {
@@ -773,7 +826,7 @@ export class ApiService {
   }
 
   // ── Ported modules: Punch, Roster, Navigation, Options, Assets, Support, Dashboard Template ──
-  recordPunch(payload: { punchType: string; note?: string; device?: string; employeeId?: string }): Observable<EmployeePunch> {
+  recordPunch(payload: { punchType: string; note?: string; device?: string; employeeId?: string; punchDate?: string; punchTime?: string }): Observable<EmployeePunch> {
     return this.http.post<EmployeePunch>(this.url('/attendance/punch'), payload);
   }
 

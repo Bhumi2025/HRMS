@@ -238,7 +238,7 @@ import { TablePaginationComponent, paginateSlice } from './table-pagination.comp
       .widget-title {
         font-size: 16px;
         font-weight: 700;
-        color: var(--text-heading, #0f172a);
+        color: var(--text);
         letter-spacing: -0.01em;
       }
       .tz-label {
@@ -247,15 +247,15 @@ import { TablePaginationComponent, paginateSlice } from './table-pagination.comp
         gap: 4px;
         font-size: 11px;
         font-weight: 500;
-        color: var(--text-muted, #64748b);
-        background: var(--bg-subtle, #f1f5f9);
+        color: var(--muted);
+        background: var(--surface-3);
         padding: 2px 8px;
         border-radius: 6px;
       }
       .widget-subtitle {
         margin: 0;
         font-size: 12px;
-        color: var(--text-muted, #64748b);
+        color: var(--muted);
       }
 
       .status-indicator-badge {
@@ -264,17 +264,17 @@ import { TablePaginationComponent, paginateSlice } from './table-pagination.comp
         gap: 6px;
         padding: 4px 12px;
         border-radius: 20px;
-        background: #f1f5f9;
-        color: #475569;
+        background: var(--surface-3);
+        color: var(--text-2);
         font-size: 11px;
         font-weight: 700;
         letter-spacing: 0.05em;
-        border: 1px solid #e2e8f0;
+        border: 1px solid var(--border-strong);
       }
       .status-indicator-badge.live {
-        background: rgba(34, 197, 94, 0.12);
-        color: #15803d;
-        border-color: rgba(34, 197, 94, 0.3);
+        background: var(--success-soft);
+        color: var(--success-text);
+        border-color: rgba(34, 197, 94, 0.35);
       }
       .status-indicator-badge.on-break {
         background: rgba(245, 158, 11, 0.12);
@@ -309,9 +309,9 @@ import { TablePaginationComponent, paginateSlice } from './table-pagination.comp
         align-items: center;
         justify-content: space-between;
         gap: 12px;
-        background: #fffbeb;
-        border: 1px solid #fde68a;
-        color: #92400e;
+        background: var(--warning-soft);
+        border: 1px solid rgba(245, 158, 11, 0.35);
+        color: var(--warning-text);
         padding: 10px 14px;
         border-radius: 10px;
         margin-bottom: 16px;
@@ -342,9 +342,9 @@ import { TablePaginationComponent, paginateSlice } from './table-pagination.comp
         display: flex;
         align-items: center;
         gap: 8px;
-        background: #fef2f2;
-        border: 1px solid #fecaca;
-        color: #b91c1c;
+        background: var(--danger-soft);
+        border: 1px solid rgba(239, 68, 68, 0.35);
+        color: var(--danger-text);
         padding: 8px 12px;
         border-radius: 8px;
         margin-bottom: 14px;
@@ -354,7 +354,7 @@ import { TablePaginationComponent, paginateSlice } from './table-pagination.comp
         margin-left: auto;
         background: transparent;
         border: none;
-        color: #b91c1c;
+        color: var(--danger-text);
         cursor: pointer;
         font-size: 14px;
       }
@@ -383,19 +383,19 @@ import { TablePaginationComponent, paginateSlice } from './table-pagination.comp
       .timer-label {
         font-size: 11px;
         font-weight: 700;
-        color: var(--text-muted, #64748b);
+        color: var(--muted);
         letter-spacing: 0.05em;
       }
       .timer-digits {
         font-size: 32px;
         font-weight: 800;
-        color: var(--text-heading, #0f172a);
-        font-family: 'JetBrains Mono', 'Fira Code', monospace;
+        color: var(--text);
+        font-family: var(--font-mono);
         letter-spacing: 0.04em;
         line-height: 1.1;
       }
       .timer-digits.ticking {
-        color: #16a34a;
+        color: var(--success);
       }
       .timer-subtext {
         font-size: 11px;
@@ -406,15 +406,15 @@ import { TablePaginationComponent, paginateSlice } from './table-pagination.comp
         display: flex;
         align-items: center;
         gap: 10px;
-        background: #f8fafc;
-        border: 1px solid #e2e8f0;
+        background: var(--surface-2);
+        border: 1px solid var(--border);
         padding: 8px 14px;
         border-radius: 10px;
         transition: all 0.2s ease;
       }
       .metric-pill.active-break {
-        border-color: #f59e0b;
-        background: #fffbeb;
+        border-color: var(--warning);
+        background: var(--warning-soft);
       }
       .metric-icon {
         font-size: 18px;
@@ -427,12 +427,12 @@ import { TablePaginationComponent, paginateSlice } from './table-pagination.comp
         font-size: 10px;
         font-weight: 600;
         text-transform: uppercase;
-        color: #64748b;
+        color: var(--muted);
       }
       .metric-val {
         font-size: 14px;
         font-weight: 700;
-        color: #0f172a;
+        color: var(--text);
       }
 
       /* Action section */
@@ -470,19 +470,19 @@ import { TablePaginationComponent, paginateSlice } from './table-pagination.comp
         cursor: not-allowed;
       }
       .btn-punch-action.btn-break {
-        background: #f8fafc;
-        color: #475569;
-        border: 1.5px solid #cbd5e1;
+        background: var(--surface-2);
+        color: var(--text-2);
+        border: 1.5px solid var(--border-strong);
       }
       .btn-punch-action.btn-break:hover:not(:disabled) {
-        background: #f1f5f9;
-        border-color: #94a3b8;
-        color: #1e293b;
+        background: var(--surface-3);
+        border-color: var(--muted);
+        color: var(--text);
       }
       .btn-punch-action.btn-break.active {
-        background: #fef3c7;
-        color: #b45309;
-        border-color: #fde68a;
+        background: var(--warning-soft);
+        color: var(--warning-text);
+        border-color: rgba(245, 158, 11, 0.45);
         box-shadow: 0 2px 8px rgba(245, 158, 11, 0.2);
       }
       .btn-punch-action.btn-check-out {
@@ -575,11 +575,11 @@ import { TablePaginationComponent, paginateSlice } from './table-pagination.comp
       .h-title {
         font-size: 13px;
         font-weight: 600;
-        color: #475569;
+        color: var(--text-2);
       }
       .count-badge {
-        background: #f1f5f9;
-        color: #475569;
+        background: var(--surface-3);
+        color: var(--text-2);
         font-size: 11px;
         font-weight: 700;
         padding: 2px 7px;
@@ -590,7 +590,7 @@ import { TablePaginationComponent, paginateSlice } from './table-pagination.comp
         border: none;
         font-size: 12px;
         font-weight: 600;
-        color: #3b82f6;
+        color: var(--p);
         cursor: pointer;
       }
 
@@ -599,7 +599,7 @@ import { TablePaginationComponent, paginateSlice } from './table-pagination.comp
       }
       .empty-punches {
         font-size: 12px;
-        color: #94a3b8;
+        color: var(--muted);
         padding: 8px 0;
         font-style: italic;
       }
@@ -610,15 +610,15 @@ import { TablePaginationComponent, paginateSlice } from './table-pagination.comp
       }
       .punches-table th {
         text-align: left;
-        color: #64748b;
+        color: var(--muted);
         font-weight: 600;
         padding: 6px 10px;
-        border-bottom: 1px solid #edf2f7;
+        border-bottom: 1px solid var(--border);
       }
       .punches-table td {
         padding: 8px 10px;
-        border-bottom: 1px solid #f8fafc;
-        color: #1e293b;
+        border-bottom: 1px solid var(--border);
+        color: var(--text-2);
       }
       .type-pill {
         display: inline-block;
@@ -628,20 +628,20 @@ import { TablePaginationComponent, paginateSlice } from './table-pagination.comp
         font-size: 11px;
       }
       .type-in {
-        background: #dcfce7;
-        color: #15803d;
+        background: var(--success-soft);
+        color: var(--success-text);
       }
       .type-out {
-        background: #ffe4e6;
-        color: #be123c;
+        background: var(--danger-soft);
+        color: var(--danger-text);
       }
       .type-break-in {
-        background: #fef3c7;
-        color: #b45309;
+        background: var(--warning-soft);
+        color: var(--warning-text);
       }
       .type-break-out {
-        background: #e0f2fe;
-        color: #0369a1;
+        background: var(--info-soft);
+        color: var(--info-text);
       }
       .spinner-sm {
         width: 14px;

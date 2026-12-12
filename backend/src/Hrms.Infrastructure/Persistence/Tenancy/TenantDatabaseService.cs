@@ -31,6 +31,66 @@ public sealed class TenantDatabaseService : ITenantDatabaseService
         return await db.Database.CanConnectAsync(ct);
     }
 
+    public const string FeatureExtensionSchemaSql = @"
+IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'Employees' AND COLUMN_NAME = 'PayrollGroupId')
+    ALTER TABLE Employees ADD PayrollGroupId UNIQUEIDENTIFIER NULL;
+
+IF OBJECT_ID('LeaveBalanceAdjustments', 'U') IS NULL
+BEGIN
+    CREATE TABLE LeaveBalanceAdjustments (
+        Id UNIQUEIDENTIFIER NOT NULL PRIMARY KEY DEFAULT NEWID(),
+        EmployeeId UNIQUEIDENTIFIER NOT NULL,
+        LeaveTypeId UNIQUEIDENTIFIER NOT NULL,
+        [Year] INT NOT NULL,
+        Days INT NOT NULL,
+        Reason NVARCHAR(500) NOT NULL,
+        AdjustedByUserId UNIQUEIDENTIFIER NULL,
+        CreatedAtUtc DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME(),
+        UpdatedAtUtc DATETIME2 NULL,
+        CONSTRAINT FK_LeaveBalanceAdjustments_Employees FOREIGN KEY (EmployeeId) REFERENCES Employees(Id) ON DELETE CASCADE,
+        CONSTRAINT FK_LeaveBalanceAdjustments_LeaveTypes FOREIGN KEY (LeaveTypeId) REFERENCES LeaveTypes(Id)
+    );
+END
+ELSE IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'LeaveBalanceAdjustments' AND COLUMN_NAME = 'UpdatedAtUtc')
+    ALTER TABLE LeaveBalanceAdjustments ADD UpdatedAtUtc DATETIME2 NULL;
+
+IF OBJECT_ID('PayrollGroups', 'U') IS NULL
+BEGIN
+    CREATE TABLE PayrollGroups (
+        Id UNIQUEIDENTIFIER NOT NULL PRIMARY KEY DEFAULT NEWID(),
+        Name NVARCHAR(100) NOT NULL,
+        Code NVARCHAR(30) NOT NULL,
+        Description NVARCHAR(300) NULL,
+        DefaultBasicSalary DECIMAL(18,2) NOT NULL DEFAULT 0,
+        PayFrequency NVARCHAR(30) NOT NULL DEFAULT 'Monthly',
+        IsActive BIT NOT NULL DEFAULT 1,
+        CreatedAtUtc DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME(),
+        UpdatedAtUtc DATETIME2 NULL
+    );
+END
+ELSE
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'PayrollGroups' AND COLUMN_NAME = 'CreatedAtUtc')
+        ALTER TABLE PayrollGroups ADD CreatedAtUtc DATETIME2 NOT NULL CONSTRAINT DF_PayrollGroups_CreatedAtUtc DEFAULT SYSUTCDATETIME();
+    IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'PayrollGroups' AND COLUMN_NAME = 'UpdatedAtUtc')
+        ALTER TABLE PayrollGroups ADD UpdatedAtUtc DATETIME2 NULL;
+    IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'PayrollGroups' AND COLUMN_NAME = 'DeductionPercent')
+        ALTER TABLE PayrollGroups ADD DeductionPercent DECIMAL(5,2) NOT NULL CONSTRAINT DF_PayrollGroups_DeductionPercent DEFAULT 0;
+END
+
+IF OBJECT_ID('Holidays', 'U') IS NOT NULL AND NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'Holidays' AND COLUMN_NAME = 'EndDate')
+    ALTER TABLE Holidays ADD EndDate DATE NULL;
+
+IF OBJECT_ID('Announcements', 'U') IS NOT NULL AND NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'Announcements' AND COLUMN_NAME = 'ExpiresAtUtc')
+BEGIN
+    ALTER TABLE Announcements ADD ExpiresAtUtc DATETIME2 NULL;
+    EXEC(N'UPDATE Announcements SET ExpiresAtUtc = DATEADD(DAY, 14, PublishedAtUtc) WHERE ExpiresAtUtc IS NULL;');
+END
+
+IF OBJECT_ID('RegularizationRequests', 'U') IS NOT NULL AND NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'RegularizationRequests' AND COLUMN_NAME = 'DayType')
+    ALTER TABLE RegularizationRequests ADD DayType NVARCHAR(32) NULL;
+";
+
     public async Task ProvisionSchemaAsync(string databaseName, CancellationToken ct = default)
     {
         // The elevated connection is required to create the database; Migrate then applies
@@ -148,39 +208,6 @@ BEGIN
     );
 END
 
--- 11b. Ensure PayrollGroups, Employee.AllowMobilePunch, Employee.PayrollGroupId, LeaveBalanceAdjustments
-IF OBJECT_ID('PayrollGroups', 'U') IS NULL
-BEGIN
-    CREATE TABLE PayrollGroups (
-        Id UNIQUEIDENTIFIER NOT NULL PRIMARY KEY DEFAULT NEWID(),
-        Name NVARCHAR(80) NOT NULL,
-        PayFrequency NVARCHAR(40) NOT NULL DEFAULT 'Monthly',
-        Description NVARCHAR(250) NULL,
-        IsActive BIT NOT NULL DEFAULT 1,
-        CreatedAtUtc DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME(),
-        UpdatedAtUtc DATETIME2 NULL
-    );
-END
-IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'Employees' AND COLUMN_NAME = 'AllowMobilePunch')
-    ALTER TABLE Employees ADD AllowMobilePunch BIT NOT NULL CONSTRAINT DF_Employees_AllowMobilePunch DEFAULT 1;
-IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'Employees' AND COLUMN_NAME = 'PayrollGroupId')
-    ALTER TABLE Employees ADD PayrollGroupId UNIQUEIDENTIFIER NULL;
-IF OBJECT_ID('LeaveBalanceAdjustments', 'U') IS NULL
-BEGIN
-    CREATE TABLE LeaveBalanceAdjustments (
-        Id UNIQUEIDENTIFIER NOT NULL PRIMARY KEY DEFAULT NEWID(),
-        EmployeeId UNIQUEIDENTIFIER NOT NULL,
-        LeaveTypeId UNIQUEIDENTIFIER NOT NULL,
-        [Year] INT NOT NULL,
-        AdjustedDays INT NOT NULL,
-        Reason NVARCHAR(250) NULL,
-        CreatedAtUtc DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME(),
-        UpdatedAtUtc DATETIME2 NULL,
-        CONSTRAINT FK_LeaveBalanceAdjustments_Employees FOREIGN KEY (EmployeeId) REFERENCES Employees(Id) ON DELETE CASCADE,
-        CONSTRAINT FK_LeaveBalanceAdjustments_LeaveTypes FOREIGN KEY (LeaveTypeId) REFERENCES LeaveTypes(Id) ON DELETE CASCADE
-    );
-END
-
 -- 12. Clean up legacy ApprovalRequests with Type = 'Leave' so LeaveRequests is the single source of truth
 IF OBJECT_ID('ApprovalRequests', 'U') IS NOT NULL
     DELETE FROM ApprovalRequests WHERE [Type] = 'Leave' OR [Type] = '1';
@@ -226,19 +253,6 @@ IF OBJECT_ID('Employees', 'U') IS NOT NULL
 BEGIN
     UPDATE Employees SET Gender = 'Other' WHERE Gender IN ('PreferNotToSay', 'Prefer not to say', '4');
     UPDATE Employees SET MaritalStatus = 'Single' WHERE MaritalStatus IN ('Divorced', 'Widowed', '3', '4');
-    IF COL_LENGTH('Employees', 'FaceDescriptor') IS NOT NULL
-       AND COL_LENGTH('Employees', 'FacePhotoUrl') IS NOT NULL
-       AND COL_LENGTH('Employees', 'FaceEnrolledAtUtc') IS NOT NULL
-    BEGIN
-        EXEC(N'
-            UPDATE Employees
-            SET FaceDescriptor = NULL,
-                FaceEnrolledAtUtc = NULL
-            WHERE FaceDescriptor IS NOT NULL
-              AND FacePhotoUrl LIKE ''https://images.unsplash.com/%''
-              AND LEN(FaceDescriptor) < 1000;
-        ');
-    END
 END
 
 IF OBJECT_ID('KeyStores', 'U') IS NOT NULL AND OBJECT_ID('KeyGroups', 'U') IS NOT NULL
@@ -253,6 +267,7 @@ BEGIN
 END
 ";
         await db.Database.ExecuteSqlRawAsync(ensureSchemaSql, ct);
+        await db.Database.ExecuteSqlRawAsync(FeatureExtensionSchemaSql, ct);
     }
 
     public async Task BootstrapAsync(string databaseName, TenantBootstrap bootstrap, CancellationToken ct = default)
@@ -713,6 +728,165 @@ END
         if (emp is not null)
         {
             emp.Password = string.IsNullOrWhiteSpace(plainPassword) ? null : plainPassword.Trim();
+        }
+
+        await db.SaveChangesAsync(ct);
+    }
+
+    public async Task<bool> EmailExistsAsync(string databaseName, string email, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(databaseName) || string.IsNullOrWhiteSpace(email))
+        {
+            return false;
+        }
+
+        var lowerEmail = email.Trim().ToLowerInvariant();
+        var normalizedEmail = lowerEmail.ToUpperInvariant();
+
+        try
+        {
+            await using var db = Create(databaseName);
+            if (!await db.Database.CanConnectAsync(ct))
+            {
+                return false;
+            }
+
+            return await db.Users.AsNoTracking().AnyAsync(
+                       u => u.NormalizedEmail == normalizedEmail || u.Email.ToLower() == lowerEmail,
+                       ct)
+                   || await db.Employees.AsNoTracking().AnyAsync(
+                       e => e.Email.ToLower() == lowerEmail,
+                       ct);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Could not verify email existence in tenant database '{DatabaseName}'.", databaseName);
+            return false;
+        }
+    }
+
+    public async Task SyncCompanyMetadataAsync(
+        string databaseName,
+        string oldAdminEmail,
+        string newAdminEmail,
+        string adminFullName,
+        string companyName,
+        string? contactEmail,
+        string? timeZone,
+        string? logoUrl,
+        bool isDefault,
+        string? resetPasswordHash = null,
+        CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(databaseName))
+        {
+            return;
+        }
+
+        var oldLower = oldAdminEmail.Trim().ToLowerInvariant();
+        var oldNorm = oldLower.ToUpperInvariant();
+        var newLower = newAdminEmail.Trim().ToLowerInvariant();
+        var newNorm = newLower.ToUpperInvariant();
+        var emailChanged = !string.Equals(oldLower, newLower, StringComparison.OrdinalIgnoreCase);
+
+        await using var db = Create(databaseName);
+        if (!await db.Database.CanConnectAsync(ct))
+        {
+            return;
+        }
+
+        var adminUser = await db.Users
+            .Include(u => u.Role)
+            .FirstOrDefaultAsync(
+                u => (u.NormalizedEmail == oldNorm || u.Email.ToLower() == oldLower) &&
+                     (u.Role == null || u.Role.Code != "SuperAdmin"),
+                ct);
+
+        if (adminUser is null)
+        {
+            var candidates = await db.Users
+                .Include(u => u.Role)
+                .Where(u => u.Role != null && u.Role.Code == "CompanyAdmin")
+                .ToListAsync(ct);
+            if (candidates.Count == 1)
+            {
+                adminUser = candidates[0];
+            }
+        }
+
+        if (emailChanged)
+        {
+            var existingOtherUser = await db.Users.AsNoTracking().AnyAsync(
+                u => (u.NormalizedEmail == newNorm || u.Email.ToLower() == newLower) &&
+                     (adminUser == null || u.Id != adminUser.Id),
+                ct);
+            var existingOtherEmployee = await db.Employees.AsNoTracking().AnyAsync(
+                e => e.Email.ToLower() == newLower &&
+                     (adminUser == null || !adminUser.EmployeeId.HasValue || e.Id != adminUser.EmployeeId.Value),
+                ct);
+            if (existingOtherUser || existingOtherEmployee)
+            {
+                throw new ConflictException($"Email '{newLower}' is already registered in this company. Email ID must be unique.");
+            }
+        }
+
+        if (adminUser is not null)
+        {
+            adminUser.Email = newLower;
+            adminUser.NormalizedEmail = newNorm;
+            if (!string.IsNullOrWhiteSpace(adminFullName))
+            {
+                adminUser.FullName = adminFullName.Trim();
+                adminUser.Initials = Initials(adminFullName.Trim());
+            }
+            if (emailChanged && !string.IsNullOrWhiteSpace(resetPasswordHash))
+            {
+                adminUser.PasswordHash = resetPasswordHash;
+            }
+            db.Users.Update(adminUser);
+
+            if (adminUser.EmployeeId.HasValue)
+            {
+                var linkedEmp = await db.Employees.FirstOrDefaultAsync(e => e.Id == adminUser.EmployeeId.Value, ct);
+                if (linkedEmp is not null)
+                {
+                    linkedEmp.Email = newLower;
+                    if (!string.IsNullOrWhiteSpace(adminFullName))
+                    {
+                        var parts = adminFullName.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                        linkedEmp.FirstName = parts.Length > 0 ? parts[0] : adminFullName.Trim();
+                        linkedEmp.LastName = parts.Length > 1 ? string.Join(' ', parts.Skip(1)) : string.Empty;
+                    }
+                    db.Employees.Update(linkedEmp);
+                }
+            }
+        }
+
+        var settings = await db.CompanySettings.OrderBy(c => c.CreatedAtUtc).FirstOrDefaultAsync(ct);
+        if (settings is not null)
+        {
+            if (!string.IsNullOrWhiteSpace(companyName))
+            {
+                settings.CompanyName = companyName.Trim();
+            }
+            if (!string.IsNullOrWhiteSpace(contactEmail))
+            {
+                settings.HrEmail = contactEmail.Trim().ToLowerInvariant();
+            }
+            else if (emailChanged && (string.IsNullOrWhiteSpace(settings.HrEmail) ||
+                     string.Equals(settings.HrEmail.Trim(), oldLower, StringComparison.OrdinalIgnoreCase)))
+            {
+                settings.HrEmail = newLower;
+            }
+            if (timeZone is not null)
+            {
+                settings.TimeZone = timeZone.Trim();
+            }
+            if (logoUrl is not null)
+            {
+                settings.LogoUrl = string.IsNullOrWhiteSpace(logoUrl) ? null : logoUrl.Trim();
+            }
+            db.CompanySettings.Update(settings);
         }
 
         await db.SaveChangesAsync(ct);

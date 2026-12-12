@@ -128,7 +128,9 @@ public sealed class PayrollService : IPayrollService
             ct);
 
         var allEmployees = await _uow.Employees.ListWithDepartmentAsync(ct);
-        var activeEmployees = allEmployees.Where(e => e.Status != EmploymentStatus.Terminated).ToList();
+        var activeEmployees = allEmployees
+            .Where(e => e.Status != EmploymentStatus.Terminated && e.Status != EmploymentStatus.Resigned)
+            .ToList();
 
         // 2. Check for active employees missing compulsory bank details (Bank A/c No. & IFSC Code)
         var missingBankEmps = activeEmployees
@@ -172,65 +174,52 @@ public sealed class PayrollService : IPayrollService
             missingBankEmps);
     }
 
-    public async Task<PayrollRunDto> RunPayrollAsync(RunPayrollRequest request, CancellationToken ct = default)
+    private sealed record PayrollCycleContext(
+        IReadOnlyList<Employee> ActiveEmployees,
+        CompanySettings? Settings,
+        TimeZoneInfo TimeZone,
+        DateOnly LocalToday,
+        decimal MonthlyWorkingDays,
+        int HolidayCount,
+        DateOnly Start,
+        DateOnly End,
+        Dictionary<Guid, PayrollGroup> GroupMap,
+        Dictionary<Guid, bool> LeaveTypeMap,
+        IReadOnlyList<LeaveRequest> ApprovedLeaves);
+
+    private async Task<PayrollCycleContext> BuildCycleContextAsync(int month, int year, CancellationToken ct)
     {
-        if (await _uow.PayrollRuns.GetByPeriodAsync(request.Year, request.Month, ct) is { } existing)
-        {
-            throw new ConflictException(
-                $"Payroll for {Formatting.MonthYear(request.Month, request.Year)} has already been processed (status: {existing.Status}).");
-        }
+        if (month < 1 || month > 12) throw new ValidationException("Month must be between 1 and 12.");
+        if (year < 2000 || year > 2100) throw new ValidationException("Year must be between 2000 and 2100.");
 
         var employees = await _uow.Employees.ListWithDepartmentAsync(ct);
-        var active = employees.Where(e => e.Status != EmploymentStatus.Terminated).ToList();
-        if (request.PayrollGroupId.HasValue && request.PayrollGroupId.Value != Guid.Empty)
-        {
-            active = active.Where(e => e.PayrollGroupId == request.PayrollGroupId.Value).ToList();
-        }
-
-        if (active.Count == 0)
-        {
-            throw new ValidationException("There are no employees to run payroll for.");
-        }
-
-        var missingBankDetails = active
-            .Where(e =>
-                (string.IsNullOrWhiteSpace(e.AccountNumber) || string.IsNullOrWhiteSpace(e.IfscCode)) &&
-                !e.Banks.Any(b => !string.IsNullOrWhiteSpace(b.AccountNumber) && !string.IsNullOrWhiteSpace(b.IfscOrSwiftCode)))
-            .Select(e => $"{e.FullName} ({e.EmployeeCode})")
+        var active = employees
+            .Where(e => e.Status != EmploymentStatus.Terminated && e.Status != EmploymentStatus.Resigned)
             .ToList();
 
-        if (missingBankDetails.Count > 0)
-        {
-            throw new ValidationException(
-                $"Cannot process payroll. Bank details (Bank A/c No. and IFSC Code) are compulsory and missing for {missingBankDetails.Count} active employee(s): {string.Join(", ", missingBankDetails)}. Please fill these missing bank details before running payroll.");
-        }
+        var daysInMonth = DateTime.DaysInMonth(year, month);
+        var start = new DateOnly(year, month, 1);
+        var end = new DateOnly(year, month, daysInMonth);
 
-        var daysInMonth = DateTime.DaysInMonth(request.Year, request.Month);
-        var start = new DateOnly(request.Year, request.Month, 1);
-        var end = new DateOnly(request.Year, request.Month, daysInMonth);
-
-        // Load company work schedule to determine standard monthly working days (e.g. 5 days = 22 days, 5.5 days = 24.5 days)
         var companySettings = (await _uow.CompanySettings.ListAsync(ct)).FirstOrDefault();
+        var tz = Formatting.ResolveTimeZone(companySettings?.TimeZone);
+        var localToday = DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, tz));
+
         var workingDaysPerWeek = companySettings?.WorkingDaysPerWeek ?? 5.0m;
         if (workingDaysPerWeek < 1.0m || workingDaysPerWeek > 7.0m) workingDaysPerWeek = 5.0m;
 
-        // Holidays in this month: deducted from required full working days as requested
         var holidays = await _uow.Holidays.ToListAsync(
-            _uow.Holidays.Query().Where(h => h.Date >= start && h.Date <= end),
+            _uow.Holidays.Query().Where(h => h.Date <= end && (h.EndDate ?? h.Date) >= start),
             ct);
-        var holidayDates = holidays.Select(h => h.Date).ToHashSet();
+        var holidayDates = OrganizationService.ExpandHolidayDates(holidays, start, end);
 
         decimal monthlyWorkingDays = 0m;
         for (var day = 1; day <= daysInMonth; day++)
         {
-            var curDate = new DateOnly(request.Year, request.Month, day);
-            if (holidayDates.Contains(curDate))
-            {
-                // Holiday in month: deducted from working days
-                continue;
-            }
+            var curDate = new DateOnly(year, month, day);
+            if (holidayDates.Contains(curDate)) continue;
 
-            var dt = new DateTime(request.Year, request.Month, day);
+            var dt = new DateTime(year, month, day);
             if (dt.DayOfWeek >= DayOfWeek.Monday && dt.DayOfWeek <= DayOfWeek.Friday)
             {
                 monthlyWorkingDays += 1.0m;
@@ -240,14 +229,16 @@ public sealed class PayrollService : IPayrollService
                 if (workingDaysPerWeek >= 6.0m) monthlyWorkingDays += 1.0m;
                 else if (workingDaysPerWeek >= 5.5m) monthlyWorkingDays += 0.5m;
             }
-            else if (dt.DayOfWeek == DayOfWeek.Sunday)
+            else if (dt.DayOfWeek == DayOfWeek.Sunday && workingDaysPerWeek >= 7.0m)
             {
-                if (workingDaysPerWeek >= 7.0m) monthlyWorkingDays += 1.0m;
+                monthlyWorkingDays += 1.0m;
             }
         }
         if (monthlyWorkingDays <= 0m) monthlyWorkingDays = 22m;
 
-        // Load leave types and approved leaves in this cycle to compute unpaid days
+        var groups = await _uow.PayrollGroups.ListAsync(ct);
+        var groupMap = groups.ToDictionary(g => g.Id);
+
         var leaveTypes = await _uow.LeaveTypes.ListAsync(ct);
         var leaveTypeMap = leaveTypes.ToDictionary(lt => lt.Id, lt => lt.IsPaid);
 
@@ -256,55 +247,261 @@ public sealed class PayrollService : IPayrollService
                 .Where(l => l.Status == LeaveStatus.Approved && l.FromDate <= end && l.ToDate >= start),
             ct);
 
+        return new PayrollCycleContext(
+            active,
+            companySettings,
+            tz,
+            localToday,
+            monthlyWorkingDays,
+            holidayDates.Count,
+            start,
+            end,
+            groupMap,
+            leaveTypeMap,
+            approvedLeaves);
+    }
+
+    private async Task<(bool CanRun, string? BlockReason, bool IsTooRecent, bool IsDuplicate)> CheckPeriodEligibilityAsync(
+        int year,
+        int month,
+        DateOnly localToday,
+        CancellationToken ct)
+    {
+        var requestedStart = new DateOnly(year, month, 1);
+        var currentMonthStart = new DateOnly(localToday.Year, localToday.Month, 1);
+
+        if (requestedStart >= currentMonthStart)
+        {
+            return (
+                false,
+                $"Payroll for {Formatting.MonthYear(month, year)} cannot be finalized yet. Payroll for a month can only be processed from the next month onwards.",
+                true,
+                false);
+        }
+
+        if (await _uow.PayrollRuns.GetByPeriodAsync(year, month, ct) is { } existing)
+        {
+            return (
+                false,
+                $"Payroll for {Formatting.MonthYear(month, year)} has already been processed (status: {existing.Status}). Delete the existing run from History if you need to re-run it.",
+                false,
+                true);
+        }
+
+        return (true, null, false, false);
+    }
+
+    private static (int PaidDays, int UnpaidDays) ComputeEmployeeLeaves(
+        Guid employeeId,
+        DateOnly start,
+        DateOnly end,
+        Dictionary<Guid, bool> leaveTypeMap,
+        IReadOnlyList<LeaveRequest> approvedLeaves)
+    {
+        int paidDays = 0, unpaidDays = 0;
+        foreach (var l in approvedLeaves.Where(x => x.EmployeeId == employeeId))
+        {
+            var from = l.FromDate > start ? l.FromDate : start;
+            var to = l.ToDate < end ? l.ToDate : end;
+            var overlap = (to.DayNumber - from.DayNumber) + 1;
+            if (overlap <= 0) continue;
+
+            var isUnpaid = (leaveTypeMap.TryGetValue(l.LeaveTypeId, out var isPaid) && !isPaid) ||
+                           (l.Reason != null && l.Reason.Contains("unpaid", StringComparison.OrdinalIgnoreCase));
+            if (isUnpaid) unpaidDays += overlap;
+            else paidDays += overlap;
+        }
+        return (paidDays, unpaidDays);
+    }
+
+    private static (decimal UnpaidDeduction, decimal GroupReductionAmount, decimal TotalDeductions, decimal NetSalary) ComputePayAmounts(
+        decimal basicSalary,
+        decimal monthlyWorkingDays,
+        int unpaidDays,
+        decimal reductionPercent,
+        decimal bonus,
+        decimal extraDeductions)
+    {
+        var safeBasic = Math.Max(0m, basicSalary);
+        var safePct = Math.Clamp(reductionPercent, 0m, 100m);
+        var safeBonus = Math.Max(0m, bonus);
+        var safeExtra = Math.Max(0m, extraDeductions);
+
+        var dailyRate = monthlyWorkingDays > 0m ? (safeBasic / monthlyWorkingDays) : 0m;
+        var unpaidDeduction = Math.Round(unpaidDays * dailyRate, 2);
+        var salaryAfterUnpaid = Math.Max(0m, safeBasic - unpaidDeduction);
+        var groupReductionAmount = Math.Round(salaryAfterUnpaid * (safePct / 100m), 2);
+        var totalDeductions = Math.Round(unpaidDeduction + groupReductionAmount + safeExtra, 2);
+        var netSalary = Math.Max(0m, Math.Round(safeBasic + safeBonus - totalDeductions, 2));
+
+        return (unpaidDeduction, groupReductionAmount, totalDeductions, netSalary);
+    }
+
+    private static List<string> FindMissingBankDetails(IEnumerable<Employee> employees) =>
+        employees
+            .Where(e =>
+                (string.IsNullOrWhiteSpace(e.AccountNumber) || string.IsNullOrWhiteSpace(e.IfscCode)) &&
+                !e.Banks.Any(b => !string.IsNullOrWhiteSpace(b.AccountNumber) && !string.IsNullOrWhiteSpace(b.IfscOrSwiftCode)))
+            .Select(e => $"{e.FullName} ({e.EmployeeCode})")
+            .ToList();
+
+    public async Task<PayrollRunPreviewDto> GetRunPreviewAsync(
+        int month,
+        int year,
+        decimal defaultReductionPercent = 0,
+        CancellationToken ct = default)
+    {
+        if (defaultReductionPercent < 0m || defaultReductionPercent > 100m)
+        {
+            throw new ValidationException("Salary reduction percentage must be between 0 and 100.");
+        }
+
+        var ctx = await BuildCycleContextAsync(month, year, ct);
+        var (canRun, blockReason, _, _) = await CheckPeriodEligibilityAsync(year, month, ctx.LocalToday, ct);
+
+        if (ctx.ActiveEmployees.Count == 0 && canRun)
+        {
+            canRun = false;
+            blockReason = "There are no active employees to run payroll for.";
+        }
+        else if (canRun)
+        {
+            var missingBank = FindMissingBankDetails(ctx.ActiveEmployees);
+            if (missingBank.Count > 0)
+            {
+                canRun = false;
+                blockReason = $"Missing compulsory bank details (Bank A/c No. & IFSC) for: {string.Join(", ", missingBank)}.";
+            }
+        }
+
+        var roundedWorkingDays = (int)Math.Round(ctx.MonthlyWorkingDays);
+        var rows = new List<PayrollRunPreviewRowDto>(ctx.ActiveEmployees.Count);
+
+        foreach (var emp in ctx.ActiveEmployees)
+        {
+            var grp = emp.PayrollGroup ?? (emp.PayrollGroupId.HasValue && ctx.GroupMap.TryGetValue(emp.PayrollGroupId.Value, out var g) ? g : null);
+            var effectivePct = grp is { IsActive: true } ? grp.DeductionPercent : defaultReductionPercent;
+            var (paidDays, unpaidDays) = ComputeEmployeeLeaves(emp.Id, ctx.Start, ctx.End, ctx.LeaveTypeMap, ctx.ApprovedLeaves);
+
+            var (unpaidDed, grpRedAmt, totalDed, netSal) = ComputePayAmounts(
+                emp.BasicSalary,
+                ctx.MonthlyWorkingDays,
+                unpaidDays,
+                effectivePct,
+                0m,
+                0m);
+
+            var jobTitle = !string.IsNullOrWhiteSpace(emp.Designation?.Name) ? emp.Designation.Name : emp.JobTitle;
+
+            rows.Add(new PayrollRunPreviewRowDto(
+                emp.Id,
+                emp.EmployeeCode,
+                emp.FullName,
+                string.IsNullOrWhiteSpace(jobTitle) ? "Employee" : jobTitle,
+                emp.Department?.Name ?? "—",
+                grp is { IsActive: true } ? grp.Name : null,
+                emp.BasicSalary,
+                effectivePct,
+                roundedWorkingDays,
+                paidDays,
+                unpaidDays,
+                unpaidDed,
+                grpRedAmt,
+                0m,
+                0m,
+                totalDed,
+                netSal));
+        }
+
+        return new PayrollRunPreviewDto(
+            month,
+            year,
+            canRun,
+            blockReason,
+            roundedWorkingDays,
+            ctx.HolidayCount,
+            defaultReductionPercent,
+            rows);
+    }
+
+    public async Task<PayrollRunDto> RunPayrollAsync(RunPayrollRequest request, CancellationToken ct = default)
+    {
+        var defaultReductionPct = request.ReductionPercent ?? 0m;
+        if (defaultReductionPct < 0m || defaultReductionPct > 100m)
+        {
+            throw new ValidationException("Salary reduction percentage must be between 0 and 100.");
+        }
+
+        var ctx = await BuildCycleContextAsync(request.Month, request.Year, ct);
+        var (canRun, blockReason, isTooRecent, isDuplicate) =
+            await CheckPeriodEligibilityAsync(request.Year, request.Month, ctx.LocalToday, ct);
+
+        if (!canRun)
+        {
+            if (isDuplicate) throw new ConflictException(blockReason!);
+            throw new ValidationException(blockReason!);
+        }
+
+        if (ctx.ActiveEmployees.Count == 0)
+        {
+            throw new ValidationException("There are no employees to run payroll for.");
+        }
+
+        var missingBankDetails = FindMissingBankDetails(ctx.ActiveEmployees);
+        if (missingBankDetails.Count > 0)
+        {
+            throw new ValidationException(
+                $"Cannot process payroll. Bank details (Bank A/c No. and IFSC Code) are compulsory and missing for {missingBankDetails.Count} active employee(s): {string.Join(", ", missingBankDetails)}. Please fill these missing bank details before running payroll.");
+        }
+
+        var overrideMap = new Dictionary<Guid, RunPayrollEmployeeOverrideRequest>();
+        if (request.Overrides is not null)
+        {
+            foreach (var ov in request.Overrides)
+            {
+                if (ov.BasicSalary < 0m) throw new ValidationException("Base salary cannot be negative.");
+                if (ov.ReductionPercent < 0m || ov.ReductionPercent > 100m) throw new ValidationException("Reduction percentage must be between 0 and 100.");
+                if (ov.Bonus < 0m) throw new ValidationException("Bonus cannot be negative.");
+                if (ov.ExtraDeductions < 0m) throw new ValidationException("Additional deductions cannot be negative.");
+                overrideMap[ov.EmployeeId] = ov;
+            }
+        }
+
+        var effectivePayDate = request.PayDate ?? ctx.LocalToday;
         var run = new PayrollRun
         {
             Month = request.Month,
             Year = request.Year,
-            PayDate = request.PayDate,
+            PayDate = effectivePayDate,
             PaymentMethod = request.PaymentMethod,
             Status = PayrollStatus.Processed,
-            EmployeeCount = active.Count,
+            EmployeeCount = ctx.ActiveEmployees.Count,
             ProcessedAtUtc = DateTime.UtcNow,
-            ReductionPercent = request.ReductionPercent ?? 0m,
+            ReductionPercent = defaultReductionPct,
         };
 
-        var payslips = new List<Payslip>();
+        var payslips = new List<Payslip>(ctx.ActiveEmployees.Count);
 
-        foreach (var employee in active)
+        foreach (var employee in ctx.ActiveEmployees)
         {
-            var basic = employee.BasicSalary;
-            var dailyRate = monthlyWorkingDays > 0 ? (basic / monthlyWorkingDays) : 0m;
+            var grp = employee.PayrollGroup ?? (employee.PayrollGroupId.HasValue && ctx.GroupMap.TryGetValue(employee.PayrollGroupId.Value, out var g) ? g : null);
+            var (_, unpaidDays) = ComputeEmployeeLeaves(employee.Id, ctx.Start, ctx.End, ctx.LeaveTypeMap, ctx.ApprovedLeaves);
 
-            // Calculate unpaid leave days for this employee in this month
-            var empLeaves = approvedLeaves.Where(l => l.EmployeeId == employee.Id).ToList();
-            var unpaidDays = 0;
-            foreach (var l in empLeaves)
-            {
-                var isUnpaid = (leaveTypeMap.TryGetValue(l.LeaveTypeId, out var isPaid) && !isPaid) ||
-                               (l.Reason != null && l.Reason.Contains("unpaid", StringComparison.OrdinalIgnoreCase));
-                if (isUnpaid)
-                {
-                    var from = l.FromDate > start ? l.FromDate : start;
-                    var to = l.ToDate < end ? l.ToDate : end;
-                    var overlap = (to.DayNumber - from.DayNumber) + 1;
-                    if (overlap > 0) unpaidDays += overlap;
-                }
-            }
+            var hasOverride = overrideMap.TryGetValue(employee.Id, out var ov);
+            var basic = hasOverride ? ov!.BasicSalary : employee.BasicSalary;
+            var reductionPct = hasOverride
+                ? ov!.ReductionPercent
+                : (grp is { IsActive: true } ? grp.DeductionPercent : defaultReductionPct);
+            var bonus = hasOverride ? ov!.Bonus : 0m;
+            var extraDeductions = hasOverride ? ov!.ExtraDeductions : 0m;
 
-            // 1. Unpaid leave deduction: unpaid_leaves * (gross / totalDays)
-            var unpaidDeduction = Math.Round(unpaidDays * dailyRate, 2);
-            var salaryAfterUnpaid = Math.Max(0m, basic - unpaidDeduction);
-
-            // 2. Company-wide reduction cut: % applied to salary after unpaid leaves
-            var reductionRate = (request.ReductionPercent ?? 0m) / 100m;
-            var reductionDeduction = Math.Round(salaryAfterUnpaid * reductionRate, 2);
-
-            // 3. Total deductions & Net salary
-            var deductions = unpaidDeduction + reductionDeduction;
-
-            // User requirement: Currently not providing any allowance (frontend & backend)
-            var allowances = 0m;
-            var net = Math.Round(basic + allowances - deductions, 2);
+            var (_, _, totalDeductions, net) = ComputePayAmounts(
+                basic,
+                ctx.MonthlyWorkingDays,
+                unpaidDays,
+                reductionPct,
+                bonus,
+                extraDeductions);
 
             payslips.Add(new Payslip
             {
@@ -313,52 +510,63 @@ public sealed class PayrollService : IPayrollService
                 Month = request.Month,
                 Year = request.Year,
                 BasicSalary = basic,
-                Allowances = allowances,
-                Deductions = deductions,
+                Allowances = bonus,
+                Deductions = totalDeductions,
                 NetPay = net,
-                WorkingDays = (int)Math.Round(monthlyWorkingDays),
+                WorkingDays = (int)Math.Round(ctx.MonthlyWorkingDays),
                 Status = PayrollStatus.Processed,
-                PayDate = request.PayDate,
-                ReductionPercent = request.ReductionPercent ?? 0m,
+                PayDate = effectivePayDate,
+                ReductionPercent = reductionPct,
             });
         }
 
         run.TotalGross = payslips.Sum(p => p.BasicSalary);
-        run.TotalAllowances = 0m;
+        run.TotalAllowances = payslips.Sum(p => p.Allowances);
         run.TotalDeductions = payslips.Sum(p => p.Deductions);
         run.TotalNet = payslips.Sum(p => p.NetPay);
 
         await _uow.PayrollRuns.AddAsync(run, ct);
         await _uow.Payslips.AddRangeAsync(payslips, ct);
 
-        // HR Broadcast Notification
+        // HR Broadcast Notification & Employee Notifications
         var monthDate = new DateTime(request.Year, request.Month, 1);
+        var currencySymbol = Formatting.CurrencySymbol(ctx.Settings?.PayrollCurrency);
         await _uow.Notifications.AddAsync(new Notification
         {
             IconKey = "card",
-            Title = "Payroll Run Processed",
-            Message = $"Payroll for {monthDate:MMMM yyyy} was processed for {payslips.Count} employees. Total Net: ${run.TotalNet:N0}.",
+            Title = $"Payroll Finalized — {monthDate:MMMM yyyy}",
+            Message = $"Payroll for {monthDate:MMMM yyyy} has been finalized for {payslips.Count} employee(s). Total Net Payable: {currencySymbol}{run.TotalNet:N2}.",
             TimeLabel = "Just now",
             IsRead = false,
             CreatedAtUtc = DateTime.UtcNow,
         }, ct);
 
-        // Individual Employee In-App Notifications
         var employeeIds = payslips.Select(p => p.EmployeeId).Distinct().ToList();
+        var empEmails = ctx.ActiveEmployees
+            .Where(e => !string.IsNullOrWhiteSpace(e.Email))
+            .Select(e => e.Email.Trim().ToLowerInvariant())
+            .ToHashSet();
+
         var empUsers = await _uow.Users.ToListAsync(
-            _uow.Users.Query().Where(u => u.EmployeeId.HasValue && employeeIds.Contains(u.EmployeeId.Value)), ct);
+            _uow.Users.Query().Where(u =>
+                (u.EmployeeId.HasValue && employeeIds.Contains(u.EmployeeId.Value)) ||
+                empEmails.Contains(u.Email.ToLower())),
+            ct);
 
         foreach (var p in payslips)
         {
-            var u = empUsers.FirstOrDefault(usr => usr.EmployeeId == p.EmployeeId);
-            var emp = active.FirstOrDefault(e => e.Id == p.EmployeeId);
+            var emp = ctx.ActiveEmployees.FirstOrDefault(e => e.Id == p.EmployeeId);
+            var u = empUsers.FirstOrDefault(usr => usr.EmployeeId == p.EmployeeId)
+                    ?? (emp != null && !string.IsNullOrWhiteSpace(emp.Email)
+                        ? empUsers.FirstOrDefault(usr => string.Equals(usr.Email, emp.Email, StringComparison.OrdinalIgnoreCase))
+                        : null);
             var empName = emp != null ? $"{emp.FirstName} {emp.LastName}".Trim() : "Employee";
             await _uow.Notifications.AddAsync(new Notification
             {
                 UserId = u?.Id,
                 IconKey = "card",
-                Title = "Payslip Dispatched",
-                Message = $"Your payslip for {monthDate:MMMM yyyy} has been dispatched to {empName}. Net Pay: ₹{p.NetPay:N2}.",
+                Title = $"Payslip Finalized — {monthDate:MMMM yyyy}",
+                Message = $"Your payslip for {monthDate:MMMM yyyy} is ready ({empName}). Net Pay: {currencySymbol}{p.NetPay:N2}.",
                 TimeLabel = "Just now",
                 IsRead = false,
                 CreatedAtUtc = DateTime.UtcNow,
@@ -394,12 +602,13 @@ public sealed class PayrollService : IPayrollService
                 ct);
 
             var basic = payslip?.BasicSalary ?? employee.BasicSalary;
-            var allowances = 0m;
+            var allowances = payslip?.Allowances ?? 0m;
             var deductions = payslip?.Deductions ?? 0m;
-            var netPay = payslip?.NetPay ?? (basic - deductions);
-            var dailyRate = daysInMonth > 0 ? (basic / daysInMonth) : 0m;
+            var netPay = payslip?.NetPay ?? Math.Max(0m, basic + allowances - deductions);
+            var workingDays = payslip?.WorkingDays > 0 ? payslip.WorkingDays : daysInMonth;
+            var dailyRate = workingDays > 0 ? (basic / workingDays) : 0m;
             var unpaidDays = dailyRate > 0 ? (int)Math.Round(deductions / dailyRate) : 0;
-            var payableDays = Math.Max(0, daysInMonth - unpaidDays);
+            var payableDays = Math.Max(0, workingDays - unpaidDays);
             var unpaidDeduction = deductions;
             var deptName = employee.Department?.Name ?? "General";
             var bankName = employee.BankName ?? "—";
@@ -566,9 +775,9 @@ public sealed class PayrollService : IPayrollService
             p.Month,
             p.Year,
             p.BasicSalary,
-            0m,
+            p.Allowances,
             p.Deductions,
-            p.BasicSalary - p.Deductions,
+            p.NetPay,
             p.WorkingDays,
             p.Status.ToString(),
             p.PayDate,
@@ -609,99 +818,163 @@ public sealed class PayrollService : IPayrollService
         var groups = await _uow.PayrollGroups.ToListAsync(
             _uow.PayrollGroups.Query().OrderBy(g => g.Name),
             ct);
-        var employees = await _uow.Employees.ListAsync(ct);
-        var byGroup = employees
-            .Where(e => e.PayrollGroupId.HasValue)
-            .GroupBy(e => e.PayrollGroupId!.Value)
-            .ToDictionary(g => g.Key, g => g.Select(e => e.Id).ToList());
+        var assignedRows = await _uow.Employees.ToListAsync(
+            _uow.Employees.Query()
+                .Where(e => e.PayrollGroupId.HasValue)
+                .Select(e => new { e.Id, GroupId = e.PayrollGroupId!.Value }),
+            ct);
+        var empIdsByGroup = assignedRows
+            .GroupBy(x => x.GroupId)
+            .ToDictionary(g => g.Key, g => (IReadOnlyList<Guid>)g.Select(x => x.Id).ToList());
 
         return groups.Select(g =>
         {
-            var ids = byGroup.TryGetValue(g.Id, out var list) ? list : new List<Guid>();
-            return new PayrollGroupDto(g.Id, g.Name, g.PayFrequency, g.Description, g.IsActive, ids.Count, ids);
+            var empIds = empIdsByGroup.GetValueOrDefault(g.Id) ?? Array.Empty<Guid>();
+            return new PayrollGroupDto(
+                g.Id,
+                g.Name,
+                g.Code,
+                g.Description,
+                g.DefaultBasicSalary,
+                g.PayFrequency,
+                g.IsActive,
+                empIds.Count,
+                g.DeductionPercent,
+                empIds);
         }).ToList();
     }
 
     public async Task<PayrollGroupDto> CreateGroupAsync(SavePayrollGroupRequest request, CancellationToken ct = default)
     {
+        var name = request.Name.Trim();
+        var code = request.Code.Trim().ToUpperInvariant();
+        if (string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(code))
+        {
+            throw new ValidationException("Payroll group name and code are required.");
+        }
+        if (request.DeductionPercent < 0m || request.DeductionPercent > 100m)
+        {
+            throw new ValidationException("Deduction percentage must be between 0 and 100.");
+        }
+
+        var exists = await _uow.PayrollGroups.AnyAsync(
+            _uow.PayrollGroups.Query().Where(g => g.Code.ToUpper() == code || g.Name.ToLower() == name.ToLower()),
+            ct);
+        if (exists)
+        {
+            throw new ConflictException($"A payroll group with name '{name}' or code '{code}' already exists.");
+        }
+
         var group = new PayrollGroup
         {
-            Name = request.Name.Trim(),
-            PayFrequency = string.IsNullOrWhiteSpace(request.PayFrequency) ? "Monthly" : request.PayFrequency.Trim(),
+            Name = name,
+            Code = code,
             Description = string.IsNullOrWhiteSpace(request.Description) ? null : request.Description.Trim(),
+            DeductionPercent = Math.Round(request.DeductionPercent, 2),
+            DefaultBasicSalary = request.DefaultBasicSalary,
+            PayFrequency = string.IsNullOrWhiteSpace(request.PayFrequency) ? "Monthly" : request.PayFrequency.Trim(),
             IsActive = request.IsActive,
         };
 
         await _uow.PayrollGroups.AddAsync(group, ct);
-        await _uow.SaveChangesAsync(ct);
 
-        if (request.EmployeeIds is { Count: > 0 })
+        var assignedIds = request.EmployeeIds?.Distinct().ToList() ?? new List<Guid>();
+        if (assignedIds.Count > 0)
         {
-            await AssignEmployeesToGroupAsync(group.Id, request.EmployeeIds, ct);
+            var targets = await _uow.Employees.ToListAsync(
+                _uow.Employees.Query().Where(e => assignedIds.Contains(e.Id)),
+                ct);
+            foreach (var emp in targets)
+            {
+                emp.PayrollGroupId = group.Id;
+                _uow.Employees.Update(emp);
+            }
+            assignedIds = targets.Select(t => t.Id).ToList();
         }
 
-        var ids = (await _uow.Employees.ToListAsync(_uow.Employees.Query().Where(e => e.PayrollGroupId == group.Id), ct))
-            .Select(e => e.Id)
-            .ToList();
-        return new PayrollGroupDto(group.Id, group.Name, group.PayFrequency, group.Description, group.IsActive, ids.Count, ids);
+        await _uow.SaveChangesAsync(ct);
+
+        return new PayrollGroupDto(
+            group.Id, group.Name, group.Code, group.Description,
+            group.DefaultBasicSalary, group.PayFrequency, group.IsActive,
+            assignedIds.Count, group.DeductionPercent, assignedIds);
     }
 
     public async Task<PayrollGroupDto> UpdateGroupAsync(Guid id, SavePayrollGroupRequest request, CancellationToken ct = default)
     {
         var group = await _uow.PayrollGroups.GetByIdAsync(id, ct)
-                    ?? throw NotFoundException.For("Payroll group", id);
+                    ?? throw NotFoundException.For("PayrollGroup", id);
 
-        group.Name = request.Name.Trim();
-        group.PayFrequency = string.IsNullOrWhiteSpace(request.PayFrequency) ? "Monthly" : request.PayFrequency.Trim();
+        var name = request.Name.Trim();
+        var code = request.Code.Trim().ToUpperInvariant();
+        if (string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(code))
+        {
+            throw new ValidationException("Payroll group name and code are required.");
+        }
+        if (request.DeductionPercent < 0m || request.DeductionPercent > 100m)
+        {
+            throw new ValidationException("Deduction percentage must be between 0 and 100.");
+        }
+
+        var duplicate = await _uow.PayrollGroups.AnyAsync(
+            _uow.PayrollGroups.Query().Where(g => g.Id != id && (g.Code.ToUpper() == code || g.Name.ToLower() == name.ToLower())),
+            ct);
+        if (duplicate)
+        {
+            throw new ConflictException($"A payroll group with name '{name}' or code '{code}' already exists.");
+        }
+
+        group.Name = name;
+        group.Code = code;
         group.Description = string.IsNullOrWhiteSpace(request.Description) ? null : request.Description.Trim();
+        group.DeductionPercent = Math.Round(request.DeductionPercent, 2);
+        group.DefaultBasicSalary = request.DefaultBasicSalary;
+        group.PayFrequency = string.IsNullOrWhiteSpace(request.PayFrequency) ? "Monthly" : request.PayFrequency.Trim();
         group.IsActive = request.IsActive;
 
         _uow.PayrollGroups.Update(group);
-        await _uow.SaveChangesAsync(ct);
 
         if (request.EmployeeIds is not null)
         {
-            await AssignEmployeesToGroupAsync(group.Id, request.EmployeeIds, ct);
+            var targetSet = request.EmployeeIds.ToHashSet();
+            var affected = await _uow.Employees.ToListAsync(
+                _uow.Employees.Query().Where(e => e.PayrollGroupId == id || targetSet.Contains(e.Id)),
+                ct);
+            foreach (var emp in affected)
+            {
+                if (targetSet.Contains(emp.Id)) emp.PayrollGroupId = id;
+                else if (emp.PayrollGroupId == id) emp.PayrollGroupId = null;
+                _uow.Employees.Update(emp);
+            }
         }
 
-        var ids = (await _uow.Employees.ToListAsync(_uow.Employees.Query().Where(e => e.PayrollGroupId == group.Id), ct))
-            .Select(e => e.Id)
-            .ToList();
-        return new PayrollGroupDto(group.Id, group.Name, group.PayFrequency, group.Description, group.IsActive, ids.Count, ids);
+        await _uow.SaveChangesAsync(ct);
+
+        var empIds = await _uow.Employees.ToListAsync(
+            _uow.Employees.Query().Where(e => e.PayrollGroupId == id).Select(e => e.Id),
+            ct);
+
+        return new PayrollGroupDto(
+            group.Id, group.Name, group.Code, group.Description,
+            group.DefaultBasicSalary, group.PayFrequency, group.IsActive,
+            empIds.Count, group.DeductionPercent, empIds);
     }
 
     public async Task DeleteGroupAsync(Guid id, CancellationToken ct = default)
     {
         var group = await _uow.PayrollGroups.GetByIdAsync(id, ct)
-                    ?? throw NotFoundException.For("Payroll group", id);
+                    ?? throw NotFoundException.For("PayrollGroup", id);
 
-        var members = await _uow.Employees.ToListAsync(
-            _uow.Employees.Query().Where(e => e.PayrollGroupId == id), ct);
-        foreach (var emp in members)
+        var assigned = await _uow.Employees.ToListAsync(
+            _uow.Employees.Query().Where(e => e.PayrollGroupId == id),
+            ct);
+        foreach (var emp in assigned)
         {
             emp.PayrollGroupId = null;
             _uow.Employees.Update(emp);
         }
 
         _uow.PayrollGroups.Remove(group);
-        await _uow.SaveChangesAsync(ct);
-    }
-
-    private async Task AssignEmployeesToGroupAsync(Guid groupId, IReadOnlyList<Guid> employeeIds, CancellationToken ct)
-    {
-        var targetSet = employeeIds.ToHashSet();
-        var affected = await _uow.Employees.ToListAsync(
-            _uow.Employees.Query().Where(e => e.PayrollGroupId == groupId || targetSet.Contains(e.Id)), ct);
-
-        foreach (var emp in affected)
-        {
-            var nextGroupId = targetSet.Contains(emp.Id) ? (Guid?)groupId : null;
-            if (emp.PayrollGroupId != nextGroupId)
-            {
-                emp.PayrollGroupId = nextGroupId;
-                _uow.Employees.Update(emp);
-            }
-        }
         await _uow.SaveChangesAsync(ct);
     }
 }
