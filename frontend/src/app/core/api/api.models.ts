@@ -640,6 +640,8 @@ export interface MusterReportRow {
   weekend: number;
   holiday: number;
   totalHours: number;
+  payableDays?: number;
+  dailyStatuses?: string[] | null;
 }
 
 export interface PayrollGroup {

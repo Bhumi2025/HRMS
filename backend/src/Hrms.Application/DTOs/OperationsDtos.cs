@@ -119,6 +119,20 @@ public sealed record PayrollReportRowDto(
     decimal Net,
     string Status);
 
+public sealed record PayrollDetailReportRowDto(
+    Guid EmployeeId,
+    string EmployeeCode,
+    string EmployeeName,
+    string Department,
+    int Month,
+    int Year,
+    decimal BasicSalary,
+    decimal Allowances,
+    decimal GrossPay,
+    decimal Deductions,
+    decimal NetPay,
+    string Status);
+
 public sealed record AttendanceReportRowDto(
     string Employee,
     string Department,
@@ -166,7 +180,9 @@ public sealed record MusterReportRowDto(
     int Leave,
     int Weekend,
     int Holiday,
-    decimal TotalHours);
+    decimal TotalHours,
+    decimal PayableDays = 0m,
+    IReadOnlyList<string>? DailyStatuses = null);
 
 public sealed record OvertimeReportRowDto(
     string Employee,

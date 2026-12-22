@@ -23,6 +23,16 @@ public sealed class ReportsController : ControllerBase
     public async Task<ActionResult<IReadOnlyList<PayrollReportRowDto>>> Payroll(CancellationToken ct) =>
         Ok(await _reports.PayrollAsync(ct));
 
+    [HttpGet("payroll-detail")]
+    [ProducesResponseType(typeof(IReadOnlyList<PayrollDetailReportRowDto>), StatusCodes.Status200OK)]
+    public async Task<ActionResult<IReadOnlyList<PayrollDetailReportRowDto>>> PayrollDetail(
+        [FromQuery] int? month,
+        [FromQuery] int? year,
+        [FromQuery] Guid? departmentId,
+        [FromQuery] Guid? employeeId,
+        CancellationToken ct) =>
+        Ok(await _reports.PayrollDetailAsync(month, year, departmentId, employeeId, ct));
+
     [HttpGet("attendance")]
     [ProducesResponseType(typeof(IReadOnlyList<AttendanceReportRowDto>), StatusCodes.Status200OK)]
     public async Task<ActionResult<IReadOnlyList<AttendanceReportRowDto>>> Attendance(
@@ -59,6 +69,7 @@ public sealed class ReportsController : ControllerBase
         [FromQuery] int? year,
         [FromQuery] int? month,
         [FromQuery] Guid? employeeId,
+        [FromQuery] Guid? departmentId,
         CancellationToken ct) =>
-        Ok(await _reports.MusterSummaryAsync(year, month, employeeId, ct));
+        Ok(await _reports.MusterSummaryAsync(year, month, employeeId, departmentId, ct));
 }

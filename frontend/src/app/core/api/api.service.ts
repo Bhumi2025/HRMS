@@ -808,6 +808,10 @@ export class ApiService {
     return this.http.get<PayrollReportRow[]>(this.url('/reports/payroll'));
   }
 
+  reportsPayrollDetail(month?: number, year?: number, departmentId?: string, employeeId?: string): Observable<any[]> {
+    return this.http.get<any[]>(this.url('/reports/payroll-detail'), { params: toParams({ month, year, departmentId, employeeId }) });
+  }
+
   reportsAttendance(year?: number, month?: number, employeeId?: string): Observable<AttendanceReportRow[]> {
     return this.http.get<AttendanceReportRow[]>(this.url('/reports/attendance'), { params: toParams({ year, month, employeeId }) });
   }
@@ -820,8 +824,8 @@ export class ApiService {
     return this.http.get<DailyPunchReportRow[]>(this.url('/reports/daily-punches'), { params: toParams({ date, employeeId }) });
   }
 
-  reportsMuster(year?: number, month?: number, employeeId?: string): Observable<MusterReportRow[]> {
-    return this.http.get<MusterReportRow[]>(this.url('/reports/muster'), { params: toParams({ year, month, employeeId }) });
+  reportsMuster(year?: number, month?: number, employeeId?: string, departmentId?: string): Observable<MusterReportRow[]> {
+    return this.http.get<MusterReportRow[]>(this.url('/reports/muster'), { params: toParams({ year, month, employeeId, departmentId }) });
   }
 
   reportsOvertime(): Observable<OvertimeReportRow[]> {

@@ -114,6 +114,49 @@ public sealed class ReportService : IReportService
             r.Status.ToString())).ToList();
     }
 
+    public async Task<IReadOnlyList<PayrollDetailReportRowDto>> PayrollDetailAsync(
+        int? month = null,
+        int? year = null,
+        Guid? departmentId = null,
+        Guid? employeeId = null,
+        CancellationToken ct = default)
+    {
+        var employees = (await _uow.Employees.ListWithDepartmentAsync(ct))
+            .Where(e => !departmentId.HasValue || e.DepartmentId == departmentId.Value)
+            .Where(e => !employeeId.HasValue || e.Id == employeeId.Value)
+            .ToDictionary(e => e.Id);
+
+        var query = _uow.Payslips.Query();
+        if (month.HasValue) query = query.Where(p => p.Month == month.Value);
+        if (year.HasValue) query = query.Where(p => p.Year == year.Value);
+        if (employeeId.HasValue) query = query.Where(p => p.EmployeeId == employeeId.Value);
+
+        var payslips = await _uow.Payslips.ToListAsync(
+            query.OrderByDescending(p => p.Year).ThenByDescending(p => p.Month),
+            ct);
+
+        var results = new List<PayrollDetailReportRowDto>();
+        foreach (var p in payslips)
+        {
+            if (!employees.TryGetValue(p.EmployeeId, out var emp)) continue;
+            var gross = p.BasicSalary + p.Allowances;
+            results.Add(new PayrollDetailReportRowDto(
+                emp.Id,
+                emp.EmployeeCode,
+                $"{emp.FirstName} {emp.LastName}".Trim(),
+                emp.Department?.Name ?? "—",
+                p.Month,
+                p.Year,
+                p.BasicSalary,
+                p.Allowances,
+                gross,
+                p.Deductions,
+                p.NetPay,
+                p.Status.ToString()));
+        }
+        return results;
+    }
+
     public async Task<IReadOnlyList<AttendanceReportRowDto>> AttendanceAsync(
         int? year,
         int? month,
@@ -341,6 +384,7 @@ public sealed class ReportService : IReportService
         int? year,
         int? month,
         Guid? employeeId = null,
+        Guid? departmentId = null,
         CancellationToken ct = default)
     {
         var now = DateTime.UtcNow;
@@ -353,12 +397,13 @@ public sealed class ReportService : IReportService
         var settings = await _uow.CompanySettings.FirstOrDefaultAsync(
             _uow.CompanySettings.Query().OrderBy(c => c.CreatedAtUtc), ct);
         var workingDaysPerWeek = settings?.WorkingDaysPerWeek ?? 5.0m;
-        var tz = AttendanceService.ResolveTimeZone(!string.IsNullOrWhiteSpace(settings?.TimeZone) ? settings.TimeZone : "UTC");
+        var tz = AttendanceService.ResolveTimeZone(!string.IsNullOrWhiteSpace(settings?.TimeZone) ? settings.TimeZone : "Asia/Kolkata");
         var localToday = DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, tz));
 
         var employees = (await _uow.Employees.ListWithDepartmentAsync(ct))
-            .Where(e => e.Status != EmploymentStatus.Terminated && e.Status != EmploymentStatus.Resigned)
+            .Where(e => e.Status != EmploymentStatus.Terminated && e.Status != EmploymentStatus.Resigned && e.Status != EmploymentStatus.Left)
             .Where(e => !employeeId.HasValue || e.Id == employeeId.Value)
+            .Where(e => !departmentId.HasValue || e.DepartmentId == departmentId.Value)
             .OrderBy(e => e.EmployeeCode)
             .ToList();
 
@@ -377,19 +422,24 @@ public sealed class ReportService : IReportService
         var holidayList = await _uow.Holidays.ToListAsync(
                 _uow.Holidays.Query().Where(h => h.Date <= last && (h.EndDate ?? h.Date) >= first),
                 ct);
-        var holidayDates = OrganizationService.ExpandHolidayDates(holidayList, first, last);
 
         return employees.Select(emp =>
         {
             records.TryGetValue(emp.Id, out var empRecs);
             leaves.TryGetValue(emp.Id, out var empLeaves);
+            var empHolidayDates = OrganizationService.ExpandHolidayDates(
+                holidayList.Where(h => OrganizationService.HolidayAppliesToEmployee(h, emp)),
+                first,
+                last);
 
             int present = 0, late = 0, halfDay = 0, absent = 0, leave = 0, weekend = 0, holiday = 0;
             decimal totalHours = 0m;
+            var dailyStatuses = new List<string>(daysInMonth);
 
             for (var d = 1; d <= daysInMonth; d++)
             {
                 var date = first.AddDays(d - 1);
+                string code = "-";
                 if (empRecs != null && empRecs.TryGetValue(date, out var rec))
                 {
                     totalHours += rec.WorkHours;
@@ -399,44 +449,58 @@ public sealed class ReportService : IReportService
                         case AttendanceStatus.Remote:
                         case AttendanceStatus.LeftEarly:
                             present++;
+                            code = "P";
                             break;
                         case AttendanceStatus.Late:
                             late++;
+                            code = "L";
                             break;
                         case AttendanceStatus.HalfDay:
                             halfDay++;
+                            code = "HD";
                             break;
                         case AttendanceStatus.OnLeave:
                             leave++;
+                            code = "LV";
                             break;
                         case AttendanceStatus.Holiday:
                             holiday++;
+                            code = "H";
                             break;
                         case AttendanceStatus.Weekend:
                             weekend++;
+                            code = "WO";
                             break;
                         default:
                             absent++;
+                            code = "A";
                             break;
                     }
                 }
                 else if (empLeaves != null && empLeaves.Any(l => l.FromDate <= date && l.ToDate >= date))
                 {
                     leave++;
+                    code = "LV";
                 }
-                else if (holidayDates.Contains(date))
+                else if (empHolidayDates.Contains(date))
                 {
                     holiday++;
+                    code = "H";
                 }
                 else if (AttendanceService.IsEmployeeWeekOff(emp, date, workingDaysPerWeek))
                 {
                     weekend++;
+                    code = "WO";
                 }
                 else if (date < localToday)
                 {
                     absent++;
+                    code = "A";
                 }
+                dailyStatuses.Add(code);
             }
+
+            var payableDays = present + late + (halfDay * 0.5m) + leave + holiday + weekend;
 
             return new MusterReportRowDto(
                 $"{emp.FirstName} {emp.LastName}".Trim(),
@@ -449,7 +513,9 @@ public sealed class ReportService : IReportService
                 leave,
                 weekend,
                 holiday,
-                Math.Round(totalHours, 2));
+                Math.Round(totalHours, 2),
+                payableDays,
+                dailyStatuses);
         }).ToList();
     }
 }

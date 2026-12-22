@@ -1,6 +1,7 @@
 import { CommonModule } from '@angular/common';
 import { Component, OnInit, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
+import { jsPDF } from 'jspdf';
 import { ApiService } from '../../core/api/api.service';
 import { DailyPunchReportRow, MusterReportRow } from '../../core/api/api.models';
 import { IconDirective } from '../../core/icons/icon.directive';
@@ -62,9 +63,15 @@ interface OtReport {
         <div class="page-title">Reports</div>
         <div class="page-subtitle">Analytics, Muster, Working Hours, Daily Punch &amp; Leave Taken Exports</div>
       </div>
-      <div style="display: flex; gap: 8px;">
+      <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+        <button class="btn btn-outline btn-sm" (click)="exportActiveCsv()" title="Export active report to CSV">
+          <span [appIcon]="'download'"></span> CSV
+        </button>
         <button class="btn btn-outline btn-sm" (click)="exportActiveTab()" [title]="'Export ' + activeTabLabel() + ' to Excel'">
-          <span [appIcon]="'download'"></span> Export {{ activeTabLabel() }}
+          <span [appIcon]="'download'"></span> Excel
+        </button>
+        <button class="btn btn-outline btn-sm" (click)="exportActivePdf()" title="Export active report to PDF">
+          <span [appIcon]="'download'"></span> PDF
         </button>
         <button class="btn btn-primary btn-sm" (click)="exportAllToExcel()" title="Export all report sheets to an Excel workbook">
           <span [appIcon]="'download'"></span> Export All
@@ -82,6 +89,58 @@ interface OtReport {
       </div>
 
       @if (tab() === 'payroll') {
+        <div class="card">
+          <div class="card-header" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
+            <div class="card-title">Payroll Report (Employee Breakdown)</div>
+            <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+              <app-select [options]="monthAllOptions" [value]="payMonth()" (valueChange)="payMonth.set($event); loadPayrollDetailReport()" width="130px" />
+              <app-select [options]="yearOptions()" [value]="year()" (valueChange)="year.set($event); payrollPage.set(1); loadPayrollDetailReport()" width="120px" />
+              <app-select [options]="departmentFilterOptions()" [value]="payDeptId()" (valueChange)="payDeptId.set($event); loadPayrollDetailReport()" width="170px" />
+              <app-select [options]="employeeFilterOptions()" [value]="payEmpId()" (valueChange)="payEmpId.set($event); loadPayrollDetailReport()" width="190px" />
+            </div>
+          </div>
+          <div class="mobile-scroll-hint">
+            <span [appIcon]="'chevron-right'"></span> Swipe horizontally to view full report
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Employee</th>
+                  <th>Department</th>
+                  <th>Period</th>
+                  <th>Gross Pay</th>
+                  <th>Deductions</th>
+                  <th>Net Pay</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                @for (r of paginatedPayrollDetailRows(); track r.employeeId + '_' + r.month + '_' + r.year) {
+                  <tr>
+                    <td style="font-weight: 600;">{{ r.employeeName }} <span style="font-size: 11px; color: var(--muted);">({{ r.employeeCode }})</span></td>
+                    <td><span class="badge badge-info">{{ r.department }}</span></td>
+                    <td>{{ r.month }}/{{ r.year }}</td>
+                    <td>{{ money(r.grossPay) }}</td>
+                    <td style="color: var(--danger);">{{ money(r.deductions) }}</td>
+                    <td style="font-weight: 700; color: var(--success);">{{ money(r.netPay) }}</td>
+                    <td><span class="badge badge-success">{{ r.status }}</span></td>
+                  </tr>
+                } @empty {
+                  <tr>
+                    <td colspan="7" style="text-align: center; padding: 24px; color: var(--muted);">
+                      No employee payroll records found for the selected filters.
+                    </td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+          <app-table-pagination [total]="payrollDetailRows().length" [page]="payrollPage()" (pageChange)="payrollPage.set($event)" />
+        </div>
+      }
+
+      @if (false && tab() === 'payroll') {
         <div class="card">
           <div class="card-header">
             <div class="card-title">Payroll Summary Report</div>
@@ -245,6 +304,7 @@ interface OtReport {
             <div style="display: flex; gap: 8px; flex-wrap: wrap;">
               <app-select [options]="monthOptions" [value]="attMonth()" (valueChange)="attMonth.set($event); loadMusterReport()" width="140px" />
               <app-select [options]="yearNumOptions()" [value]="attYear()" (valueChange)="attYear.set($event); loadMusterReport()" width="110px" />
+              <app-select [options]="departmentFilterOptions()" [value]="attDepartmentId()" (valueChange)="attDepartmentId.set($event); loadMusterReport()" width="170px" />
               <app-select [options]="employeeFilterOptions()" [value]="attEmployeeId()" (valueChange)="attEmployeeId.set($event); loadMusterReport()" width="200px" />
             </div>
           </div>
@@ -261,6 +321,7 @@ interface OtReport {
                   <th>Leave</th>
                   <th>Week Off</th>
                   <th>Holiday</th>
+                  <th>Payable Days</th>
                   <th>Total Hours</th>
                 </tr>
               </thead>
@@ -279,11 +340,12 @@ interface OtReport {
                     <td style="color: #7c3aed; font-weight: 600">{{ r.leave }}</td>
                     <td>{{ r.weekend }}</td>
                     <td>{{ r.holiday }}</td>
+                    <td style="font-weight: 700; color: var(--text)">{{ r.payableDays ?? 0 }}</td>
                     <td style="font-weight: 700; color: var(--p)">{{ r.totalHours.toFixed(1) }}h</td>
                   </tr>
                 } @empty {
                   <tr>
-                    <td colspan="10" style="text-align: center; padding: 24px; color: var(--muted);">
+                    <td colspan="11" style="text-align: center; padding: 24px; color: var(--muted);">
                       No muster summary records found for this month.
                     </td>
                   </tr>
@@ -540,6 +602,20 @@ export class ReportsComponent implements OnInit {
     return !y || y === 'all' ? 'All Time' : y;
   });
 
+  protected readonly departmentFilterOptions = signal<SelectOption[]>([{ v: '', l: 'All Departments' }]);
+  protected readonly payMonth = signal<string>('');
+  protected readonly payDeptId = signal<string>('');
+  protected readonly payEmpId = signal<string>('');
+  protected readonly attDepartmentId = signal<string>('');
+  protected readonly payrollDetailRows = signal<any[]>([]);
+  protected readonly paginatedPayrollDetailRows = computed(() => paginateSlice(this.payrollDetailRows(), this.payrollPage()));
+  protected readonly monthAllOptions: SelectOption[] = [
+    { v: '', l: 'All Months' },
+    { v: '1', l: 'January' }, { v: '2', l: 'February' }, { v: '3', l: 'March' },
+    { v: '4', l: 'April' }, { v: '5', l: 'May' }, { v: '6', l: 'June' },
+    { v: '7', l: 'July' }, { v: '8', l: 'August' }, { v: '9', l: 'September' },
+    { v: '10', l: 'October' }, { v: '11', l: 'November' }, { v: '12', l: 'December' },
+  ];
   protected readonly attendRows = signal<AttendReport[]>([]);
   protected readonly dailyPunchRows = signal<DailyPunchReportRow[]>([]);
   protected readonly musterRows = signal<MusterReportRow[]>([]);
@@ -604,6 +680,17 @@ export class ReportsComponent implements OnInit {
       error: () => { },
     });
 
+    this.api.departments().subscribe({
+      next: (depts) => {
+        this.departmentFilterOptions.set([
+          { v: '', l: 'All Departments' },
+          ...(depts || []).map((d) => ({ v: d.id, l: d.name })),
+        ]);
+      },
+      error: () => { },
+    });
+
+    this.loadPayrollDetailReport();
     this.loadAttendanceReport();
     this.loadDailyPunchReport();
     this.loadMusterReport();
@@ -656,12 +743,25 @@ export class ReportsComponent implements OnInit {
     });
   }
 
+  protected loadPayrollDetailReport(): void {
+    this.payrollPage.set(1);
+    const m = this.payMonth() ? Number(this.payMonth()) : undefined;
+    const y = this.year() && this.year() !== 'all' ? Number(this.year()) : undefined;
+    const d = this.payDeptId() || undefined;
+    const e = this.payEmpId() || undefined;
+    this.api.reportsPayrollDetail(m, y, d, e).subscribe({
+      next: (rows) => this.payrollDetailRows.set(rows || []),
+      error: () => { },
+    });
+  }
+
   protected loadMusterReport(): void {
     this.musterPage.set(1);
     const y = Number(this.attYear()) || undefined;
     const m = Number(this.attMonth()) || undefined;
     const empId = this.attEmployeeId() || undefined;
-    this.api.reportsMuster(y, m, empId).subscribe({
+    const deptId = this.attDepartmentId() || undefined;
+    this.api.reportsMuster(y, m, empId, deptId).subscribe({
       next: (rows) => this.musterRows.set(rows || []),
       error: () => { },
     });
@@ -689,6 +789,70 @@ export class ReportsComponent implements OnInit {
         ),
       error: () => { },
     });
+  }
+
+  private getActiveExportDataset(): { title: string; headers: string[]; rows: (string | number)[][] } | null {
+    const current = this.tab();
+    if (current === 'payroll') {
+      const rows = this.payrollDetailRows();
+      if (rows.length === 0) return null;
+      return {
+        title: 'Payroll Report',
+        headers: ['Code', 'Employee', 'Department', 'Month/Year', 'Gross Pay', 'Deductions', 'Net Pay', 'Status'],
+        rows: rows.map((r) => [r.employeeCode, r.employeeName, r.department, `${r.month}/${r.year}`, r.grossPay, r.deductions, r.netPay, r.status]),
+      };
+    }
+    if (current === 'muster') {
+      const rows = this.musterRows();
+      if (rows.length === 0) return null;
+      return {
+        title: 'Muster Report',
+        headers: ['Code', 'Employee', 'Department', 'Present', 'Late', 'Half Day', 'Absent', 'Leave', 'Week Off', 'Holiday', 'Payable Days', 'Total Hours'],
+        rows: rows.map((r) => [r.employeeCode, r.employeeName, r.department, r.present, r.late, r.halfDay, r.absent, r.leave, r.weekend, r.holiday, r.payableDays ?? 0, r.totalHours]),
+      };
+    }
+    return null;
+  }
+
+  protected exportActiveCsv(): void {
+    const ds = this.getActiveExportDataset();
+    if (!ds) {
+      this.exportActiveTab();
+      return;
+    }
+    const esc = (v: string | number) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const csv = [ds.headers.map(esc).join(','), ...ds.rows.map((r) => r.map(esc).join(','))].join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `HRMS_${ds.title.replace(/\s+/g, '_')}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
+  protected exportActivePdf(): void {
+    const ds = this.getActiveExportDataset();
+    if (!ds) {
+      this.toast.show('No records available to export as PDF for this tab.', 'warning');
+      return;
+    }
+    const doc = new jsPDF({ orientation: 'landscape' });
+    doc.setFontSize(14);
+    doc.text(`HRMS - ${ds.title}`, 14, 16);
+    doc.setFontSize(9);
+    let y = 26;
+    doc.text(ds.headers.join(' | '), 14, y);
+    y += 6;
+    for (const row of ds.rows.slice(0, 35)) {
+      doc.text(row.join(' | ').slice(0, 140), 14, y);
+      y += 6;
+      if (y > 190) {
+        doc.addPage();
+        y = 16;
+      }
+    }
+    doc.save(`HRMS_${ds.title.replace(/\s+/g, '_')}.pdf`);
   }
 
   protected exportActiveTab(): void {
