@@ -117,10 +117,11 @@ public sealed class AttendancePunchTests
             dailyHours: 8);
 
         var currentUser = new FakeCurrentUser { UserId = userId, EmployeeId = empId };
-        var service = new AttendanceService(uow, currentUser);
+        // Fixed clock: 02:00 UTC on 2026-12-22 (4 hours after 22:00 on 2026-12-21)
+        var fixedClock = new FixedTimeProvider(new DateTimeOffset(2026, 12, 22, 2, 0, 0, TimeSpan.Zero));
+        var service = new AttendanceService(uow, currentUser, timeProvider: fixedClock);
 
-        var yesterdayDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(-1));
-        var punchInTime = DateTime.UtcNow.AddDays(-1).Date.AddHours(22); // 22:00 yesterday
+        var punchInTime = new DateTime(2026, 12, 21, 22, 0, 0, DateTimeKind.Utc); // 22:00 yesterday
 
         // Employee clocked in at 22:00 yesterday
         db.EmployeePunches.Add(new EmployeePunch
@@ -947,7 +948,8 @@ public sealed class AttendancePunchTests
         await db.SaveChangesAsync();
 
         var currentUser = new FakeCurrentUser { UserId = userId, EmployeeId = empId };
-        var service = new AttendanceService(uow, currentUser);
+        var fixedClock = new FixedTimeProvider(new DateTimeOffset(2026, 12, 22, 9, 5, 0, TimeSpan.Zero));
+        var service = new AttendanceService(uow, currentUser, timeProvider: fixedClock);
 
         // 1st scan: Clock In
         var req1 = new CentralizedPunchRequest(
