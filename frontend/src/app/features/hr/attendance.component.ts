@@ -99,7 +99,7 @@ interface MusterDay {
   template: `
     <!-- Top Action Header -->
     @if (tab() !== 'muster') {
-      <div class="flex justify-end items-center" style="margin-bottom: 20px; flex-wrap: wrap; gap: 12px;">
+      <div class="flex justify-end items-center" style="margin-bottom: 14px; flex-wrap: wrap; gap: 10px;">
         <div class="flex gap-2" style="flex-wrap: wrap;">
           <button class="btn btn-outline btn-sm" style="display: flex; align-items: center; gap: 6px;" (click)="exportCsv()">
             <span [appIcon]="'download'"></span> Export CSV
@@ -122,7 +122,7 @@ interface MusterDay {
 
     <!-- Daily KPIs (when on daily or reg tab) -->
     @if (tab() !== 'muster') {
-      <div class="grid-4 attendance-kpis-grid" style="margin-bottom: 20px;">
+      <div class="grid-4 attendance-kpis-grid" style="margin-bottom: 14px; gap: 14px;">
         @for (k of kpis(); track k.l) {
           <div class="kpi-card">
             <div class="kpi-icon" [style.background]="k.c + '18'" [style.color]="k.c">
@@ -136,7 +136,7 @@ interface MusterDay {
     }
 
     <!-- Main Navigation Tabs -->
-    <div class="tabs-nav-bar" style="display: flex; gap: 8px; border-bottom: 1px solid var(--border); margin-bottom: 20px; flex-wrap: wrap;">
+    <div class="tabs-nav-bar" style="display: flex; gap: 10px; border-bottom: 1px solid var(--border); margin-bottom: 16px; flex-wrap: wrap;">
       <button
         class="tab-btn"
         [class.active]="tab() === 'daily'"
@@ -192,9 +192,6 @@ interface MusterDay {
           <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
             <!-- Instant Search Input with Icon and Clear Button -->
             <div style="position: relative; display: flex; align-items: center;">
-              <!-- Dummy hidden inputs to prevent browser autofill/credential managers -->
-              <input type="text" style="display: none;" aria-hidden="true" tabindex="-1" autocomplete="off" />
-              <input type="password" style="display: none;" aria-hidden="true" tabindex="-1" autocomplete="off" />
               <span style="position: absolute; left: 10px; color: var(--muted); pointer-events: none; display: flex;">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
               </span>
@@ -1213,6 +1210,15 @@ interface MusterDay {
         flex: 1;
         min-height: 0;
         overflow: hidden;
+      }
+
+      .daily-punch-widget .card-header {
+        padding: 14px 18px;
+      }
+      .daily-punch-table th,
+      .daily-punch-table td {
+        padding: 10px 14px;
+        vertical-align: middle;
       }
 
       /* ── Employee Live Tracking Summary Card in Quick Punch Modal ── */

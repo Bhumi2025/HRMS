@@ -16,7 +16,7 @@ Rules: fix one ID at a time. Check this list before reporting anything new. Mark
 | B08 | Company panel | Cannot add company logo | Ready for testing |
 | B09 | All forms | "Save password" popup opens when adding or updating details (including designation and department) | Ready for testing |
 | B10 | Navigation | Fix navigation (which screen?) — Blocked: Please specify which screen/menu item has broken navigation and the expected target route/behavior. | Blocked |
-| B11 | Attendance | Adjust spacing | Open |
+| B11 | Attendance | Adjust spacing | Ready for testing |
 
 ## Changes and new features (after urgent bugs)
 
