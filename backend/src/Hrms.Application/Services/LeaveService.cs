@@ -111,15 +111,16 @@ public sealed class LeaveService : ILeaveService
         }
 
         var employeeId = await ResolveEmployeeIdAsync(request.EmployeeId, ct);
-        _ = await _uow.Employees.GetByIdAsync(employeeId, ct)
-            ?? throw NotFoundException.For("Employee", employeeId);
+        var targetEmp = await _uow.Employees.GetWithDetailsAsync(employeeId, ct)
+                        ?? await _uow.Employees.GetByIdAsync(employeeId, ct)
+                        ?? throw NotFoundException.For("Employee", employeeId);
 
         var type = await _uow.LeaveTypes.GetByIdAsync(request.LeaveTypeId, ct)
                    ?? throw NotFoundException.For("Leave type", request.LeaveTypeId);
 
-        var overlappingHolidays = await _uow.Holidays.ToListAsync(
+        var overlappingHolidays = (await _uow.Holidays.ToListAsync(
             _uow.Holidays.Query().Where(h => h.Date <= request.ToDate && (h.EndDate ?? h.Date) >= request.FromDate),
-            ct);
+            ct)).Where(h => OrganizationService.HolidayAppliesToEmployee(h, targetEmp)).ToList();
         var holidayMap = OrganizationService.ExpandHolidayMap(overlappingHolidays, request.FromDate, request.ToDate);
 
         var totalRangeDays = request.ToDate.DayNumber - request.FromDate.DayNumber + 1;

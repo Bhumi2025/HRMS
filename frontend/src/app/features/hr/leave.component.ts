@@ -613,6 +613,122 @@ interface LeaveType {
         </div>
       </div>
     }
+
+    <!-- Company Holidays Section (moved from Company page) -->
+    <div class="card" style="margin-top: 16px; overflow: hidden; display: flex; flex-direction: column;">
+      <div class="card-header" style="overflow: visible; flex-shrink: 0;">
+        <div>
+          <div class="card-title">Company Holidays ({{ holidays().length }})</div>
+          <div style="font-size: 12px; color: var(--muted);">New holidays apply to all active employees by default unless filtered by department or location.</div>
+        </div>
+        @if (isAdmin() && perms.canCreate('Leave')) {
+          <button class="btn btn-primary btn-sm" (click)="openHolidayModal(null)">+ Add Holiday</button>
+        }
+      </div>
+      <div class="table-wrap" style="overflow-x: auto;">
+        <table>
+          <thead>
+            <tr>
+              <th>Holiday</th>
+              <th>Date</th>
+              <th>Applies To</th>
+              <th>Description</th>
+              @if (isAdmin()) {
+                <th>Actions</th>
+              }
+            </tr>
+          </thead>
+          <tbody>
+            @for (h of holidays(); track h.id) {
+              <tr>
+                <td style="font-weight: 600;">{{ h.name }}</td>
+                <td>{{ h.dayLabel }} ({{ h.date }})</td>
+                <td>
+                  @if (h.departmentName || h.location || h.branchName) {
+                    <span class="badge badge-info">
+                      {{ holidayScopeLabel(h) }}
+                    </span>
+                  } @else {
+                    <span class="badge badge-success">All Active Employees</span>
+                  }
+                </td>
+                <td style="font-size: 12.5px; color: var(--muted);">{{ h.description || '—' }}</td>
+                @if (isAdmin()) {
+                  <td>
+                    <div style="display: flex; gap: 4px;">
+                      @if (perms.canEdit('Leave')) {
+                        <button class="btn btn-ghost btn-sm" title="Edit" (click)="openHolidayModal(h)"><span [appIcon]="'edit'"></span></button>
+                      }
+                      @if (perms.canDelete('Leave')) {
+                        <button class="btn btn-ghost btn-sm text-danger" title="Delete" (click)="deleteHolidayItem(h)"><span [appIcon]="'trash'"></span></button>
+                      }
+                    </div>
+                  </td>
+                }
+              </tr>
+            } @empty {
+              <tr>
+                <td [attr.colspan]="isAdmin() ? 5 : 4" style="text-align: center; padding: 24px; color: var(--muted);">
+                  No holidays configured yet.
+                </td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    @if (showHolidayModal()) {
+      <div class="modal-overlay open" (click)="showHolidayModal.set(false)">
+        <div class="modal" style="max-width: 500px; width: 100%;" (click)="$event.stopPropagation()">
+          <div class="modal-header">
+            <div class="modal-title">{{ editingHolidayId() ? 'Edit Holiday' : 'Add Holiday' }}</div>
+            <button type="button" class="btn btn-ghost btn-sm" (click)="showHolidayModal.set(false)">✕</button>
+          </div>
+          <div class="modal-body">
+            <div class="form-group" style="margin-bottom: 12px;">
+              <label class="form-label">Holiday Name *</label>
+              <input class="form-control" type="text" [(ngModel)]="holidayForm.name" placeholder="e.g. Republic Day" />
+            </div>
+            <div class="grid-2" style="gap: 12px; margin-bottom: 12px;">
+              <div class="form-group">
+                <label class="form-label">Start Date *</label>
+                <input class="form-control" type="date" [(ngModel)]="holidayForm.date" />
+              </div>
+              <div class="form-group">
+                <label class="form-label">End Date (optional)</label>
+                <input class="form-control" type="date" [(ngModel)]="holidayForm.endDate" />
+              </div>
+            </div>
+            <div class="grid-2" style="gap: 12px; margin-bottom: 12px;">
+              <div class="form-group">
+                <label class="form-label">Department (optional)</label>
+                <select class="form-control" [(ngModel)]="holidayForm.departmentId">
+                  <option value="">All Departments</option>
+                  @for (d of holidayDeptOptions(); track d.v) {
+                    <option [value]="d.v">{{ d.l }}</option>
+                  }
+                </select>
+              </div>
+              <div class="form-group">
+                <label class="form-label">Location / City (optional)</label>
+                <input class="form-control" type="text" [(ngModel)]="holidayForm.location" placeholder="All Locations (e.g. Mumbai)" />
+              </div>
+            </div>
+            <div class="form-group">
+              <label class="form-label">Description</label>
+              <textarea class="form-control" rows="2" [(ngModel)]="holidayForm.description" placeholder="Optional holiday note..."></textarea>
+            </div>
+          </div>
+          <div class="modal-footer">
+            <button type="button" class="btn btn-outline" (click)="showHolidayModal.set(false)" [disabled]="savingHoliday()">Cancel</button>
+            <button type="button" class="btn btn-primary" (click)="saveHolidayItem()" [disabled]="savingHoliday()">
+              {{ savingHoliday() ? 'Saving...' : 'Save Holiday' }}
+            </button>
+          </div>
+        </div>
+      </div>
+    }
   `,
   styles: [
     `
@@ -773,6 +889,18 @@ export class LeaveComponent implements OnInit, AfterViewInit {
 
   protected readonly selectedApplyBalances = signal<LeaveBalance[]>([]);
   protected readonly holidays = signal<HolidayDto[]>([]);
+  protected readonly holidayDeptOptions = signal<SelectOption[]>([]);
+  protected readonly showHolidayModal = signal(false);
+  protected readonly savingHoliday = signal(false);
+  protected readonly editingHolidayId = signal<string | null>(null);
+  protected holidayForm = {
+    name: '',
+    date: new Date().toISOString().split('T')[0],
+    endDate: '',
+    departmentId: '',
+    location: '',
+    description: '',
+  };
 
   protected readonly typeForm = signal<LeaveType>({ id: '', name: '', days: 0, paid: true, color: '#2563eb', desc: '' });
   protected readonly viewTarget = signal<LeaveRequest | null>(null);
@@ -939,6 +1067,89 @@ export class LeaveComponent implements OnInit, AfterViewInit {
     this.api.holidays().subscribe({
       next: (list) => this.holidays.set(list || []),
       error: () => { },
+    });
+    if (this.holidayDeptOptions().length === 0) {
+      this.api.departments().subscribe({
+        next: (depts) => {
+          this.holidayDeptOptions.set((depts || []).filter((d: any) => d.isActive !== false).map((d) => ({ v: d.id, l: d.name })));
+        },
+        error: () => { },
+      });
+    }
+  }
+
+  protected holidayScopeLabel(h: HolidayDto): string {
+    const parts: string[] = [];
+    if (h.departmentName) parts.push(h.departmentName);
+    if (h.location || h.branchName) parts.push((h.location || h.branchName)!);
+    return parts.join(' · ');
+  }
+
+  protected openHolidayModal(existing: HolidayDto | null): void {
+    if (existing) {
+      this.editingHolidayId.set(existing.id);
+      this.holidayForm = {
+        name: existing.name,
+        date: existing.date,
+        endDate: existing.endDate || '',
+        departmentId: existing.departmentId || '',
+        location: existing.location || '',
+        description: existing.description || '',
+      };
+    } else {
+      this.editingHolidayId.set(null);
+      this.holidayForm = {
+        name: '',
+        date: new Date().toISOString().split('T')[0],
+        endDate: '',
+        departmentId: '',
+        location: '',
+        description: '',
+      };
+    }
+    this.showHolidayModal.set(true);
+  }
+
+  protected saveHolidayItem(): void {
+    const name = (this.holidayForm.name || '').trim();
+    if (!name || !this.holidayForm.date) {
+      this.toast.show('Holiday name and start date are required.', 'warning');
+      return;
+    }
+    const payload = {
+      name,
+      date: this.holidayForm.date,
+      endDate: this.holidayForm.endDate || null,
+      departmentId: this.holidayForm.departmentId || null,
+      location: (this.holidayForm.location || '').trim() || null,
+      description: (this.holidayForm.description || '').trim() || null,
+    };
+    this.savingHoliday.set(true);
+    const id = this.editingHolidayId();
+    const req$ = id ? this.api.updateHoliday(id, payload) : this.api.createHoliday(payload);
+    req$.subscribe({
+      next: () => {
+        this.savingHoliday.set(false);
+        this.showHolidayModal.set(false);
+        this.toast.show(id ? 'Holiday updated.' : 'Holiday created and assigned.', 'success');
+        this.loadHolidays();
+      },
+      error: (err) => {
+        this.savingHoliday.set(false);
+        this.toast.show(err?.error?.detail || err?.error?.title || 'Failed to save holiday.', 'danger');
+      },
+    });
+  }
+
+  protected deleteHolidayItem(h: HolidayDto): void {
+    this.api.deleteHoliday(h.id).subscribe({
+      next: () => {
+        this.toast.show(`Deleted holiday "${h.name}".`, 'success');
+        this.loadHolidays();
+      },
+      error: (err) => {
+        this.toast.show(err?.error?.detail || 'Failed to delete holiday.', 'danger');
+      },
     });
   }
 

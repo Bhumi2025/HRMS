@@ -750,6 +750,11 @@ export interface HolidayDto {
   templateName?: string | null;
   description?: string | null;
   icon?: string | null;
+  departmentId?: string | null;
+  departmentName?: string | null;
+  branchId?: string | null;
+  branchName?: string | null;
+  location?: string | null;
 }
 
 export interface HolidayTemplateDto {

@@ -26,7 +26,7 @@ import { NoAutofillDirective } from '../../shared/no-autofill.directive';
 import { DateRangePickerComponent, DateRangeValue } from '../../shared/date-range-picker.component';
 import { SelectComponent, SelectOption } from '../../shared/select.component';
 
-export type CompanyTab = 'directory' | 'profile' | 'departments' | 'designations' | 'holiday';
+export type CompanyTab = 'directory' | 'profile' | 'departments' | 'designations';
 
 export interface CompanyRow {
   id: string;
@@ -376,7 +376,7 @@ function emptyTenantForm(): CreateCompanyRequest {
                 </div>
               } @else {
                 <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
-                  @if (activeTab() === 'holiday') {
+                  @if (false) {
                     <div style="position: relative; display: flex; align-items: center;">
                       <span style="position: absolute; left: 10px; color: var(--muted); display: inline-flex; pointer-events: none;">
                         <span [appIcon]="'search'" style="font-size: 13px;"></span>
@@ -818,7 +818,7 @@ function emptyTenantForm(): CreateCompanyRequest {
         }
 
         <!-- TAB 4: HOLIDAY -->
-        @if (activeTab() === 'holiday') {
+        @if (false) {
           <!-- Month-Wise Carousel + Upcoming / Past Legend -->
           <div style="padding: 12px 16px; border-bottom: 1px solid var(--border); background: var(--surface-2); display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;">
             <div style="display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; flex-wrap: wrap;">
@@ -939,7 +939,7 @@ function emptyTenantForm(): CreateCompanyRequest {
         }
 
         <!-- Table Footer / Pagination (Tabs 2, 3, 4 only) -->
-        @if (activeTab() === 'departments' || activeTab() === 'designations' || activeTab() === 'holiday') {
+        @if (activeTab() === 'departments' || activeTab() === 'designations') {
           <app-table-pagination [total]="currentTotalCount()" [page]="currentPage()" (pageChange)="currentPage.set($event)" />
         }
           </div>
@@ -1906,7 +1906,6 @@ export class CompanyComponent implements OnInit, OnDestroy, CanComponentDeactiva
       { id: 'profile' as CompanyTab, label: 'Company Profile' },
       { id: 'departments' as CompanyTab, label: 'Departments' },
       { id: 'designations' as CompanyTab, label: 'Designations' },
-      { id: 'holiday' as CompanyTab, label: 'Holiday' },
     ];
   });
 
@@ -2294,7 +2293,6 @@ export class CompanyComponent implements OnInit, OnDestroy, CanComponentDeactiva
       case 'profile': return 'Company Profile & Branding';
       case 'departments': return 'Departments';
       case 'designations': return 'Designations';
-      case 'holiday': return 'Holiday';
     }
   }
 
@@ -2302,7 +2300,6 @@ export class CompanyComponent implements OnInit, OnDestroy, CanComponentDeactiva
     switch (this.activeTab()) {
       case 'departments': return 'Add Department';
       case 'designations': return 'Add Designation';
-      case 'holiday': return 'Add Holiday';
       case 'directory': return 'New Company';
       default: return 'Add New';
     }
@@ -3023,7 +3020,6 @@ export class CompanyComponent implements OnInit, OnDestroy, CanComponentDeactiva
       case 'profile': return 1;
       case 'departments': return this.filteredDepartments().length;
       case 'designations': return this.filteredDesignations().length;
-      case 'holiday': return this.filteredHolidays().length;
     }
   }
 
@@ -3141,18 +3137,6 @@ export class CompanyComponent implements OnInit, OnDestroy, CanComponentDeactiva
         this.desigForm = { name: '', department: '', description: '' };
         this.modalSnapshots['desig'] = JSON.stringify(this.desigForm);
         this.showDesigModal.set(true);
-        break;
-      case 'holiday':
-        const todayStr = new Date().toISOString().slice(0, 10);
-        this.editingHolidayId.set(null);
-        this.holidayForm = {
-          name: '',
-          date: todayStr,
-          endDate: todayStr,
-          description: '',
-        };
-        this.modalSnapshots['holiday'] = JSON.stringify(this.holidayForm);
-        this.showHolidayModal.set(true);
         break;
     }
   }

@@ -87,9 +87,9 @@ public sealed class AttendanceService : IAttendanceService
         var empName = emp is null ? "—" : $"{emp.FirstName} {emp.LastName}".Trim();
         var empCode = emp?.EmployeeCode ?? "—";
 
-        var holidays = await _uow.Holidays.ToListAsync(
+        var holidays = (await _uow.Holidays.ToListAsync(
             _uow.Holidays.Query().Where(h => h.Date <= lastDay && (h.EndDate ?? h.Date) >= first),
-            ct);
+            ct)).Where(h => OrganizationService.HolidayAppliesToEmployee(h, emp)).ToList();
         var holidayByDate = OrganizationService.ExpandHolidayMap(holidays, first, lastDay);
 
         var monthStartUtc = TimeZoneInfo.ConvertTimeToUtc(first.ToDateTime(TimeOnly.MinValue), tz);

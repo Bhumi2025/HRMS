@@ -259,6 +259,39 @@ public sealed class OrganizationService : IOrganizationService
         DateOnly rangeEnd) =>
         ExpandHolidayMap(holidays, rangeStart, rangeEnd).Keys.ToHashSet();
 
+    public static bool HolidayAppliesToEmployee(Holiday h, Employee? emp)
+    {
+        if (emp is null)
+        {
+            return !h.DepartmentId.HasValue && !h.BranchId.HasValue && string.IsNullOrWhiteSpace(h.Location);
+        }
+
+        if (h.DepartmentId.HasValue && emp.DepartmentId != h.DepartmentId.Value)
+        {
+            return false;
+        }
+
+        if (h.BranchId.HasValue && emp.BranchId != h.BranchId.Value)
+        {
+            return false;
+        }
+
+        if (!string.IsNullOrWhiteSpace(h.Location))
+        {
+            var loc = h.Location.Trim();
+            var matchesCity = !string.IsNullOrWhiteSpace(emp.City) &&
+                              string.Equals(emp.City.Trim(), loc, StringComparison.OrdinalIgnoreCase);
+            var matchesBranchName = !string.IsNullOrWhiteSpace(emp.Branch?.Name) &&
+                                    string.Equals(emp.Branch.Name.Trim(), loc, StringComparison.OrdinalIgnoreCase);
+            if (!matchesCity && !matchesBranchName)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     private static HolidayDto ToHolidayDto(Holiday h) =>
         new(
             h.Id,
@@ -270,7 +303,12 @@ public sealed class OrganizationService : IOrganizationService
             null,
             h.Description,
             h.Icon,
-            h.EndDate);
+            h.EndDate,
+            h.DepartmentId,
+            h.Department?.Name,
+            h.BranchId,
+            h.Branch?.Name,
+            h.Location);
 
     // ── Holidays ──
     public async Task<IReadOnlyList<HolidayDto>> GetHolidaysAsync(Guid? templateId = null, CancellationToken ct = default)
@@ -278,8 +316,25 @@ public sealed class OrganizationService : IOrganizationService
         var list = await _uow.Holidays.ToListAsync(
             _uow.Holidays.Query().OrderBy(h => h.Date),
             ct);
+        var depts = (await _uow.Departments.ListAsync(ct)).ToDictionary(d => d.Id, d => d.Name);
+        var branches = (await _uow.Branches.ListAsync(ct)).ToDictionary(b => b.Id, b => b.Name);
 
-        return list.Select(ToHolidayDto).ToList();
+        return list.Select(h => new HolidayDto(
+            h.Id,
+            h.Name,
+            h.Date,
+            Formatting.HolidayDayLabel(h.Date, h.EndDate),
+            "Holiday",
+            null,
+            null,
+            h.Description,
+            h.Icon,
+            h.EndDate,
+            h.DepartmentId,
+            h.DepartmentId.HasValue && depts.TryGetValue(h.DepartmentId.Value, out var dn) ? dn : null,
+            h.BranchId,
+            h.BranchId.HasValue && branches.TryGetValue(h.BranchId.Value, out var bn) ? bn : null,
+            h.Location)).ToList();
     }
 
     public async Task<HolidayDto> CreateHolidayAsync(SaveHolidayRequest request, CancellationToken ct = default)
@@ -296,6 +351,22 @@ public sealed class OrganizationService : IOrganizationService
             throw new ValidationException("Holiday end date must be on or after the start date.");
         }
 
+        Department? dept = null;
+        if (request.DepartmentId.HasValue && request.DepartmentId.Value != Guid.Empty)
+        {
+            dept = await _uow.Departments.GetByIdAsync(request.DepartmentId.Value, ct)
+                   ?? throw new ValidationException("Selected department does not exist in this company.");
+        }
+
+        Branch? branch = null;
+        if (request.BranchId.HasValue && request.BranchId.Value != Guid.Empty)
+        {
+            branch = await _uow.Branches.GetByIdAsync(request.BranchId.Value, ct)
+                     ?? throw new ValidationException("Selected location/branch does not exist in this company.");
+        }
+
+        var location = string.IsNullOrWhiteSpace(request.Location) ? null : request.Location.Trim();
+
         var holiday = new Holiday
         {
             Name = name,
@@ -303,6 +374,9 @@ public sealed class OrganizationService : IOrganizationService
             EndDate = endDate > request.Date ? endDate : null,
             Type = HolidayType.National,
             HolidayTemplateId = null,
+            DepartmentId = dept?.Id,
+            BranchId = branch?.Id,
+            Location = location,
             Description = request.Description?.Trim(),
             Icon = request.Icon ?? "calendar",
         };
@@ -310,7 +384,7 @@ public sealed class OrganizationService : IOrganizationService
         await _uow.Holidays.AddAsync(holiday, ct);
         await _uow.SaveChangesAsync(ct);
 
-        return ToHolidayDto(holiday);
+        return ToHolidayDto(holiday) with { DepartmentName = dept?.Name, BranchName = branch?.Name };
     }
 
     public async Task<HolidayDto> UpdateHolidayAsync(Guid id, SaveHolidayRequest request, CancellationToken ct = default)
@@ -330,18 +404,35 @@ public sealed class OrganizationService : IOrganizationService
             throw new ValidationException("Holiday end date must be on or after the start date.");
         }
 
+        Department? dept = null;
+        if (request.DepartmentId.HasValue && request.DepartmentId.Value != Guid.Empty)
+        {
+            dept = await _uow.Departments.GetByIdAsync(request.DepartmentId.Value, ct)
+                   ?? throw new ValidationException("Selected department does not exist in this company.");
+        }
+
+        Branch? branch = null;
+        if (request.BranchId.HasValue && request.BranchId.Value != Guid.Empty)
+        {
+            branch = await _uow.Branches.GetByIdAsync(request.BranchId.Value, ct)
+                     ?? throw new ValidationException("Selected location/branch does not exist in this company.");
+        }
+
         holiday.Name = name;
         holiday.Date = request.Date;
         holiday.EndDate = endDate > request.Date ? endDate : null;
         holiday.Type = HolidayType.National;
         holiday.HolidayTemplateId = null;
+        holiday.DepartmentId = dept?.Id;
+        holiday.BranchId = branch?.Id;
+        holiday.Location = string.IsNullOrWhiteSpace(request.Location) ? null : request.Location.Trim();
         holiday.Description = request.Description?.Trim();
         if (!string.IsNullOrWhiteSpace(request.Icon)) holiday.Icon = request.Icon;
 
         _uow.Holidays.Update(holiday);
         await _uow.SaveChangesAsync(ct);
 
-        return ToHolidayDto(holiday);
+        return ToHolidayDto(holiday) with { DepartmentName = dept?.Name, BranchName = branch?.Name };
     }
 
     public async Task DeleteHolidayAsync(Guid id, CancellationToken ct = default)

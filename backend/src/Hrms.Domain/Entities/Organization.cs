@@ -79,6 +79,16 @@ public class Holiday : BaseEntity
 
     public HolidayTemplate? HolidayTemplate { get; set; }
 
+    public Guid? DepartmentId { get; set; }
+
+    public Department? Department { get; set; }
+
+    public Guid? BranchId { get; set; }
+
+    public Branch? Branch { get; set; }
+
+    public string? Location { get; set; }
+
     public string? Icon { get; set; } = "calendar";
 
     public string? Description { get; set; }

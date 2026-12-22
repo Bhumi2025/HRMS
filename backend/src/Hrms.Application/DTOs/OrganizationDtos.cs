@@ -37,7 +37,12 @@ public sealed record HolidayDto(
     string? TemplateName = null,
     string? Description = null,
     string? Icon = null,
-    DateOnly? EndDate = null);
+    DateOnly? EndDate = null,
+    Guid? DepartmentId = null,
+    string? DepartmentName = null,
+    Guid? BranchId = null,
+    string? BranchName = null,
+    string? Location = null);
 
 public sealed record SaveHolidayRequest(
     [Required, MaxLength(120)] string Name,
@@ -46,7 +51,10 @@ public sealed record SaveHolidayRequest(
     Guid? HolidayTemplateId = null,
     string? Description = null,
     string? Icon = null,
-    DateOnly? EndDate = null);
+    DateOnly? EndDate = null,
+    Guid? DepartmentId = null,
+    Guid? BranchId = null,
+    [MaxLength(120)] string? Location = null);
 
 public sealed record HolidayTemplateDto(
     Guid Id,
