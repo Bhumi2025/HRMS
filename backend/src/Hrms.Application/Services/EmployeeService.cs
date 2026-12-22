@@ -259,6 +259,18 @@ public sealed class EmployeeService : IEmployeeService
         var department = await _uow.Departments.GetByIdAsync(request.DepartmentId, ct)
                          ?? throw NotFoundException.For("Department", request.DepartmentId);
 
+        Guid? normalizedShiftId = request.ShiftId.HasValue && request.ShiftId.Value != Guid.Empty
+            ? request.ShiftId.Value
+            : null;
+        if (normalizedShiftId.HasValue)
+        {
+            var shiftExists = await _uow.Shifts.GetByIdAsync(normalizedShiftId.Value, ct);
+            if (shiftExists is null)
+            {
+                throw new ValidationException("Selected shift does not exist or is inactive.");
+            }
+        }
+
         var existingCodes = await _uow.Employees.ToListAsync(
             _uow.Employees.Query().Select(e => e.EmployeeCode), ct);
 
@@ -284,7 +296,7 @@ public sealed class EmployeeService : IEmployeeService
             DepartmentId = department.Id,
             DesignationId = request.DesignationId,
             BranchId = request.BranchId,
-            ShiftId = request.ShiftId,
+            ShiftId = normalizedShiftId,
             ReportingManagerId = request.ReportingManagerId,
             PayrollGroupId = request.PayrollGroupId,
             JobTitle = request.JobTitle.Trim(),

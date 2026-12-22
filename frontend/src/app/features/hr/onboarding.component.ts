@@ -269,7 +269,7 @@ interface AccountItem {
             </div>
             <div class="form-group">
               <label class="form-label">Shift</label>
-              <app-select [options]="shiftOptions" [value]="job().shift" (valueChange)="patchJ('shift', $event)" width="100%" />
+              <app-select [options]="shiftOptions()" [value]="job().shiftId" (valueChange)="onShiftChange($event)" width="100%" />
             </div>
             <div class="form-group">
               <label class="form-label">Payroll Group</label>
@@ -1522,6 +1522,24 @@ export class OnboardingComponent implements OnInit, OnDestroy {
       error: () => this.allDesignations.set([]),
     });
 
+    this.api.shifts().subscribe({
+      next: (shifts) => {
+        const list = shifts || [];
+        const opts = list.map((s) => ({ v: s.id, l: `${s.name} (${s.startTime} - ${s.endTime})` }));
+        this.shiftOptions.set(opts);
+        const currentShiftId = this.job().shiftId;
+        const matched = list.find((s) => s.id === currentShiftId) ?? list[0];
+        if (matched) {
+          this.job.update((j) => ({
+            ...j,
+            shiftId: matched.id,
+            shift: `${matched.name} (${matched.startTime} - ${matched.endTime})`,
+          }));
+        }
+      },
+      error: () => this.shiftOptions.set([]),
+    });
+
     this.api.payrollGroups().subscribe({
       next: (groups) => {
         this.payrollGroupOptions.set([
@@ -1608,7 +1626,8 @@ export class OnboardingComponent implements OnInit, OnDestroy {
     employmentType: 'Full-time',
     reportingManager: 'Company Admin',
     workLocation: '',
-    shift: 'Morning (9AM - 6PM)',
+    shiftId: '',
+    shift: '',
     payrollGroupId: '',
     noticePeriod: '',
   });
@@ -1700,11 +1719,7 @@ export class OnboardingComponent implements OnInit, OnDestroy {
     { v: 'Company Admin', l: 'Company Admin' },
     { v: 'HR Manager', l: 'HR Manager' },
   ]);
-  protected readonly shiftOptions: SelectOption[] = [
-    { v: 'Morning (9AM - 6PM)', l: 'Morning (9AM - 6PM)' },
-    { v: 'Evening', l: 'Evening' },
-    { v: 'Night', l: 'Night' },
-  ];
+  protected readonly shiftOptions = signal<SelectOption[]>([]);
   protected readonly paymentOptions: SelectOption[] = [
     { v: 'Bank Transfer', l: 'Bank Transfer' },
     { v: 'Cheque', l: 'Cheque' },
@@ -1720,6 +1735,11 @@ export class OnboardingComponent implements OnInit, OnDestroy {
 
   protected value(v: string, fallback = '—'): string {
     return v && v.trim() ? v.trim() : fallback;
+  }
+
+  protected onShiftChange(shiftId: string): void {
+    const label = this.shiftOptions().find((o) => o.v === shiftId)?.l ?? '';
+    this.job.update((j) => ({ ...j, shiftId, shift: label }));
   }
 
   protected patchP(key: keyof ReturnType<typeof this.personal>, value: string): void {
@@ -2118,7 +2138,7 @@ export class OnboardingComponent implements OnInit, OnDestroy {
       departmentId,
       designationId: job.designationId || null,
       branchId: null,
-      shiftId: null,
+      shiftId: job.shiftId || null,
       reportingManagerId: this.managerMap.get(job.reportingManager) || null,
       jobTitle: this.computedJobTitle(),
       grade: '',
@@ -2291,6 +2311,7 @@ export class OnboardingComponent implements OnInit, OnDestroy {
       country: '',
       address: '',
     });
+    const firstShift = this.shiftOptions()[0];
     this.job.set({
       designationId: '',
       department: defaultDept,
@@ -2298,7 +2319,8 @@ export class OnboardingComponent implements OnInit, OnDestroy {
       employmentType: 'Full-time',
       reportingManager: 'Company Admin',
       workLocation: '',
-      shift: 'Morning (9AM - 6PM)',
+      shiftId: firstShift?.v ?? '',
+      shift: firstShift?.l ?? '',
       payrollGroupId: '',
       noticePeriod: '',
     });
