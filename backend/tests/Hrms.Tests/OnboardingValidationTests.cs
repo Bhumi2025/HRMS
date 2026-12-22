@@ -151,6 +151,39 @@ public sealed class OnboardingValidationTests
         Assert.Equal("meera4@test.local", created.Email);
     }
 
+    [Fact]
+    public async Task CreateAsync_RejectsInactiveDepartment_AndAcceptsActiveDepartment()
+    {
+        var db = new HrmsDbContext(new DbContextOptionsBuilder<HrmsDbContext>()
+            .UseInMemoryDatabase("onb-b07-" + Guid.NewGuid())
+            .Options);
+
+        var role = new Role { Code = "Employee", Name = "Employee", IsSystem = true };
+        var inactiveDept = new Department { Name = "Archived Dept", Code = "ARC", IsActive = false };
+        var activeDept = new Department { Name = "Finance", Code = "FIN", IsActive = true };
+        db.Roles.Add(role);
+        db.Departments.AddRange(inactiveDept, activeDept);
+        await db.SaveChangesAsync();
+
+        var svc = CreateService(db);
+
+        // Inactive department must be rejected
+        await Assert.ThrowsAsync<ValidationException>(() => svc.CreateAsync(new CreateEmployeeRequest(
+            null, "Dev", null, "Patel", "dev.patel1@test.local", "9876543231",
+            inactiveDept.Id, null, null, null, null, "Accountant", null,
+            EmploymentType.FullTime, new DateOnly(2025, 6, 1), 50000, 0, 0, 0, 0, "INR",
+            DateOfBirth: new DateOnly(1996, 4, 12))));
+
+        // Active department succeeds
+        var created = await svc.CreateAsync(new CreateEmployeeRequest(
+            null, "Dev", null, "Patel", "dev.patel2@test.local", "9876543232",
+            activeDept.Id, null, null, null, null, "Accountant", null,
+            EmploymentType.FullTime, new DateOnly(2025, 6, 1), 50000, 0, 0, 0, 0, "INR",
+            DateOfBirth: new DateOnly(1996, 4, 12)));
+
+        Assert.Equal(activeDept.Id, created.DepartmentId);
+    }
+
     private sealed class StubHrUser : ICurrentUser
     {
         public Guid? UserId => Guid.NewGuid();

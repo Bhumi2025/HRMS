@@ -12,7 +12,7 @@ Rules: fix one ID at a time. Check this list before reporting anything new. Mark
 | B04 | Onboarding | Shift mismatch / conflict | Ready for testing |
 | B05 | Onboarding | Designation conflict | Ready for testing |
 | B06 | Onboarding | Date validation | Ready for testing |
-| B07 | Onboarding | Department validation | Open |
+| B07 | Onboarding | Department validation | Ready for testing |
 | B08 | Company panel | Cannot add company logo | Open |
 | B09 | All forms | "Save password" popup opens when adding or updating details (including designation and department) | Open |
 | B10 | Navigation | Fix navigation (which screen?) | Open |

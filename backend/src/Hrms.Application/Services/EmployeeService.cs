@@ -258,6 +258,10 @@ public sealed class EmployeeService : IEmployeeService
 
         var department = await _uow.Departments.GetByIdAsync(request.DepartmentId, ct)
                          ?? throw NotFoundException.For("Department", request.DepartmentId);
+        if (!department.IsActive)
+        {
+            throw new ValidationException("Selected department is inactive. Please choose an active department.");
+        }
 
         ValidateEmploymentDates(request.DateOfBirth, request.JoinDate);
 
@@ -434,8 +438,12 @@ public sealed class EmployeeService : IEmployeeService
                 }
             }
 
-            _ = await _uow.Departments.GetByIdAsync(request.DepartmentId, ct)
+            var department = await _uow.Departments.GetByIdAsync(request.DepartmentId, ct)
                 ?? throw NotFoundException.For("Department", request.DepartmentId);
+            if (!department.IsActive)
+            {
+                throw new ValidationException("Selected department is inactive. Please choose an active department.");
+            }
 
             ValidateEmploymentDates(request.DateOfBirth, request.JoinDate);
 

@@ -1492,26 +1492,23 @@ export class OnboardingComponent implements OnInit, OnDestroy {
     this.loadEnrolledFacesCache();
     this.api.departments().subscribe({
       next: (departments) => {
-        const list = departments || [];
+        const list = (departments || []).filter((d: any) => d.isActive !== false);
         this.departmentIds = new Map(list.map((d) => [d.name, d.id]));
         const opts = list.map((d) => ({ v: d.name, l: d.name }));
-        if (!opts.some((o) => o.v.toLowerCase() === 'general')) {
-          opts.unshift({ v: 'General', l: 'General' });
-        } else {
-          opts.sort((a, b) => (a.v.toLowerCase() === 'general' ? -1 : b.v.toLowerCase() === 'general' ? 1 : 0));
-        }
+        opts.sort((a, b) => (a.v.toLowerCase() === 'general' ? -1 : b.v.toLowerCase() === 'general' ? 1 : 0));
         this.deptOptions.set(opts);
 
         const generalDept = list.find((d) => d.name.trim().toLowerCase() === 'general');
         const current = this.job().department;
         const chosen = this.departmentIds.has(current)
           ? current
-          : (generalDept?.name ?? list[0]?.name ?? 'General');
+          : (generalDept?.name ?? list[0]?.name ?? '');
         this.job.update((job) => ({ ...job, department: chosen }));
         this.syncDefaultDesignation(false);
       },
       error: () => {
-        this.deptOptions.set([{ v: 'General', l: 'General' }]);
+        this.departmentIds.clear();
+        this.deptOptions.set([]);
       },
     });
 
@@ -1880,8 +1877,8 @@ export class OnboardingComponent implements OnInit, OnDestroy {
       delete errs['joinDate'];
 
       const j = this.job();
-      if (!j.department || !j.department.trim()) {
-        errs['department'] = 'Department is required.';
+      if (!j.department || !j.department.trim() || !this.departmentIds.has(j.department)) {
+        errs['department'] = 'Please select an active department.';
       }
 
       if (!j.joinDate) {
