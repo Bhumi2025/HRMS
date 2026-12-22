@@ -30,6 +30,10 @@ public class PayrollRun : BaseEntity
 
     public DateTime? ProcessedAtUtc { get; set; }
 
+    public DateTime? FinalizedAtUtc { get; set; }
+
+    public string? ReopenAuditLog { get; set; }
+
     public ICollection<Payslip> Payslips { get; set; } = new List<Payslip>();
 }
 

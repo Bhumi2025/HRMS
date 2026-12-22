@@ -159,6 +159,8 @@ public interface IPayrollService
 
     Task<PayrollRunDto> RunPayrollAsync(RunPayrollRequest request, CancellationToken ct = default);
 
+    Task<PayrollRunDto> ReopenRunAsync(Guid runId, string reason, string? actorEmail = null, CancellationToken ct = default);
+
     Task<PayrollPreflightCheckDto> PreflightCheckAsync(int month, int year, CancellationToken ct = default);
 
     Task<SendPayslipsResultDto> SendPayslipsAsync(SendPayslipsRequest request, CancellationToken ct = default);

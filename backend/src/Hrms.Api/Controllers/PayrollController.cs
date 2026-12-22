@@ -93,6 +93,15 @@ public sealed class PayrollController : ControllerBase
         return CreatedAtAction(nameof(Runs), run);
     }
 
+    [HttpPost("runs/{runId:guid}/reopen")]
+    [Authorize(Policy = "HrAdmin")]
+    [ProducesResponseType(typeof(PayrollRunDto), StatusCodes.Status200OK)]
+    public async Task<ActionResult<PayrollRunDto>> Reopen(
+        Guid runId,
+        [FromBody] ReopenPayrollRunRequest request,
+        CancellationToken ct) =>
+        Ok(await _payroll.ReopenRunAsync(runId, request.Reason, User?.Identity?.Name, ct));
+
     [HttpDelete("runs/{runId:guid}")]
     [Authorize(Policy = "HrAdmin")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]

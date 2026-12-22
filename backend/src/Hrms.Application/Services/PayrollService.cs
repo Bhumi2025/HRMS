@@ -109,6 +109,7 @@ public sealed class PayrollService : IPayrollService
     {
         var payslips = await _uow.Payslips.ListForEmployeeAsync(employeeId, ct);
         return payslips
+            .Where(p => p.Status == PayrollStatus.Processed)
             .OrderByDescending(p => p.Year)
             .ThenByDescending(p => p.Month)
             .Select(p => ToPayslipDto(p))
@@ -279,11 +280,11 @@ public sealed class PayrollService : IPayrollService
                 false);
         }
 
-        if (await _uow.PayrollRuns.GetByPeriodAsync(year, month, ct) is { } existing)
+        if (await _uow.PayrollRuns.GetByPeriodAsync(year, month, ct) is { } existing && existing.Status != PayrollStatus.Draft)
         {
             return (
                 false,
-                $"Payroll for {Formatting.MonthYear(month, year)} has already been processed (status: {existing.Status}). Delete the existing run from History if you need to re-run it.",
+                $"Payroll for {Formatting.MonthYear(month, year)} has already been processed (status: {existing.Status}). Reopen or delete the existing run if you need to re-run it.",
                 false,
                 true);
         }
@@ -615,6 +616,52 @@ public sealed class PayrollService : IPayrollService
 
         await _uow.SaveChangesAsync(ct);
 
+        return ToRunDto(run);
+    }
+
+    public async Task<PayrollRunDto> ReopenRunAsync(Guid runId, string reason, string? actorEmail = null, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(reason))
+        {
+            throw new ValidationException("A mandatory reason is required to reopen a finalized payroll run.");
+        }
+
+        var run = await _uow.PayrollRuns.GetByIdAsync(runId, ct)
+                  ?? throw NotFoundException.For("PayrollRun", runId);
+
+        if (run.Status != PayrollStatus.Processed)
+        {
+            throw new ConflictException("Only finalized (Processed) payroll runs can be reopened.");
+        }
+
+        var actor = string.IsNullOrWhiteSpace(actorEmail) ? "Admin" : actorEmail.Trim();
+        var auditEntry = $"[Reopened by {actor} on {DateTime.UtcNow:yyyy-MM-dd HH:mm} UTC] Reason: {reason.Trim()}";
+
+        run.Status = PayrollStatus.Draft;
+        run.ReopenAuditLog = string.IsNullOrWhiteSpace(run.ReopenAuditLog)
+            ? auditEntry
+            : $"{run.ReopenAuditLog}\n{auditEntry}";
+        _uow.PayrollRuns.Update(run);
+
+        var runPayslips = await _uow.Payslips.ListForRunAsync(runId, ct);
+        foreach (var ps in runPayslips)
+        {
+            ps.Status = PayrollStatus.Draft;
+            _uow.Payslips.Update(ps);
+        }
+
+        await _uow.Notifications.AddAsync(new Notification
+        {
+            UserId = null,
+            IconKey = "alert",
+            Title = $"Payroll Reopened — {Formatting.MonthYear(run.Month, run.Year)}",
+            Message = $"Payroll for {Formatting.MonthYear(run.Month, run.Year)} was reopened by {actor}. Reason: {reason.Trim()}",
+            TimeLabel = "Just now",
+            IsRead = false,
+            CreatedAtUtc = DateTime.UtcNow,
+        }, ct);
+
+        await _uow.SaveChangesAsync(ct);
         return ToRunDto(run);
     }
 

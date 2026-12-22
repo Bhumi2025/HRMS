@@ -113,6 +113,9 @@ public sealed record SendPayslipsResultDto(
     int SuccessfullySent,
     string Message);
 
+public sealed record ReopenPayrollRunRequest(
+    [Required, MaxLength(500)] string Reason);
+
 public sealed record PayrollGroupDto(
     Guid Id,
     string Name,

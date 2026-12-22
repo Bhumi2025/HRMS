@@ -373,6 +373,10 @@ export class ApiService {
     return this.http.delete<void>(this.url(`/payroll/runs/${runId}`));
   }
 
+  reopenPayrollRun(runId: string, reason: string): Observable<PayrollRun> {
+    return this.http.post<PayrollRun>(this.url(`/payroll/runs/${runId}/reopen`), { reason });
+  }
+
   payrollPreflightCheck(month: number, year: number): Observable<{
     canRun: boolean;
     pendingLeavesCount: number;

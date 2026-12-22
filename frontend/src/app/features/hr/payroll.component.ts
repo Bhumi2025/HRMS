@@ -330,6 +330,11 @@ export interface ComprehensivePayrollRow {
                       <button class="btn btn-outline btn-sm" (click)="viewRunMonth(r)">
                         View Month
                       </button>
+                      @if (r.status === 'Processed') {
+                        <button class="btn btn-outline btn-sm" (click)="promptReopenRun(r, $event)" title="Reopen Finalized Payroll">
+                          Reopen
+                        </button>
+                      }
                       <button class="btn btn-outline-danger btn-sm" (click)="promptDeleteRun(r, $event)" title="Delete Payroll Run">
                         <span [appIcon]="'trash-2'"></span> Remove
                       </button>
@@ -1316,6 +1321,23 @@ export class PayrollComponent implements OnInit, AfterViewInit {
     this.activeTab.set('monthly');
     this.loadBackendPayroll();
     this.toast.show(`Switched to payroll register for ${this.formatRunMonth(r)}`);
+  }
+
+  protected promptReopenRun(run: PayrollRun, event?: Event): void {
+    event?.stopPropagation();
+    const reason = window.prompt(`Enter mandatory reason to reopen payroll for ${this.formatRunMonth(run)}:`)?.trim();
+    if (!reason) {
+      this.toast.show('A reason is required to reopen a finalized payroll run.', 'warning');
+      return;
+    }
+    this.api.reopenPayrollRun(run.id, reason).subscribe({
+      next: () => {
+        this.toast.show(`Payroll for ${this.formatRunMonth(run)} reopened to Draft.`, 'success');
+        this.loadPayrollRuns();
+        this.loadBackendPayroll();
+      },
+      error: (err) => this.toast.show(extractApiError(err, 'Failed to reopen payroll run'), 'danger'),
+    });
   }
 
   protected promptDeleteRun(run: PayrollRun, event?: Event): void {
