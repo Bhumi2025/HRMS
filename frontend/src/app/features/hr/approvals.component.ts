@@ -1,5 +1,6 @@
 import { CommonModule } from '@angular/common';
 import { Component, OnInit, computed, inject, signal } from '@angular/core';
+import { FormsModule } from '@angular/forms';
 import { forkJoin } from 'rxjs';
 import { ApiService } from '../../core/api/api.service';
 import { IconDirective } from '../../core/icons/icon.directive';
@@ -26,7 +27,7 @@ interface Approval {
 /** HR Approvals — ported from pages/approvals.html. */
 @Component({
   selector: 'app-approvals',
-  imports: [CommonModule, IconDirective, TablePaginationComponent],
+  imports: [CommonModule, FormsModule, IconDirective, TablePaginationComponent],
   template: `
     <div class="flex justify-between items-center" style="margin-bottom: 15px">
       <div>
@@ -281,6 +282,36 @@ interface Approval {
         </div>
       </div>
     </div>
+
+    @if (canReg()) {
+      <div class="card" style="margin-top: 16px;">
+        <div class="card-header">
+          <div>
+            <div class="card-title">Mobile Punch Access (Per Employee)</div>
+            <div style="font-size: 12px; color: var(--muted);">Mobile punch is off by default. Grant or revoke mobile access for a particular person; all changes are logged.</div>
+          </div>
+        </div>
+        <div class="card-body">
+          <div style="display: flex; gap: 10px; flex-wrap: wrap; align-items: end; margin-bottom: 14px;">
+            <div class="form-group" style="min-width: 240px; flex: 1; margin: 0;">
+              <label class="form-label">Employee</label>
+              <select class="form-control" [(ngModel)]="mobileAccessEmpId">
+                <option value="">Select Employee...</option>
+                @for (emp of mobileEmployees(); track emp.id) {
+                  <option [value]="emp.id">{{ emp.fullName }} ({{ emp.employeeCode }}) — {{ emp.mobilePunchAllowed ? 'Allowed' : 'Disabled' }}</option>
+                }
+              </select>
+            </div>
+            <div class="form-group" style="min-width: 220px; flex: 1; margin: 0;">
+              <label class="form-label">Reason (optional)</label>
+              <input class="form-control" type="text" [(ngModel)]="mobileAccessReason" placeholder="e.g. Field sales duty" />
+            </div>
+            <button type="button" class="btn btn-primary btn-sm" (click)="updateMobileAccess(true)">Grant Mobile Access</button>
+            <button type="button" class="btn btn-outline btn-sm text-danger" (click)="updateMobileAccess(false)">Revoke Access</button>
+          </div>
+        </div>
+      </div>
+    }
   `,
   styles: [
     `
@@ -347,6 +378,9 @@ export class ApprovalsComponent implements OnInit {
   protected readonly allData = signal<Approval[]>([]);
 
   protected readonly regData = signal<Approval[]>([]);
+  protected readonly mobileEmployees = signal<any[]>([]);
+  protected mobileAccessEmpId = '';
+  protected mobileAccessReason = '';
   protected readonly page = signal(1);
   protected readonly regPage = signal(1);
   protected readonly paginatedRegData = computed(() => paginateSlice(this.regData(), this.regPage()));
@@ -359,6 +393,31 @@ export class ApprovalsComponent implements OnInit {
   ngOnInit(): void {
     this.loadApprovals();
     this.loadRegularizations();
+    if (this.canReg()) {
+      this.loadMobileEmployees();
+    }
+  }
+
+  private loadMobileEmployees(): void {
+    this.api.employees({ page: 1, pageSize: 200 }).subscribe({
+      next: (res) => this.mobileEmployees.set(res.items || []),
+      error: () => { },
+    });
+  }
+
+  protected updateMobileAccess(allowed: boolean): void {
+    if (!this.mobileAccessEmpId) {
+      this.toast.show('Please select an employee.', 'warning');
+      return;
+    }
+    this.api.setMobilePunchAccess(this.mobileAccessEmpId, allowed, this.mobileAccessReason).subscribe({
+      next: () => {
+        this.toast.show(`Mobile punch access ${allowed ? 'granted' : 'revoked'}.`, 'success');
+        this.mobileAccessReason = '';
+        this.loadMobileEmployees();
+      },
+      error: (err) => this.toast.show(err?.error?.detail || 'Failed to update mobile punch access.', 'danger'),
+    });
   }
 
   private loadApprovals(): void {

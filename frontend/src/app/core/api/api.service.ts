@@ -246,6 +246,10 @@ export class ApiService {
     return this.http.post<ResendWelcomeEmailResponse>(this.url(`/employees/${id}/resend-welcome`), {});
   }
 
+  setMobilePunchAccess(id: string, allowed: boolean, reason?: string): Observable<any> {
+    return this.http.put<any>(this.url(`/employees/${id}/mobile-punch`), { allowed, reason: reason || null });
+  }
+
   // ── Leave ──
   leaveTypes(): Observable<LeaveType[]> {
     return this.http.get<LeaveType[]>(this.url('/leave/types'));
