@@ -1,4 +1,7 @@
+using System.Security.Claims;
+using Hrms.Api.Middleware;
 using Hrms.Application.Abstractions.Persistence;
+using Microsoft.AspNetCore.Http;
 using Hrms.Application.Abstractions.Tenancy;
 using Hrms.Application.Common;
 using Hrms.Application.DTOs;
@@ -260,6 +263,55 @@ public sealed class CompanyProvisioningTests
 
         // IUnitOfWork is only used by the authenticated flows, not by LoginAsync.
         return new AuthService(null!, tenant, new TenantResolutionService(uow), new StubTenantContext(), hasher, new FakeJwtTokenService());
+    }
+
+    [Fact]
+    public async Task TenantResolutionMiddleware_BlocksSuspendedCompany_AndRestoresOnReactivation()
+    {
+        var (_, uow) = NewMaster();
+        var tenantService = new FakeTenantDatabaseService();
+        var resolver = new TenantResolutionService(uow);
+        var svc = NewService(uow, tenantService, new FakeEmailSender(), new FakePasswordHasher());
+
+        var created = await svc.CreateAsync(new CreateCompanyRequest(
+            "Beta Corp", "BETA", "Beta Admin", "admin@beta.test", null, null, null));
+        await svc.ActivateAsync(created.CompanyId);
+
+        var nextCalled = false;
+        var middleware = new TenantResolutionMiddleware(_ =>
+        {
+            nextCalled = true;
+            return Task.CompletedTask;
+        });
+
+        // 1. Suspend company -> authenticated user and X-Company-Code requests are both blocked (403)
+        await svc.SuspendAsync(created.CompanyId);
+
+        var authCtx = new DefaultHttpContext();
+        authCtx.User = new ClaimsPrincipal(new ClaimsIdentity(
+            new[]
+            {
+                new Claim("companyId", created.CompanyId.ToString()),
+                new Claim(ClaimTypes.Role, "HrManager"),
+            },
+            authenticationType: "TestAuth"));
+        await middleware.InvokeAsync(authCtx, resolver, new StubTenantContext());
+        Assert.False(nextCalled);
+        Assert.Equal(StatusCodes.Status403Forbidden, authCtx.Response.StatusCode);
+
+        var headerCtx = new DefaultHttpContext();
+        headerCtx.Request.Headers["X-Company-Code"] = "BETA";
+        await middleware.InvokeAsync(headerCtx, resolver, new StubTenantContext());
+        Assert.False(nextCalled);
+        Assert.Equal(StatusCodes.Status403Forbidden, headerCtx.Response.StatusCode);
+
+        // 2. Reactivate company -> data is kept and access is restored
+        await svc.ActivateAsync(created.CompanyId);
+        var restoredCtx = new DefaultHttpContext();
+        restoredCtx.User = authCtx.User;
+        await middleware.InvokeAsync(restoredCtx, resolver, new StubTenantContext());
+        Assert.True(nextCalled);
+        Assert.NotNull(await uow.Companies.GetByIdAsync(created.CompanyId));
     }
 
     private static string QueryValue(string url, string key)

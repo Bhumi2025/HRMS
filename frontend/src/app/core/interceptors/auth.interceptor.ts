@@ -1,5 +1,6 @@
 import { HttpErrorResponse, HttpInterceptorFn } from '@angular/common/http';
 import { inject } from '@angular/core';
+import { Router } from '@angular/router';
 import { catchError, throwError } from 'rxjs';
 import { SessionService } from '../services/session.service';
 import { ToastService } from '../services/toast.service';
@@ -8,6 +9,7 @@ import { ToastService } from '../services/toast.service';
 export const authInterceptor: HttpInterceptorFn = (request, next) => {
   const session = inject(SessionService);
   const toast = inject(ToastService);
+  const router = inject(Router);
   const token = session.token();
   const companyCode = session.user()?.companyCode;
   const companyId = session.user()?.companyId;
@@ -36,6 +38,10 @@ export const authInterceptor: HttpInterceptorFn = (request, next) => {
         const errorCode = err.error?.errorCode || (err.error?.title?.includes('suspended') ? 'COMPANY_SUSPENDED' : 'PERMISSION_DENIED');
         if (errorCode === 'COMPANY_SUSPENDED') {
           toast.show('Your company account is currently suspended. Access has been locked.', 'danger');
+          if (session.isAuthenticated()) {
+            session.logout();
+            void router.navigateByUrl('/login');
+          }
         } else {
           toast.show(err.error?.message || 'Access Denied: You do not have permission for this action.', 'danger');
         }

@@ -6,7 +6,7 @@ Rules: fix one ID at a time. Check this list before reporting anything new. Mark
 
 | ID | Area | Problem | Status |
 |---|---|---|---|
-| B01 | Company panel | Suspending a company has no effect | Open |
+| B01 | Company panel | Suspending a company has no effect | Ready for testing |
 | B02 | Attendance | Day calculation is wrong | Open |
 | B03 | Attendance | Cannot add attendance manually | Open |
 | B04 | Onboarding | Shift mismatch / conflict | Open |

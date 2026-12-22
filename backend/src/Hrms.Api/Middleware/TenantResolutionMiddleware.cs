@@ -74,8 +74,13 @@ public sealed class TenantResolutionMiddleware
         else if (context.Request.Headers.TryGetValue("X-Company-Code", out var companyCodeHeader) && !string.IsNullOrWhiteSpace(companyCodeHeader))
         {
             var tenant = await resolver.ResolveByCodeAsync(companyCodeHeader.ToString(), context.RequestAborted);
-            if (tenant is not null && tenant.Status != CompanyStatus.Suspended)
+            if (tenant is not null)
             {
+                if (tenant.Status == CompanyStatus.Suspended)
+                {
+                    await WriteProblemAsync(context, StatusCodes.Status403Forbidden, "This company has been suspended.", "COMPANY_SUSPENDED");
+                    return;
+                }
                 tenantContext.Set(tenant);
             }
         }
