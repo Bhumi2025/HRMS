@@ -1,7 +1,7 @@
 import { CommonModule } from '@angular/common';
 import { Component, HostListener, OnInit, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { ShiftDto } from '../../core/api/api.models';
+import { PayrollGroup, ShiftDto } from '../../core/api/api.models';
 import { ApiService } from '../../core/api/api.service';
 import { IconDirective } from '../../core/icons/icon.directive';
 import { ConfirmDialogService } from '../../core/services/confirm-dialog.service';
@@ -195,6 +195,15 @@ export interface ShiftTemplateItem {
               </div>
             </div>
             <div class="form-group">
+              <label class="form-label">Default Payroll Group (optional)</label>
+              <select class="form-control" [(ngModel)]="masterShiftForm.defaultPayrollGroupId">
+                <option value="">None (Default)</option>
+                @for (pg of activePayrollGroups(); track pg.id) {
+                  <option [value]="pg.id">{{ pg.name }}</option>
+                }
+              </select>
+            </div>
+            <div class="form-group">
               <label class="form-label">Monthly Week-Off Weekday</label>
               <select class="form-control" [(ngModel)]="masterShiftForm.monthlyWeekOffDay">
                 <option value="">None (No monthly rule)</option>
@@ -294,6 +303,7 @@ export class ShiftComponent implements OnInit {
   protected readonly editingShiftId = signal<string | null>(null);
   protected readonly templates = signal<ShiftTemplateItem[]>([]);
   protected readonly masterShifts = signal<ShiftDto[]>([]);
+  protected readonly activePayrollGroups = signal<PayrollGroup[]>([]);
   protected readonly showMasterShiftModal = signal(false);
   protected readonly editingMasterShiftId = signal<string | null>(null);
   protected masterShiftForm = {
@@ -302,6 +312,7 @@ export class ShiftComponent implements OnInit {
     endTime: '18:00',
     dailyHours: 9,
     workingDays: 'Mon, Tue, Wed, Thu, Fri, Sat',
+    defaultPayrollGroupId: '',
     monthlyWeekOffDay: '',
     weeks: [] as number[],
   };
@@ -338,6 +349,10 @@ export class ShiftComponent implements OnInit {
     });
     this.loadShiftTemplates();
     this.loadMasterShifts();
+    this.api.payrollGroups().subscribe({
+      next: (groups) => this.activePayrollGroups.set((groups || []).filter((g) => g.isActive)),
+      error: () => { },
+    });
   }
 
   protected loadMasterShifts(): void {
@@ -385,6 +400,7 @@ export class ShiftComponent implements OnInit {
         endTime: normalizeTime24h(existing.endTime) || '18:00',
         dailyHours: existing.dailyHours || 9,
         workingDays: existing.workingDays || 'Mon, Tue, Wed, Thu, Fri',
+        defaultPayrollGroupId: existing.defaultPayrollGroupId || '',
         monthlyWeekOffDay: existing.monthlyWeekOffDay !== null && existing.monthlyWeekOffDay !== undefined ? String(existing.monthlyWeekOffDay) : '',
         weeks: (existing.monthlyWeekOffWeeks || '')
           .split(',')
@@ -399,6 +415,7 @@ export class ShiftComponent implements OnInit {
         endTime: '18:00',
         dailyHours: 9,
         workingDays: 'Mon, Tue, Wed, Thu, Fri, Sat',
+        defaultPayrollGroupId: '',
         monthlyWeekOffDay: '6',
         weeks: [3],
       };
@@ -423,6 +440,7 @@ export class ShiftComponent implements OnInit {
       endTime: `${end}:00`,
       dailyHours: Number(this.masterShiftForm.dailyHours) || 9,
       workingDays: (this.masterShiftForm.workingDays || 'Mon - Fri').trim(),
+      defaultPayrollGroupId: this.masterShiftForm.defaultPayrollGroupId || null,
       monthlyWeekOffDay: dayVal,
       monthlyWeekOffWeeks: weeksVal,
     };

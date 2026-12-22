@@ -1523,6 +1523,7 @@ export class OnboardingComponent implements OnInit, OnDestroy {
     this.api.shifts().subscribe({
       next: (shifts) => {
         const list = shifts || [];
+        this.masterShiftsList = list;
         const opts = list.map((s) => ({ v: s.id, l: `${s.name} (${s.startTime} - ${s.endTime})` }));
         this.shiftOptions.set(opts);
         const currentShiftId = this.job().shiftId;
@@ -1532,6 +1533,9 @@ export class OnboardingComponent implements OnInit, OnDestroy {
             ...j,
             shiftId: matched.id,
             shift: `${matched.name} (${matched.startTime} - ${matched.endTime})`,
+            payrollGroupId: matched.defaultPayrollGroupId && this.payrollGroupOptions().some((g) => g.v === matched.defaultPayrollGroupId)
+              ? matched.defaultPayrollGroupId
+              : j.payrollGroupId,
           }));
         }
       },
@@ -1717,6 +1721,7 @@ export class OnboardingComponent implements OnInit, OnDestroy {
     { v: 'Company Admin', l: 'Company Admin' },
     { v: 'HR Manager', l: 'HR Manager' },
   ]);
+  private masterShiftsList: any[] = [];
   protected readonly shiftOptions = signal<SelectOption[]>([]);
   protected readonly paymentOptions: SelectOption[] = [
     { v: 'Bank Transfer', l: 'Bank Transfer' },
@@ -1737,7 +1742,15 @@ export class OnboardingComponent implements OnInit, OnDestroy {
 
   protected onShiftChange(shiftId: string): void {
     const label = this.shiftOptions().find((o) => o.v === shiftId)?.l ?? '';
-    this.job.update((j) => ({ ...j, shiftId, shift: label }));
+    const shiftObj = this.masterShiftsList.find((s) => s.id === shiftId);
+    const defaultPg = shiftObj?.defaultPayrollGroupId;
+    const hasActivePg = defaultPg && this.payrollGroupOptions().some((g) => g.v === defaultPg);
+    this.job.update((j) => ({
+      ...j,
+      shiftId,
+      shift: label,
+      payrollGroupId: hasActivePg ? defaultPg : j.payrollGroupId,
+    }));
   }
 
   protected patchP(key: keyof ReturnType<typeof this.personal>, value: string): void {

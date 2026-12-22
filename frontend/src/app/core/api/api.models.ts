@@ -788,6 +788,8 @@ export interface ShiftDto {
   workingDays: string;
   monthlyWeekOffDay?: number | null;
   monthlyWeekOffWeeks?: string | null;
+  defaultPayrollGroupId?: string | null;
+  defaultPayrollGroupName?: string | null;
 }
 
 export interface EmployeePunch {

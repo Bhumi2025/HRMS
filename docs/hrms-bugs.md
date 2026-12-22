@@ -26,7 +26,7 @@ Rules: fix one ID at a time. Check this list before reporting anything new. Mark
 | C02 | Holidays | Remove from Company and add on Leave page; create individually and assign automatically | Ready for testing |
 | C03 | Holidays / week off | Support a regular "3rd week" off (confirm meaning) | Ready for testing |
 | C04 | Onboarding | Designation as dropdown | Ready for testing |
-| C05 | Onboarding | Shift time linked to payroll group (confirm meaning) | Open |
+| C05 | Onboarding | Shift time linked to payroll group (confirm meaning) | Ready for testing |
 | C06 | Onboarding | Probation period, with message when completed | Open |
 | C07 | Employee | Change employee table format | Open |
 | C08 | Employee | Mobile punch not allowed by default | Open |

@@ -95,7 +95,9 @@ public sealed record ShiftDto(
     int DailyHours,
     string WorkingDays,
     int? MonthlyWeekOffDay = null,
-    string? MonthlyWeekOffWeeks = null);
+    string? MonthlyWeekOffWeeks = null,
+    Guid? DefaultPayrollGroupId = null,
+    string? DefaultPayrollGroupName = null);
 
 public sealed record SaveShiftRequest(
     [Required, MaxLength(80)] string Name,
@@ -104,4 +106,5 @@ public sealed record SaveShiftRequest(
     [Range(1, 24)] int DailyHours,
     [Required, MaxLength(60)] string WorkingDays,
     int? MonthlyWeekOffDay = null,
-    [MaxLength(20)] string? MonthlyWeekOffWeeks = null);
+    [MaxLength(20)] string? MonthlyWeekOffWeeks = null,
+    Guid? DefaultPayrollGroupId = null);

@@ -66,6 +66,10 @@ public class Shift : BaseEntity
 
     public string? MonthlyWeekOffWeeks { get; set; }
 
+    public Guid? DefaultPayrollGroupId { get; set; }
+
+    public PayrollGroup? DefaultPayrollGroup { get; set; }
+
     public ICollection<Employee> Employees { get; set; } = new List<Employee>();
 }
 

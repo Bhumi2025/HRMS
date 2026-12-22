@@ -619,13 +619,30 @@ public sealed class OrganizationService : IOrganizationService
     // ── Shifts ──
     public async Task<IReadOnlyList<ShiftDto>> GetShiftsAsync(CancellationToken ct = default)
     {
-        return await _uow.Shifts.ToListAsync(
-            _uow.Shifts.Query()
-                .OrderBy(s => s.Name)
-                .Select(s => new ShiftDto(
-                    s.Id, s.Name, s.StartTime.ToString(), s.EndTime.ToString(),
-                    s.DailyHours, s.WorkingDays, s.MonthlyWeekOffDay, s.MonthlyWeekOffWeeks)),
+        var shifts = await _uow.Shifts.ToListAsync(
+            _uow.Shifts.Query().OrderBy(s => s.Name),
             ct);
+        var groups = (await _uow.PayrollGroups.ListAsync(ct)).ToDictionary(g => g.Id, g => g.Name);
+
+        return shifts.Select(s => new ShiftDto(
+            s.Id, s.Name, s.StartTime.ToString(), s.EndTime.ToString(),
+            s.DailyHours, s.WorkingDays, s.MonthlyWeekOffDay, s.MonthlyWeekOffWeeks,
+            s.DefaultPayrollGroupId,
+            s.DefaultPayrollGroupId.HasValue && groups.TryGetValue(s.DefaultPayrollGroupId.Value, out var gn) ? gn : null)).ToList();
+    }
+
+    private async Task<PayrollGroup?> ValidateDefaultPayrollGroupAsync(Guid? payrollGroupId, CancellationToken ct)
+    {
+        if (!payrollGroupId.HasValue || payrollGroupId.Value == Guid.Empty)
+        {
+            return null;
+        }
+        var group = await _uow.PayrollGroups.GetByIdAsync(payrollGroupId.Value, ct);
+        if (group is null || !group.IsActive)
+        {
+            throw new ValidationException("Selected default payroll group does not exist or is inactive.");
+        }
+        return group;
     }
 
     private static (int? Day, string? Weeks) ValidateMonthlyWeekOff(int? day, string? weeks)
@@ -667,6 +684,7 @@ public sealed class OrganizationService : IOrganizationService
         }
 
         var (weekOffDay, weekOffWeeks) = ValidateMonthlyWeekOff(request.MonthlyWeekOffDay, request.MonthlyWeekOffWeeks);
+        var defaultGroup = await ValidateDefaultPayrollGroupAsync(request.DefaultPayrollGroupId, ct);
 
         var shift = new Shift
         {
@@ -677,13 +695,15 @@ public sealed class OrganizationService : IOrganizationService
             WorkingDays = request.WorkingDays.Trim(),
             MonthlyWeekOffDay = weekOffDay,
             MonthlyWeekOffWeeks = weekOffWeeks,
+            DefaultPayrollGroupId = defaultGroup?.Id,
         };
 
         await _uow.Shifts.AddAsync(shift, ct);
         await _uow.SaveChangesAsync(ct);
         return new ShiftDto(
             shift.Id, shift.Name, shift.StartTime.ToString(), shift.EndTime.ToString(),
-            shift.DailyHours, shift.WorkingDays, shift.MonthlyWeekOffDay, shift.MonthlyWeekOffWeeks);
+            shift.DailyHours, shift.WorkingDays, shift.MonthlyWeekOffDay, shift.MonthlyWeekOffWeeks,
+            defaultGroup?.Id, defaultGroup?.Name);
     }
 
     public async Task<ShiftDto> UpdateShiftAsync(Guid id, SaveShiftRequest request, CancellationToken ct = default)
@@ -694,6 +714,7 @@ public sealed class OrganizationService : IOrganizationService
         }
 
         var (weekOffDay, weekOffWeeks) = ValidateMonthlyWeekOff(request.MonthlyWeekOffDay, request.MonthlyWeekOffWeeks);
+        var defaultGroup = await ValidateDefaultPayrollGroupAsync(request.DefaultPayrollGroupId, ct);
 
         var shift = await _uow.Shifts.GetByIdAsync(id, ct)
                     ?? throw NotFoundException.For("Shift", id);
@@ -705,12 +726,14 @@ public sealed class OrganizationService : IOrganizationService
         shift.WorkingDays = request.WorkingDays.Trim();
         shift.MonthlyWeekOffDay = weekOffDay;
         shift.MonthlyWeekOffWeeks = weekOffWeeks;
+        shift.DefaultPayrollGroupId = defaultGroup?.Id;
 
         _uow.Shifts.Update(shift);
         await _uow.SaveChangesAsync(ct);
         return new ShiftDto(
             shift.Id, shift.Name, shift.StartTime.ToString(), shift.EndTime.ToString(),
-            shift.DailyHours, shift.WorkingDays, shift.MonthlyWeekOffDay, shift.MonthlyWeekOffWeeks);
+            shift.DailyHours, shift.WorkingDays, shift.MonthlyWeekOffDay, shift.MonthlyWeekOffWeeks,
+            defaultGroup?.Id, defaultGroup?.Name);
     }
 
     public async Task DeleteShiftAsync(Guid id, CancellationToken ct = default)

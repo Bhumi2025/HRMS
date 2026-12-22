@@ -50,4 +50,37 @@ public sealed class ShiftWeekOffTests
         Assert.False(AttendanceService.IsEmployeeWeekOff(emp, new DateOnly(2026, 12, 26)));
         Assert.True(AttendanceService.IsEmployeeWeekOff(emp, new DateOnly(2026, 12, 20))); // Sunday still off
     }
+
+    [Fact]
+    public async Task Shift_DefaultPayrollGroup_PersistsValidGroup_AndRejectsInactiveOrMissingGroup()
+    {
+        var db = new HrmsDbContext(new DbContextOptionsBuilder<HrmsDbContext>()
+            .UseInMemoryDatabase("shift-c05-" + Guid.NewGuid())
+            .Options);
+
+        var activeGroup = new PayrollGroup { Name = "Standard Staff", IsActive = true };
+        var inactiveGroup = new PayrollGroup { Name = "Archived Group", IsActive = false };
+        db.PayrollGroups.AddRange(activeGroup, inactiveGroup);
+        await db.SaveChangesAsync();
+
+        var uow = new UnitOfWork(db);
+        var orgSvc = new OrganizationService(uow);
+
+        // Inactive group rejected
+        await Assert.ThrowsAsync<ValidationException>(() => orgSvc.CreateShiftAsync(new SaveShiftRequest(
+            "Day Shift", new TimeOnly(9, 0), new TimeOnly(18, 0), 9, "Mon - Fri",
+            DefaultPayrollGroupId: inactiveGroup.Id)));
+
+        // Missing group rejected
+        await Assert.ThrowsAsync<ValidationException>(() => orgSvc.CreateShiftAsync(new SaveShiftRequest(
+            "Day Shift", new TimeOnly(9, 0), new TimeOnly(18, 0), 9, "Mon - Fri",
+            DefaultPayrollGroupId: Guid.NewGuid())));
+
+        // Valid active group persists and returns in GetShiftsAsync
+        var created = await orgSvc.CreateShiftAsync(new SaveShiftRequest(
+            "Day Shift", new TimeOnly(9, 0), new TimeOnly(18, 0), 9, "Mon - Fri",
+            DefaultPayrollGroupId: activeGroup.Id));
+        Assert.Equal(activeGroup.Id, created.DefaultPayrollGroupId);
+        Assert.Equal("Standard Staff", created.DefaultPayrollGroupName);
+    }
 }
