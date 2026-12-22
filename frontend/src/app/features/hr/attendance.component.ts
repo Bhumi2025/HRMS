@@ -209,7 +209,7 @@ interface MusterDay {
                 [ngModel]="searchKeyword()"
                 (ngModelChange)="onSearchInput($event)"
                 (search)="onSearchInput($any($event.target).value)"
-                autocomplete="new-password"
+                autocomplete="off"
                 autocorrect="off"
                 autocapitalize="off"
                 spellcheck="false"

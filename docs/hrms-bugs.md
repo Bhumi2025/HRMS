@@ -14,7 +14,7 @@ Rules: fix one ID at a time. Check this list before reporting anything new. Mark
 | B06 | Onboarding | Date validation | Ready for testing |
 | B07 | Onboarding | Department validation | Ready for testing |
 | B08 | Company panel | Cannot add company logo | Ready for testing |
-| B09 | All forms | "Save password" popup opens when adding or updating details (including designation and department) | Open |
+| B09 | All forms | "Save password" popup opens when adding or updating details (including designation and department) | Ready for testing |
 | B10 | Navigation | Fix navigation (which screen?) | Open |
 | B11 | Attendance | Adjust spacing | Open |
 

@@ -129,11 +129,6 @@ import { SelectComponent, SelectOption } from '../../shared/select.component';
 
             <!-- Search (Chrome autofill protected) -->
             <div class="search-wrap">
-              <!-- Off-screen Chrome Autofill Sink -->
-              <div style="position: absolute; width: 0; height: 0; overflow: hidden; opacity: 0; pointer-events: none;" aria-hidden="true">
-                <input type="text" name="chrome_sink_username" tabindex="-1" autocomplete="username" />
-                <input type="password" name="chrome_sink_password" tabindex="-1" autocomplete="current-password" />
-              </div>
               <span [appIcon]="'search'" class="search-icon"></span>
               <input
                 type="search"

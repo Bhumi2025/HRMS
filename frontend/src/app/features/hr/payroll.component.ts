@@ -124,10 +124,6 @@ export interface ComprehensivePayrollRow {
         <div class="card-title">Payroll Register</div>
         
         <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
-          <!-- Hidden anti-autofill decoys to trap password manager autofill -->
-          <input type="text" style="display:none" aria-hidden="true" autocomplete="username" tabindex="-1" />
-          <input type="password" style="display:none" aria-hidden="true" autocomplete="current-password" tabindex="-1" />
-
           <!-- Instant Search Input with Icon and Clear Button -->
           <div style="position: relative; display: flex; align-items: center;">
             <span style="position: absolute; left: 10px; color: var(--muted); pointer-events: none; display: flex;">
@@ -149,7 +145,7 @@ export interface ComprehensivePayrollRow {
               (input)="onSearchInput($any($event.target).value, $event)"
               (change)="onSearchInput($any($event.target).value, $event)"
               (search)="onSearchInput($any($event.target).value, $event)"
-              autocomplete="new-password"
+              autocomplete="off"
               autocorrect="off"
               autocapitalize="off"
               spellcheck="false"

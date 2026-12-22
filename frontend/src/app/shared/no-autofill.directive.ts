@@ -15,7 +15,8 @@ export class NoAutofillDirective implements OnInit, AfterViewInit, OnDestroy {
 
   ngOnInit(): void {
     const el = this.elRef.nativeElement;
-    el.setAttribute('autocomplete', 'new-password');
+    el.setAttribute('autocomplete', 'off');
+    el.setAttribute('aria-autocomplete', 'none');
     el.setAttribute('autocorrect', 'off');
     el.setAttribute('autocapitalize', 'off');
     el.setAttribute('spellcheck', 'false');

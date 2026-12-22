@@ -338,10 +338,6 @@ function emptyTenantForm(): CreateCompanyRequest {
               @if (isSuperAdmin() && activeTab() === 'directory') {
                 <!-- Super Admin Tenant Companies Search Header + New Company Button -->
                 <div class="sa-company-controls" style="display: flex; align-items: center; gap: 12px; flex-wrap: wrap;">
-                  <!-- Anti-autofill decoy inputs to trap browser password manager autofill -->
-                  <input type="text" style="display:none" aria-hidden="true" autocomplete="username" tabindex="-1" />
-                  <input type="password" style="display:none" aria-hidden="true" autocomplete="current-password" tabindex="-1" />
-
                   <div class="input-group sa-search-box" style="max-width: 280px; position: relative; display: flex; align-items: center;">
                     <span class="input-icon" [appIcon]="'search'"></span>
                     <input 
