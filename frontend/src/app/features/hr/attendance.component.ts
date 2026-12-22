@@ -105,6 +105,9 @@ interface MusterDay {
             <span [appIcon]="'download'"></span> Export CSV
           </button>
           @if (perms.canCreate('Attendance')) {
+            <button class="btn btn-outline btn-sm" style="display: flex; align-items: center; gap: 6px;" (click)="openManualAttendanceModal()">
+              <span [appIcon]="'plus'"></span> + Manual Attendance
+            </button>
             <button class="btn btn-primary btn-sm" style="display: flex; align-items: center; gap: 6px;" (click)="openQuickPunchModal()">
               <span [appIcon]="'clock'"></span> + Record Punch
             </button>
@@ -1006,6 +1009,76 @@ interface MusterDay {
     }
 
     <!-- Modal: Quick Live Punch -->
+    @if (showManualModal()) {
+      <div class="modal-overlay open" (click)="showManualModal.set(false)">
+        <div class="modal" style="max-width: 520px; width: 100%;" (click)="$event.stopPropagation()">
+          <div class="modal-header">
+            <div>
+              <div style="font-size: 1.15rem; font-weight: 700; color: var(--text, #0f172a);">Add Manual Attendance</div>
+              <div style="font-size: 12px; color: var(--muted, #64748b); margin-top: 2px;">Record or update daily attendance for an employee (reason required)</div>
+            </div>
+            <button class="btn btn-ghost btn-sm" (click)="showManualModal.set(false)"><span [appIcon]="'x'"></span></button>
+          </div>
+          <div class="modal-body" style="padding: 18px 24px;">
+            <div class="form-group" style="margin-bottom: 14px;">
+              <label class="form-label" style="font-size: 13px; font-weight: 600;">Employee <span style="color: var(--danger)">*</span></label>
+              <app-select
+                width="100%"
+                placeholder="Select Employee"
+                [options]="employeeDeptOptions()"
+                [(ngModel)]="manualForm.employeeId"
+              />
+            </div>
+
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 14px;">
+              <div class="form-group" style="margin: 0;">
+                <label class="form-label" style="font-size: 13px; font-weight: 600;">Date <span style="color: var(--danger)">*</span></label>
+                <input class="form-control" type="date" [(ngModel)]="manualForm.date" />
+              </div>
+              <div class="form-group" style="margin: 0;">
+                <label class="form-label" style="font-size: 13px; font-weight: 600;">Status <span style="color: var(--danger)">*</span></label>
+                <select class="form-control" [(ngModel)]="manualForm.status">
+                  <option value="Present">Present</option>
+                  <option value="HalfDay">Half Day</option>
+                  <option value="Late">Late</option>
+                  <option value="Absent">Absent</option>
+                  <option value="Weekend">Week Off</option>
+                </select>
+              </div>
+            </div>
+
+            @if (manualForm.status !== 'Absent' && manualForm.status !== 'Weekend') {
+              <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 14px;">
+                <div class="form-group" style="margin: 0;">
+                  <label class="form-label" style="font-size: 13px; font-weight: 600;">Check In <span style="color: var(--danger)">*</span></label>
+                  <app-time-picker [(ngModel)]="manualForm.checkIn" />
+                </div>
+                <div class="form-group" style="margin: 0;">
+                  <label class="form-label" style="font-size: 13px; font-weight: 600;">Check Out <span style="color: var(--danger)">*</span></label>
+                  <app-time-picker [(ngModel)]="manualForm.checkOut" />
+                </div>
+              </div>
+            }
+
+            <div class="form-group" style="margin-bottom: 4px;">
+              <label class="form-label" style="font-size: 13px; font-weight: 600;">Reason <span style="color: var(--danger)">*</span></label>
+              <textarea class="form-control" rows="2" [(ngModel)]="manualForm.reason" placeholder="Enter reason for manual attendance entry..."></textarea>
+            </div>
+          </div>
+          <div class="modal-footer" style="padding: 14px 24px; background: var(--surface-2); border-top: 1px solid var(--border);">
+            <button class="btn btn-outline" (click)="showManualModal.set(false)" [disabled]="savingManual()">Cancel</button>
+            <button class="btn btn-primary" (click)="submitManualAttendance()" [disabled]="savingManual()">
+              @if (savingManual()) {
+                Saving...
+              } @else {
+                Save Attendance
+              }
+            </button>
+          </div>
+        </div>
+      </div>
+    }
+
     @if (showPunchModal()) {
       <div class="modal-overlay open" (click)="showPunchModal.set(false)">
         <div class="modal" style="max-width: 520px; width: 100%;" (click)="$event.stopPropagation()">
@@ -2524,6 +2597,8 @@ export class AttendanceComponent implements OnInit, AfterViewInit, OnDestroy {
   protected readonly musterDays = signal<MusterDay[]>([]);
   protected readonly showRegModal = signal(false);
   protected readonly showPunchModal = signal(false);
+  protected readonly showManualModal = signal(false);
+  protected readonly savingManual = signal(false);
   protected readonly showDayDetailModal = signal(false);
   protected readonly selectedDetailDay = signal<MusterDay | null>(null);
   protected readonly recordingPunch = signal(false);
@@ -2574,6 +2649,15 @@ export class AttendanceComponent implements OnInit, AfterViewInit, OnDestroy {
     punchDate: new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date()),
     punchTime: '',
     note: '',
+  };
+
+  protected manualForm = {
+    employeeId: '',
+    date: new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date()),
+    checkIn: '09:00',
+    checkOut: '18:00',
+    status: 'Present',
+    reason: '',
   };
 
   protected readonly kpis = signal([
@@ -4108,6 +4192,68 @@ export class AttendanceComponent implements OnInit, AfterViewInit, OnDestroy {
         this.punchForm.punchType = isWorking ? 'ClockOut' : 'ClockIn';
       },
     });
+  }
+
+  protected openManualAttendanceModal(): void {
+    const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
+    this.manualForm.date = this.filterDate() || today;
+    if (this.tab() === 'muster' && this.selectedMusterEmpId()) {
+      this.manualForm.employeeId = this.selectedMusterEmpId();
+    } else if (this.employees().length > 0 && !this.manualForm.employeeId) {
+      this.manualForm.employeeId = this.employees()[0].id;
+    }
+    this.manualForm.status = 'Present';
+    this.manualForm.checkIn = '09:00';
+    this.manualForm.checkOut = '18:00';
+    this.manualForm.reason = '';
+    this.showManualModal.set(true);
+  }
+
+  protected submitManualAttendance(): void {
+    if (!this.manualForm.employeeId) {
+      this.toast.show('Please select an employee', 'danger');
+      return;
+    }
+    if (!this.manualForm.date) {
+      this.toast.show('Please select a date', 'warning');
+      return;
+    }
+    const reason = (this.manualForm.reason || '').trim();
+    if (!reason) {
+      this.toast.show('Please provide a reason for manual attendance', 'warning');
+      return;
+    }
+    const needsTimes = this.manualForm.status !== 'Absent' && this.manualForm.status !== 'Weekend';
+    const checkInNorm = needsTimes ? normalizeTime24h(this.manualForm.checkIn) : null;
+    const checkOutNorm = needsTimes ? normalizeTime24h(this.manualForm.checkOut) : null;
+    if (needsTimes && (!checkInNorm || !checkOutNorm)) {
+      this.toast.show('Please specify valid check-in and check-out times', 'warning');
+      return;
+    }
+
+    this.savingManual.set(true);
+    this.api
+      .recordManualAttendance({
+        employeeId: this.manualForm.employeeId,
+        date: this.manualForm.date,
+        status: this.manualForm.status,
+        checkIn: checkInNorm ? `${checkInNorm}:00` : null,
+        checkOut: checkOutNorm ? `${checkOutNorm}:00` : null,
+        reason,
+      })
+      .subscribe({
+        next: (res) => {
+          this.savingManual.set(false);
+          this.showManualModal.set(false);
+          this.toast.show(`Manual attendance saved (${res.status})`, 'success');
+          this.loadDailyAttendance();
+          this.generateMuster();
+        },
+        error: (err) => {
+          this.savingManual.set(false);
+          this.toast.show(extractApiError(err, 'Failed to save manual attendance'), 'danger');
+        },
+      });
   }
 
   protected submitQuickPunch(): void {

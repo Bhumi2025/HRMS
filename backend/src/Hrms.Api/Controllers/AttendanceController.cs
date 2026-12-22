@@ -91,6 +91,14 @@ public sealed class AttendanceController : ControllerBase
         CancellationToken ct) =>
         Ok(await _attendance.RecordPunchAsync(request, ct));
 
+    [HttpPost("manual")]
+    [Authorize(Policy = "HrAdmin")]
+    [ProducesResponseType(typeof(AttendanceRecordDto), StatusCodes.Status200OK)]
+    public async Task<ActionResult<AttendanceRecordDto>> ManualAttendance(
+        [FromBody] CreateManualAttendanceRequest request,
+        CancellationToken ct) =>
+        Ok(await _attendance.RecordManualAttendanceAsync(request, ct));
+
     /// <summary>Records a centralized Face-Verified & Geofenced Punch-In / Punch-Out by HR Manager.</summary>
     [HttpPost("centralized-punch")]
     [Authorize(Policy = "HrAdmin")]

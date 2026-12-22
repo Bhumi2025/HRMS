@@ -660,6 +660,7 @@ public sealed class AttendanceService : IAttendanceService
 
         if (approved)
         {
+            await EnsurePayrollMonthNotLockedAsync(entity.Date, ct);
             await ApplyRegularizationToAttendanceAsync(entity, entity.Employee, ct);
         }
 
@@ -816,6 +817,182 @@ public sealed class AttendanceService : IAttendanceService
 
     private bool IsHrOrAdminCaller() => _currentUser.IsHrOrAdmin();
 
+    private async Task EnsurePayrollMonthNotLockedAsync(DateOnly date, CancellationToken ct)
+    {
+        var lockedRun = await _uow.PayrollRuns.FirstOrDefaultAsync(
+            _uow.PayrollRuns.Query().Where(p => p.Month == date.Month && p.Year == date.Year && p.Status == PayrollStatus.Processed),
+            ct);
+        if (lockedRun != null)
+        {
+            throw new ConflictException($"Payroll for {date:MMMM yyyy} is finalized and locked. Attendance for this month cannot be edited.");
+        }
+    }
+
+    public async Task<AttendanceRecordDto> RecordManualAttendanceAsync(CreateManualAttendanceRequest request, CancellationToken ct = default)
+    {
+        if (!IsHrOrAdminCaller())
+        {
+            throw new ForbiddenException("Only HR or Admin users can manually add or update attendance records.");
+        }
+        if (request.EmployeeId == Guid.Empty)
+        {
+            throw new ValidationException("Employee is required.");
+        }
+        if (string.IsNullOrWhiteSpace(request.Reason))
+        {
+            throw new ValidationException("A reason is required for manual attendance entry.");
+        }
+
+        var (tz, _, _) = await GetCompanyTimeZoneAsync(ct);
+        var localToday = DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, tz));
+        if (request.Date > localToday)
+        {
+            throw new ValidationException("Cannot record manual attendance for a future date.");
+        }
+
+        await EnsurePayrollMonthNotLockedAsync(request.Date, ct);
+
+        var employee = await _uow.Employees.GetWithDetailsAsync(request.EmployeeId, ct)
+                       ?? await _uow.Employees.GetByIdAsync(request.EmployeeId, ct)
+                       ?? throw NotFoundException.For("Employee", request.EmployeeId);
+
+        if (!Enum.TryParse<AttendanceStatus>(request.Status, true, out var status) ||
+            (status != AttendanceStatus.Present &&
+             status != AttendanceStatus.Late &&
+             status != AttendanceStatus.HalfDay &&
+             status != AttendanceStatus.Absent &&
+             status != AttendanceStatus.Weekend))
+        {
+            throw new ValidationException("Invalid attendance status. Allowed values: Present, Late, HalfDay, Absent, Weekend.");
+        }
+
+        TimeOnly? checkIn = null;
+        TimeOnly? checkOut = null;
+        int breakMinutes = 0;
+        decimal workHours = 0m;
+
+        var (_, _, lateGraceMinutes, shiftStart, _) = GetShiftParameters(employee.Shift);
+
+        if (status != AttendanceStatus.Absent && status != AttendanceStatus.Weekend)
+        {
+            if (!request.CheckIn.HasValue || !request.CheckOut.HasValue)
+            {
+                throw new ValidationException("Check-in and check-out times are required for Present, Late, or HalfDay attendance.");
+            }
+            checkIn = request.CheckIn.Value;
+            checkOut = request.CheckOut.Value;
+            var span = checkOut.Value > checkIn.Value
+                ? checkOut.Value.ToTimeSpan() - checkIn.Value.ToTimeSpan()
+                : (TimeSpan.FromHours(24) - checkIn.Value.ToTimeSpan()) + checkOut.Value.ToTimeSpan();
+            var totalHours = (decimal)Math.Max(0, span.TotalHours);
+            breakMinutes = request.BreakMinutes ?? (totalHours >= 5.0m ? 60 : 0);
+            workHours = Math.Max(0, Math.Round(totalHours - (breakMinutes / 60m), 2));
+
+            if (status == AttendanceStatus.Present && checkIn.Value > shiftStart.AddMinutes(lateGraceMinutes))
+            {
+                status = AttendanceStatus.Late;
+            }
+        }
+
+        var actor = _currentUser.Email ?? _currentUser.Role ?? "HR";
+        var reasonText = request.Reason.Trim();
+        var historyEntry = $"[Manual Entry by {actor} on {DateTime.UtcNow:yyyy-MM-dd HH:mm} UTC: {status}] Reason: {reasonText}";
+
+        var record = await _uow.Attendance.GetForEmployeeDateAsync(employee.Id, request.Date, ct);
+        if (record is null)
+        {
+            record = new AttendanceRecord
+            {
+                EmployeeId = employee.Id,
+                Date = request.Date,
+                CheckIn = checkIn,
+                CheckOut = checkOut,
+                BreakMinutes = breakMinutes,
+                WorkHours = workHours,
+                Status = status,
+                Notes = historyEntry
+            };
+            await _uow.Attendance.AddAsync(record, ct);
+        }
+        else
+        {
+            record.CheckIn = checkIn;
+            record.CheckOut = checkOut;
+            record.BreakMinutes = breakMinutes;
+            record.WorkHours = workHours;
+            record.Status = status;
+            record.Notes = string.IsNullOrWhiteSpace(record.Notes) ? historyEntry : $"{record.Notes} | {historyEntry}";
+            _uow.Attendance.Update(record);
+        }
+
+        var dayStartUtc = TimeZoneInfo.ConvertTimeToUtc(request.Date.ToDateTime(TimeOnly.MinValue), tz);
+        var dayEndUtc = TimeZoneInfo.ConvertTimeToUtc(request.Date.AddDays(1).ToDateTime(TimeOnly.MinValue), tz);
+        var existingPunches = await _uow.Punches.ToListAsync(
+            _uow.Punches.Query().Where(p => p.EmployeeId == employee.Id && p.PunchTime >= dayStartUtc && p.PunchTime < dayEndUtc),
+            ct);
+        if (existingPunches.Count > 0)
+        {
+            _uow.Punches.RemoveRange(existingPunches);
+        }
+
+        if (checkIn.HasValue && checkOut.HasValue)
+        {
+            var inUtc = TimeZoneInfo.ConvertTimeToUtc(request.Date.ToDateTime(checkIn.Value), tz);
+            var outDate = checkOut.Value > checkIn.Value ? request.Date : request.Date.AddDays(1);
+            var outUtc = TimeZoneInfo.ConvertTimeToUtc(outDate.ToDateTime(checkOut.Value), tz);
+
+            await _uow.Punches.AddAsync(new EmployeePunch
+            {
+                EmployeeId = employee.Id,
+                PunchTime = inUtc,
+                PunchType = PunchType.ClockIn,
+                Note = historyEntry,
+                Device = "Manual Attendance (HR)",
+                IsOpen = false
+            }, ct);
+            await _uow.Punches.AddAsync(new EmployeePunch
+            {
+                EmployeeId = employee.Id,
+                PunchTime = outUtc,
+                PunchType = PunchType.ClockOut,
+                Note = historyEntry,
+                Device = "Manual Attendance (HR)",
+                IsOpen = false
+            }, ct);
+        }
+
+        var targetUser = await _uow.Users.FirstOrDefaultAsync(
+            _uow.Users.Query().Where(u => u.EmployeeId == employee.Id || (employee.Email != null && u.Email == employee.Email)), ct);
+        var manualNotifMsg = $"Attendance for {employee.FirstName} {employee.LastName} on {request.Date:MMM d, yyyy} was set to {status}. Reason: {reasonText}";
+        if (manualNotifMsg.Length > 490) manualNotifMsg = manualNotifMsg[..490];
+        await _uow.Notifications.AddAsync(new Notification
+        {
+            UserId = targetUser?.Id,
+            IconKey = "clock",
+            Title = "Manual Attendance Updated",
+            Message = manualNotifMsg,
+            TimeLabel = "Just now",
+            IsRead = false,
+            CreatedAtUtc = DateTime.UtcNow,
+        }, ct);
+
+        await _uow.SaveChangesAsync(ct);
+
+        var name = $"{employee.FirstName} {employee.LastName}".Trim();
+        var initials = $"{(employee.FirstName.Length > 0 ? employee.FirstName[0] : ' ')}{(employee.LastName.Length > 0 ? employee.LastName[0] : ' ')}".Trim().ToUpperInvariant();
+        return new AttendanceRecordDto(
+            record.Id,
+            employee.Id,
+            name,
+            initials,
+            record.Date,
+            record.CheckIn?.ToString("HH:mm"),
+            record.CheckOut?.ToString("HH:mm"),
+            record.BreakMinutes,
+            record.WorkHours,
+            record.Status.ToString());
+    }
+
     public async Task<EmployeePunchDto> RecordPunchAsync(CreatePunchRequest request, CancellationToken ct = default)
     {
         var isHrOrAdmin = IsHrOrAdminCaller();
@@ -844,6 +1021,10 @@ public sealed class AttendanceService : IAttendanceService
 
         var hasCustomTimestamp = isHrOrAdmin && (request.PunchDate.HasValue || request.PunchTime.HasValue);
         var targetLocalDate = hasCustomTimestamp ? (request.PunchDate ?? localToday) : localToday;
+        if (hasCustomTimestamp)
+        {
+            await EnsurePayrollMonthNotLockedAsync(targetLocalDate, ct);
+        }
         var targetLocalTime = hasCustomTimestamp ? (request.PunchTime ?? TimeOnly.FromDateTime(localNow)) : TimeOnly.FromDateTime(localNow);
         var effectiveLocalDt = hasCustomTimestamp ? targetLocalDate.ToDateTime(targetLocalTime) : localNow;
         var effectiveUtc = hasCustomTimestamp ? TimeZoneInfo.ConvertTimeToUtc(effectiveLocalDt, tz) : nowUtc;

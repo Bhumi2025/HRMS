@@ -98,6 +98,15 @@ public sealed record CreatePunchRequest(
     DateOnly? PunchDate = null,
     TimeOnly? PunchTime = null);
 
+public sealed record CreateManualAttendanceRequest(
+    Guid EmployeeId,
+    DateOnly Date,
+    TimeOnly? CheckIn,
+    TimeOnly? CheckOut,
+    string Status,
+    [Required, MaxLength(500)] string Reason,
+    int? BreakMinutes = null);
+
 public sealed record DailyAttendanceCloseoutResult(
     DateOnly TargetDate,
     int ClosedIncompletePunches,

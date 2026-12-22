@@ -8,7 +8,7 @@ Rules: fix one ID at a time. Check this list before reporting anything new. Mark
 |---|---|---|---|
 | B01 | Company panel | Suspending a company has no effect | Ready for testing |
 | B02 | Attendance | Day calculation is wrong | Ready for testing |
-| B03 | Attendance | Cannot add attendance manually | Open |
+| B03 | Attendance | Cannot add attendance manually | Ready for testing |
 | B04 | Onboarding | Shift mismatch / conflict | Open |
 | B05 | Onboarding | Designation conflict | Open |
 | B06 | Onboarding | Date validation | Open |

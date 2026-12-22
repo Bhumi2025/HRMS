@@ -122,6 +122,8 @@ public interface IAttendanceService
 
     Task<EmployeePunchDto> RecordPunchAsync(CreatePunchRequest request, CancellationToken ct = default);
 
+    Task<AttendanceRecordDto> RecordManualAttendanceAsync(CreateManualAttendanceRequest request, CancellationToken ct = default);
+
     Task<EmployeePunchStatusDto> GetPunchStatusAsync(Guid? employeeId, CancellationToken ct = default);
 
     Task<IReadOnlyList<EmployeePunchDto>> GetTodayPunchesAsync(Guid? employeeId, CancellationToken ct = default);

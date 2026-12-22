@@ -830,6 +830,18 @@ export class ApiService {
     return this.http.post<EmployeePunch>(this.url('/attendance/punch'), payload);
   }
 
+  recordManualAttendance(payload: {
+    employeeId: string;
+    date: string;
+    checkIn?: string | null;
+    checkOut?: string | null;
+    status: string;
+    reason: string;
+    breakMinutes?: number | null;
+  }): Observable<any> {
+    return this.http.post<any>(this.url('/attendance/manual'), payload);
+  }
+
   punchStatus(employeeId?: string): Observable<EmployeePunchStatus> {
     return this.http.get<EmployeePunchStatus>(this.url('/attendance/punch/status'), { params: toParams({ employeeId }) });
   }
