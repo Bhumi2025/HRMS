@@ -17,17 +17,22 @@ public sealed class AttendanceService : IAttendanceService
     private readonly ICurrentUser _currentUser;
     private readonly ITenantContext? _tenantContext;
     private readonly FaceRecognitionOptions _faceOptions;
+    private readonly TimeProvider _timeProvider;
+
+    private DateTime UtcNow => _timeProvider.GetUtcNow().UtcDateTime;
 
     public AttendanceService(
         IUnitOfWork uow,
         ICurrentUser currentUser,
         ITenantContext? tenantContext = null,
-        IOptions<FaceRecognitionOptions>? faceOptions = null)
+        IOptions<FaceRecognitionOptions>? faceOptions = null,
+        TimeProvider? timeProvider = null)
     {
         _uow = uow;
         _currentUser = currentUser;
         _tenantContext = tenantContext;
         _faceOptions = faceOptions?.Value ?? new FaceRecognitionOptions();
+        _timeProvider = timeProvider ?? TimeProvider.System;
     }
 
     public async Task<AttendanceSummaryDto> GetSummaryAsync(CancellationToken ct = default)
@@ -71,7 +76,7 @@ public sealed class AttendanceService : IAttendanceService
         var lastDay = new DateOnly(year, month, daysInMonth);
         var records = await _uow.Attendance.ListForEmployeeMonthAsync(employeeId, year, month, ct);
         var byDate = records.ToDictionary(r => r.Date);
-        var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, tz));
+        var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(UtcNow, tz));
 
         var leaves = await _uow.LeaveRequests.ToListAsync(
             _uow.LeaveRequests.Query().Where(l => l.EmployeeId == employeeId && l.Status == LeaveStatus.Approved && l.FromDate <= lastDay && l.ToDate >= first),
@@ -234,7 +239,7 @@ public sealed class AttendanceService : IAttendanceService
                     if (date == today)
                     {
                         var lastP = sortedPunches.Last();
-                        var nowUtc = DateTime.UtcNow;
+                        var nowUtc = UtcNow;
                         if ((lastP.PunchType == "ClockIn" || lastP.PunchType == "BreakOut") && wOpen.HasValue)
                         {
                             var diff = nowUtc - wOpen.Value;
@@ -684,7 +689,7 @@ public sealed class AttendanceService : IAttendanceService
     {
         var settings = await _uow.CompanySettings.FirstOrDefaultAsync(
             _uow.CompanySettings.Query().OrderBy(c => c.CreatedAtUtc), ct);
-        var timeZoneName = !string.IsNullOrWhiteSpace(settings?.TimeZone) ? settings.TimeZone : "UTC";
+        var timeZoneName = !string.IsNullOrWhiteSpace(settings?.TimeZone) ? settings.TimeZone : "Asia/Kolkata";
         var maxDuration = (settings?.MaxPunchDurationHours ?? 0) > 0 ? settings!.MaxPunchDurationHours : 16;
         return (ResolveTimeZone(timeZoneName), timeZoneName, maxDuration);
     }
@@ -844,7 +849,7 @@ public sealed class AttendanceService : IAttendanceService
         }
 
         var (tz, _, _) = await GetCompanyTimeZoneAsync(ct);
-        var localToday = DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, tz));
+        var localToday = DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(UtcNow, tz));
         if (request.Date > localToday)
         {
             throw new ValidationException("Cannot record manual attendance for a future date.");
@@ -1015,7 +1020,7 @@ public sealed class AttendanceService : IAttendanceService
         }
 
         var (tz, tzName, maxPunchDurationHours) = await GetCompanyTimeZoneAsync(ct);
-        var nowUtc = DateTime.UtcNow;
+        var nowUtc = UtcNow;
         var localNow = TimeZoneInfo.ConvertTimeFromUtc(nowUtc, tz);
         var localToday = DateOnly.FromDateTime(localNow);
 
@@ -1416,14 +1421,14 @@ public sealed class AttendanceService : IAttendanceService
         {
             // Admin/HR user with no linked employee — return a safe default
             var (_, defaultTz, _) = await GetCompanyTimeZoneAsync(ct);
-            return new EmployeePunchStatusDto(false, null, DateTime.UtcNow, defaultTz, null, 0, 0, null, Array.Empty<EmployeePunchDto>(), false, null, null);
+            return new EmployeePunchStatusDto(false, null, UtcNow, defaultTz, null, 0, 0, null, Array.Empty<EmployeePunchDto>(), false, null, null);
         }
         var targetEmpId = nullableId.Value;
         var employee = await _uow.Employees.GetWithDetailsAsync(targetEmpId, ct)
                        ?? await _uow.Employees.GetByIdAsync(targetEmpId, ct);
 
         var (tz, tzName, maxPunchDurationHours) = await GetCompanyTimeZoneAsync(ct);
-        var nowUtc = DateTime.UtcNow;
+        var nowUtc = UtcNow;
         var localNow = TimeZoneInfo.ConvertTimeFromUtc(nowUtc, tz);
         var localToday = DateOnly.FromDateTime(localNow);
 
@@ -1631,7 +1636,7 @@ public sealed class AttendanceService : IAttendanceService
         var companySettings = await _uow.CompanySettings.FirstOrDefaultAsync(
             _uow.CompanySettings.Query().OrderBy(c => c.CreatedAtUtc), ct);
         var workingDaysPerWeek = companySettings?.WorkingDaysPerWeek ?? 5.0m;
-        var nowUtc = DateTime.UtcNow;
+        var nowUtc = UtcNow;
         var localNow = TimeZoneInfo.ConvertTimeFromUtc(nowUtc, tz);
         var localToday = DateOnly.FromDateTime(localNow);
 
@@ -1667,7 +1672,7 @@ public sealed class AttendanceService : IAttendanceService
         var companySettings = await _uow.CompanySettings.FirstOrDefaultAsync(
             _uow.CompanySettings.Query().OrderBy(c => c.CreatedAtUtc), ct);
         var workingDaysPerWeek = companySettings?.WorkingDaysPerWeek ?? 5.0m;
-        var nowUtc = DateTime.UtcNow;
+        var nowUtc = UtcNow;
         var localNow = TimeZoneInfo.ConvertTimeFromUtc(nowUtc, tz);
         var localToday = DateOnly.FromDateTime(localNow);
         var target = targetDate ?? localToday;
@@ -1856,7 +1861,8 @@ public sealed class AttendanceService : IAttendanceService
     /// <summary>Today's records, or the most recent day that has any records.</summary>
     private async Task<IReadOnlyList<AttendanceRecord>> LoadLatestDayAsync(CancellationToken ct)
     {
-        var today = DateOnly.FromDateTime(DateTime.UtcNow);
+        var (tz, _, _) = await GetCompanyTimeZoneAsync(ct);
+        var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(UtcNow, tz));
         var records = await _uow.Attendance.ListByDateAsync(today, ct);
         if (records.Count > 0) return records;
 
@@ -2379,7 +2385,7 @@ public sealed class AttendanceService : IAttendanceService
 
         var syncResult = await ProcessPunchBatchAsync(syncRequest, ct);
         var (compTz, _, _) = await GetCompanyTimeZoneAsync(ct);
-        var localToday = DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, compTz));
+        var localToday = DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(UtcNow, compTz));
         var todayRecord = await _uow.Attendance.GetForEmployeeDateAsync(employee.Id, localToday, ct);
         var latestPunch = await _uow.Punches.FirstOrDefaultAsync(
             _uow.Punches.Query().Where(p => p.EmployeeId == employee.Id).OrderByDescending(p => p.PunchTime),
@@ -2409,7 +2415,7 @@ public sealed class AttendanceService : IAttendanceService
     public async Task<DailyAttendanceCloseoutResult> CloseoutDailyAttendanceAsync(DateOnly? targetDate = null, CancellationToken ct = default)
     {
         var (tz, _, _) = await GetCompanyTimeZoneAsync(ct);
-        var companyNow = TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, tz);
+        var companyNow = TimeZoneInfo.ConvertTimeFromUtc(UtcNow, tz);
         var effectiveTargetDate = targetDate ?? DateOnly.FromDateTime(companyNow.AddDays(-1));
 
         // Single-run distributed lock: prevent multiple servers from concurrently running closeout for the same company/date
@@ -2740,7 +2746,7 @@ public sealed class AttendanceService : IAttendanceService
 
         // 4. State Validation & Automatic Punch-In / Punch-Out Toggle
         var (tz, tzName, maxPunchDurationHours) = await GetCompanyTimeZoneAsync(ct);
-        var nowUtc = DateTime.UtcNow;
+        var nowUtc = UtcNow;
         var localNow = TimeZoneInfo.ConvertTimeFromUtc(nowUtc, tz);
         var localToday = DateOnly.FromDateTime(localNow);
 

@@ -837,9 +837,9 @@ public sealed class EmployeeService : IEmployeeService
             throw new ValidationException("Date of birth must be before join date.");
         }
 
-        if (dob.AddYears(14) > joinDate)
+        if (dob.AddYears(18) > joinDate)
         {
-            throw new ValidationException("Employee must be at least 14 years old as of the join date.");
+            throw new ValidationException("Employee must be at least 18 years old as of the join date.");
         }
     }
 

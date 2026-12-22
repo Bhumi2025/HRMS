@@ -60,6 +60,42 @@ public sealed class OnboardingValidationTests
     }
 
     [Fact]
+    public async Task CreateAsync_RejectsShiftIdFromAnotherCompany()
+    {
+        var dbA = new HrmsDbContext(new DbContextOptionsBuilder<HrmsDbContext>()
+            .UseInMemoryDatabase("onb-b04-compA-" + Guid.NewGuid())
+            .Options);
+        var dbB = new HrmsDbContext(new DbContextOptionsBuilder<HrmsDbContext>()
+            .UseInMemoryDatabase("onb-b04-compB-" + Guid.NewGuid())
+            .Options);
+
+        var shiftA = new Shift
+        {
+            Name = "Company A Shift",
+            StartTime = new TimeOnly(9, 0),
+            EndTime = new TimeOnly(18, 0),
+            DailyHours = 9,
+            WorkingDays = "Mon - Fri",
+        };
+        dbA.Shifts.Add(shiftA);
+        await dbA.SaveChangesAsync();
+
+        var roleB = new Role { Code = "Employee", Name = "Employee", IsSystem = true };
+        var deptB = new Department { Name = "Engineering", Code = "ENG", IsActive = true };
+        dbB.Roles.Add(roleB);
+        dbB.Departments.Add(deptB);
+        await dbB.SaveChangesAsync();
+
+        var svcB = CreateService(dbB);
+
+        await Assert.ThrowsAsync<ValidationException>(() => svcB.CreateAsync(new CreateEmployeeRequest(
+            null, "Aman", null, "Singh", "aman.singh@compb.local", "9876543299",
+            deptB.Id, null, null, shiftA.Id, null, "Engineer", null,
+            EmploymentType.FullTime, new DateOnly(2025, 6, 1), 50000, 0, 0, 0, 0, "INR",
+            DateOfBirth: new DateOnly(1998, 5, 10))));
+    }
+
+    [Fact]
     public async Task CreateAsync_RejectsMissingOrCrossDepartmentDesignation_AndAcceptsValidDesignation()
     {
         var db = new HrmsDbContext(new DbContextOptionsBuilder<HrmsDbContext>()
@@ -134,12 +170,12 @@ public sealed class OnboardingValidationTests
             EmploymentType.FullTime, new DateOnly(2020, 6, 1), 50000, 0, 0, 0, 0, "INR",
             DateOfBirth: new DateOnly(2021, 1, 1))));
 
-        // 3. Underage (< 14 years old at JoinDate) rejected
+        // 3. Underage (< 18 years old at JoinDate; 17 years old) rejected
         await Assert.ThrowsAsync<ValidationException>(() => svc.CreateAsync(new CreateEmployeeRequest(
             null, "Meera", null, "Joshi", "meera3@test.local", "9876543223",
             dept.Id, null, null, null, null, "Engineer", null,
             EmploymentType.FullTime, new DateOnly(2025, 6, 1), 50000, 0, 0, 0, 0, "INR",
-            DateOfBirth: new DateOnly(2015, 1, 1))));
+            DateOfBirth: new DateOnly(2008, 1, 1))));
 
         // 4. Valid DOB and JoinDate accepted
         var created = await svc.CreateAsync(new CreateEmployeeRequest(

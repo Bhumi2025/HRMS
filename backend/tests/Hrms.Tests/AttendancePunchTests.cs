@@ -279,22 +279,25 @@ public sealed class AttendancePunchTests
     [Fact]
     public async Task FirstCheckIn_AfterShiftStartPlusLateGrace_SetsStatusToLate()
     {
-        // Set shift start to 1 hour before current time (so checking in now is past shift start + 15 min late grace)
-        var nowTime = TimeOnly.FromDateTime(DateTime.UtcNow);
-        var shiftStart = nowTime.AddHours(-1);
+        // Fixed clock: 2026-12-22 03:35:00 UTC = 09:05:00 IST; shift starts 08:00 IST + 15m grace -> Late
+        var shiftStart = new TimeOnly(8, 0);
 
         var (db, uow, empId, userId, shift) = SetupTestTenant(
             shiftStart: shiftStart,
             shiftEnd: shiftStart.AddHours(9),
             dailyHours: 9);
+        var cs = await db.CompanySettings.FirstAsync();
+        cs.TimeZone = "Asia/Kolkata";
+        await db.SaveChangesAsync();
 
         var currentUser = new FakeCurrentUser { UserId = userId, EmployeeId = empId };
-        var service = new AttendanceService(uow, currentUser);
+        var fixedClock = new FixedTimeProvider(new DateTimeOffset(2026, 12, 22, 3, 35, 0, TimeSpan.Zero));
+        var service = new AttendanceService(uow, currentUser, timeProvider: fixedClock);
 
-        // Punch clock-in now (which is 60 minutes after shift start, exceeding 15 min grace)
+        // Punch clock-in at 09:05 IST (65 minutes after 08:00 shift start, exceeding 15 min grace)
         await service.RecordPunchAsync(new CreatePunchRequest(empId, "ClockIn", "Running late", "Web"));
 
-        var today = DateOnly.FromDateTime(DateTime.UtcNow);
+        var today = new DateOnly(2026, 12, 22);
         var reloaded = await db.AttendanceRecords.FirstOrDefaultAsync(a => a.EmployeeId == empId && a.Date == today);
         Assert.NotNull(reloaded);
         Assert.Equal(AttendanceStatus.Late, reloaded.Status);
@@ -850,6 +853,8 @@ public sealed class AttendancePunchTests
     public async Task ProcessCentralizedPunchAsync_FirstScan_ClockIn_SucceedsWithinCampusGeofence()
     {
         var (db, uow, empId, userId, _) = SetupTestTenant();
+        var cs = await db.CompanySettings.FirstAsync();
+        cs.TimeZone = "Asia/Kolkata";
         var emp = await db.Employees.FindAsync(empId);
         emp!.FaceDescriptor = "[0.1, 0.2, 0.3]";
         await db.SaveChangesAsync();
@@ -858,6 +863,8 @@ public sealed class AttendancePunchTests
         var service = new AttendanceService(uow, currentUser);
 
         // Location 48.1 meters from office (real laptop Wi-Fi GPS location)
+        var fixedClock = new FixedTimeProvider(new DateTimeOffset(2026, 12, 22, 3, 35, 0, TimeSpan.Zero));
+        var fixedService = new AttendanceService(uow, currentUser, timeProvider: fixedClock);
         var req = new CentralizedPunchRequest(
             EmployeeId: empId,
             PunchType: "Auto",
@@ -865,7 +872,7 @@ public sealed class AttendancePunchTests
             Longitude: 72.889738,
             MatchScore: 85);
 
-        var result = await service.ProcessCentralizedPunchAsync(req);
+        var result = await fixedService.ProcessCentralizedPunchAsync(req);
 
         Assert.True(result.Success);
         Assert.Equal("ClockIn", result.PunchType);
@@ -890,9 +897,51 @@ public sealed class AttendancePunchTests
     }
 
     [Fact]
+    public async Task ProcessCentralizedPunchAsync_UsesIstTimezone_ForAttendanceDateAndLateCheck()
+    {
+        var (db, uow, empId, userId, _) = SetupTestTenant();
+        var cs = await db.CompanySettings.FirstAsync();
+        cs.TimeZone = "Asia/Kolkata";
+        var emp = await db.Employees.FindAsync(empId);
+        emp!.FaceDescriptor = "[0.1, 0.2, 0.3]";
+        await db.SaveChangesAsync();
+
+        var currentUser = new FakeCurrentUser { UserId = userId, EmployeeId = empId };
+
+        // 2026-12-22 20:00:00 UTC = 2026-12-23 01:30:00 IST -> attendance date must be 2026-12-23 (IST)
+        var lateNightUtcClock = new FixedTimeProvider(new DateTimeOffset(2026, 12, 22, 20, 0, 0, TimeSpan.Zero));
+        var svcNight = new AttendanceService(uow, currentUser, timeProvider: lateNightUtcClock);
+        await svcNight.ProcessCentralizedPunchAsync(new CentralizedPunchRequest(empId, "ClockIn", 21.238782, 72.889738, MatchScore: 85));
+
+        var istNextDayRecord = await db.AttendanceRecords.FirstOrDefaultAsync(a => a.EmployeeId == empId);
+        Assert.NotNull(istNextDayRecord);
+        Assert.Equal(new DateOnly(2026, 12, 23), istNextDayRecord.Date);
+        Assert.Equal(new TimeOnly(1, 30), istNextDayRecord.CheckIn);
+
+        // 2026-12-24 04:00:00 UTC = 2026-12-24 09:30:00 IST -> past 09:15 grace, must be Late
+        var lateMorningClock = new FixedTimeProvider(new DateTimeOffset(2026, 12, 24, 4, 0, 0, TimeSpan.Zero));
+        var svcLate = new AttendanceService(uow, currentUser, timeProvider: lateMorningClock);
+        await svcLate.ProcessCentralizedPunchAsync(new CentralizedPunchRequest(empId, "ClockIn", 21.238782, 72.889738, MatchScore: 85));
+
+        var lateRecord = await db.AttendanceRecords.FirstOrDefaultAsync(a => a.EmployeeId == empId && a.Date == new DateOnly(2026, 12, 24));
+        Assert.NotNull(lateRecord);
+        Assert.Equal(AttendanceStatus.Late, lateRecord.Status);
+        Assert.Equal(new TimeOnly(9, 30), lateRecord.CheckIn);
+    }
+
+    private sealed class FixedTimeProvider : TimeProvider
+    {
+        private readonly DateTimeOffset _now;
+        public FixedTimeProvider(DateTimeOffset now) => _now = now;
+        public override DateTimeOffset GetUtcNow() => _now;
+    }
+
+    [Fact]
     public async Task ProcessCentralizedPunchAsync_SecondScan_AutomaticallyClocksOut()
     {
         var (db, uow, empId, userId, _) = SetupTestTenant();
+        var cs = await db.CompanySettings.FirstAsync();
+        cs.TimeZone = "Asia/Kolkata";
         var emp = await db.Employees.FindAsync(empId);
         emp!.FaceDescriptor = "[0.1, 0.2, 0.3]";
         await db.SaveChangesAsync();
