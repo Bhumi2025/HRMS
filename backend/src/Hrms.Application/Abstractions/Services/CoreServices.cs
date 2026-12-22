@@ -48,6 +48,8 @@ public interface IEmployeeService
 
     Task<ResendWelcomeEmailResponse> ResendWelcomeEmailAsync(Guid id, CancellationToken ct = default);
 
+    Task<IReadOnlyList<ProbationCompletedAlertDto>> CheckAndNotifyCompletedProbationsAsync(DateOnly? asOfDate = null, CancellationToken ct = default);
+
     /// <summary>Resolves the employee record linked to the current user (or the first employee).</summary>
     Task<Guid> ResolveEmployeeIdAsync(Guid? explicitEmployeeId, CancellationToken ct = default);
 }

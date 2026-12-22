@@ -276,6 +276,10 @@ interface AccountItem {
               <app-select [options]="payrollGroupOptions()" [value]="job().payrollGroupId" (valueChange)="patchJ('payrollGroupId', $event)" width="100%" />
             </div>
             <div class="form-group">
+              <label class="form-label">Probation Period (Days)</label>
+              <input class="form-control" type="number" min="0" max="365" [value]="job().probationDays" (input)="patchJ('probationDays', $any($event.target).value)" />
+            </div>
+            <div class="form-group">
               <label class="form-label">Notice Period</label>
               <input class="form-control" placeholder="30 days" [value]="job().noticePeriod" (input)="patchJ('noticePeriod', $any($event.target).value)" />
             </div>
@@ -1631,6 +1635,7 @@ export class OnboardingComponent implements OnInit, OnDestroy {
     shiftId: '',
     shift: '',
     payrollGroupId: '',
+    probationDays: '60',
     noticePeriod: '',
   });
 
@@ -2185,6 +2190,7 @@ export class OnboardingComponent implements OnInit, OnDestroy {
       grade: '',
       employmentType: this.employmentType(job.employmentType),
       joinDate: this.toIso(job.joinDate) ?? new Date().toISOString().slice(0, 10),
+      probationDays: Math.max(0, Math.min(365, parseInt(job.probationDays || '60', 10) || 60)),
       basicSalary: this.numeric(salary.basicSalary),
       housingAllowance: 0,
       transportAllowance: 0,
@@ -2363,6 +2369,7 @@ export class OnboardingComponent implements OnInit, OnDestroy {
       shiftId: firstShift?.v ?? '',
       shift: firstShift?.l ?? '',
       payrollGroupId: '',
+      probationDays: '60',
       noticePeriod: '',
     });
     this.salary.set({

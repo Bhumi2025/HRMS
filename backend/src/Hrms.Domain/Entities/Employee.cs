@@ -75,6 +75,12 @@ public class Employee : BaseEntity
 
     public DateOnly JoinDate { get; set; }
 
+    public int ProbationDays { get; set; } = 60;
+
+    public DateOnly? ProbationEndDate { get; set; }
+
+    public DateTime? ProbationNotifiedAtUtc { get; set; }
+
     public int NoticePeriodDays { get; set; } = 30;
 
     // ── Compensation ──

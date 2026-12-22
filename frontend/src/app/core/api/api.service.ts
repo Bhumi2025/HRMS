@@ -726,6 +726,10 @@ export class ApiService {
     return this.http.get<DepartmentHeadcount[]>(this.url('/dashboard/department-headcount'));
   }
 
+  probationAlerts(): Observable<any[]> {
+    return this.http.get<any[]>(this.url('/employees/probation-alerts'));
+  }
+
   attendanceTrend(year?: number, month?: number, employeeId?: string): Observable<AttendanceTrendPoint[]> {
     return this.http.get<AttendanceTrendPoint[]>(this.url('/dashboard/attendance-trend'), {
       params: toParams({ year, month, employeeId }),

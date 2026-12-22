@@ -39,6 +39,12 @@ public sealed class EmployeesController : ControllerBase
     public async Task<ActionResult<IReadOnlyList<DepartmentHeadcountDto>>> DepartmentHeadcount(CancellationToken ct) =>
         Ok(await _employees.DepartmentHeadcountAsync(ct));
 
+    [HttpGet("probation-alerts")]
+    [Authorize]
+    [ProducesResponseType(typeof(IReadOnlyList<ProbationCompletedAlertDto>), StatusCodes.Status200OK)]
+    public async Task<ActionResult<IReadOnlyList<ProbationCompletedAlertDto>>> ProbationAlerts(CancellationToken ct) =>
+        Ok(await _employees.CheckAndNotifyCompletedProbationsAsync(null, ct));
+
     [HttpGet("email-available")]
     [ProducesResponseType(StatusCodes.Status200OK)]
     public async Task<IActionResult> IsEmailAvailable(

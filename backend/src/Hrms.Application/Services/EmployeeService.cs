@@ -264,6 +264,7 @@ public sealed class EmployeeService : IEmployeeService
         }
 
         ValidateEmploymentDates(request.DateOfBirth, request.JoinDate);
+        var (probationDays, probationEndDate) = ResolveProbation(request.JoinDate, request.ProbationDays, request.ProbationEndDate);
 
         var normalizedDesignationId = await ValidateDesignationAsync(request.DesignationId, department.Id, ct);
 
@@ -312,6 +313,8 @@ public sealed class EmployeeService : IEmployeeService
             EmploymentType = request.EmploymentType,
             Status = EmploymentStatus.Active,
             JoinDate = request.JoinDate,
+            ProbationDays = probationDays,
+            ProbationEndDate = probationEndDate,
             BasicSalary = request.BasicSalary,
             HousingAllowance = request.HousingAllowance,
             TransportAllowance = request.TransportAllowance,
@@ -446,6 +449,7 @@ public sealed class EmployeeService : IEmployeeService
             }
 
             ValidateEmploymentDates(request.DateOfBirth, request.JoinDate);
+            var (probationDays, probationEndDate) = ResolveProbation(request.JoinDate, request.ProbationDays ?? employee.ProbationDays, request.ProbationEndDate);
 
             var normalizedDesignationId = await ValidateDesignationAsync(request.DesignationId, request.DepartmentId, ct);
 
@@ -478,6 +482,8 @@ public sealed class EmployeeService : IEmployeeService
             employee.EmploymentType = request.EmploymentType;
             employee.Status = request.Status;
             employee.JoinDate = request.JoinDate;
+            employee.ProbationDays = probationDays;
+            employee.ProbationEndDate = probationEndDate;
             employee.NoticePeriodDays = request.NoticePeriodDays;
             employee.BasicSalary = request.BasicSalary;
             employee.HousingAllowance = request.HousingAllowance;
@@ -795,7 +801,97 @@ public sealed class EmployeeService : IEmployeeService
         e.Password,
         hasPassword || !string.IsNullOrWhiteSpace(e.Password),
         e.PayrollGroupId,
-        e.PayrollGroup?.Name);
+        e.PayrollGroup?.Name,
+        ProbationDays: e.ProbationDays,
+        ProbationEndDate: e.ProbationEndDate);
+
+    public async Task<IReadOnlyList<ProbationCompletedAlertDto>> CheckAndNotifyCompletedProbationsAsync(DateOnly? asOfDate = null, CancellationToken ct = default)
+    {
+        var today = asOfDate ?? DateOnly.FromDateTime(DateTime.UtcNow);
+        var isHrOrAdmin = _currentUser.IsHrOrAdmin();
+        var currentEmpId = _currentUser.EmployeeId;
+
+        if (!isHrOrAdmin && !currentEmpId.HasValue)
+        {
+            return Array.Empty<ProbationCompletedAlertDto>();
+        }
+
+        var completed = await _uow.Employees.ToListAsync(
+            _uow.Employees.Query()
+                .Where(e => e.Status == EmploymentStatus.Active &&
+                            e.ProbationEndDate.HasValue &&
+                            e.ProbationEndDate.Value <= today),
+            ct);
+        var deptMap = (await _uow.Departments.ListAsync(ct)).ToDictionary(d => d.Id, d => d.Name);
+
+        var anyNotified = false;
+        var alerts = new List<ProbationCompletedAlertDto>();
+
+        foreach (var emp in completed)
+        {
+            var fullName = $"{emp.FirstName} {emp.LastName}".Trim();
+            var endDate = emp.ProbationEndDate!.Value;
+            var msg = $"Probation period ({emp.ProbationDays} days) for {fullName} ({emp.EmployeeCode}) ended on {endDate:MMM d, yyyy}. Review for confirmation.";
+
+            if (!emp.ProbationNotifiedAtUtc.HasValue)
+            {
+                await _uow.Notifications.AddAsync(new Notification
+                {
+                    UserId = null,
+                    IconKey = "bell",
+                    Title = "Probation Period Completed",
+                    Message = msg,
+                    TimeLabel = "Just now",
+                    IsRead = false,
+                    CreatedAtUtc = DateTime.UtcNow,
+                }, ct);
+
+                if (emp.ReportingManagerId.HasValue)
+                {
+                    var managerUser = await _uow.Users.FirstOrDefaultAsync(
+                        _uow.Users.Query().Where(u => u.EmployeeId == emp.ReportingManagerId.Value),
+                        ct);
+                    if (managerUser is not null)
+                    {
+                        await _uow.Notifications.AddAsync(new Notification
+                        {
+                            UserId = managerUser.Id,
+                            IconKey = "bell",
+                            Title = "Probation Period Completed",
+                            Message = msg,
+                            TimeLabel = "Just now",
+                            IsRead = false,
+                            CreatedAtUtc = DateTime.UtcNow,
+                        }, ct);
+                    }
+                }
+
+                emp.ProbationNotifiedAtUtc = DateTime.UtcNow;
+                _uow.Employees.Update(emp);
+                anyNotified = true;
+            }
+
+            if (isHrOrAdmin || (currentEmpId.HasValue && emp.ReportingManagerId == currentEmpId.Value))
+            {
+                alerts.Add(new ProbationCompletedAlertDto(
+                    emp.Id,
+                    fullName,
+                    emp.EmployeeCode,
+                    deptMap.TryGetValue(emp.DepartmentId, out var dn) ? dn : "—",
+                    emp.JoinDate,
+                    emp.ProbationDays,
+                    endDate,
+                    msg));
+            }
+        }
+
+        if (anyNotified)
+        {
+            await _uow.SaveChangesAsync(ct);
+        }
+
+        return alerts;
+    }
 
     public async Task<ResendWelcomeEmailResponse> ResendWelcomeEmailAsync(Guid id, CancellationToken ct = default)
     {
@@ -816,6 +912,22 @@ public sealed class EmployeeService : IEmployeeService
 
         var (sent, error, url) = await SendOnboardingWelcomeEmailAsync(employee, userId, roleName, ct);
         return new ResendWelcomeEmailResponse(sent, url, error);
+    }
+
+    private static (int Days, DateOnly? EndDate) ResolveProbation(DateOnly joinDate, int probationDays, DateOnly? explicitEndDate)
+    {
+        if (probationDays < 0 || probationDays > 365)
+        {
+            throw new ValidationException("Probation period must be between 0 and 365 days.");
+        }
+
+        var endDate = explicitEndDate ?? (probationDays > 0 ? joinDate.AddDays(probationDays) : null);
+        if (endDate.HasValue && endDate.Value < joinDate)
+        {
+            throw new ValidationException("Probation end date must be on or after the join date.");
+        }
+
+        return (probationDays, endDate);
     }
 
     private static void ValidateEmploymentDates(DateOnly? dateOfBirth, DateOnly joinDate)

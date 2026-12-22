@@ -220,6 +220,77 @@ public sealed class OnboardingValidationTests
         Assert.Equal(activeDept.Id, created.DepartmentId);
     }
 
+    [Fact]
+    public async Task ProbationPeriod_DefaultsTo60Days_ValidatesOrdering_AndNotifiesHrAndManagerOnCompletion()
+    {
+        var db = new HrmsDbContext(new DbContextOptionsBuilder<HrmsDbContext>()
+            .UseInMemoryDatabase("onb-c06-" + Guid.NewGuid())
+            .Options);
+
+        var empRole = new Role { Code = "Employee", Name = "Employee", IsSystem = true };
+        var mgrRole = new Role { Code = "Manager", Name = "Manager", IsSystem = true };
+        var dept = new Department { Name = "Engineering", Code = "ENG", IsActive = true };
+        db.Roles.AddRange(empRole, mgrRole);
+        db.Departments.Add(dept);
+
+        var managerEmp = new Employee
+        {
+            FirstName = "Neha",
+            LastName = "Kapoor",
+            EmployeeCode = "EMP-0001",
+            Email = "neha.mgr@test.local",
+            DepartmentId = dept.Id,
+            JobTitle = "Eng Manager",
+            JoinDate = new DateOnly(2022, 1, 1),
+            Status = EmploymentStatus.Active,
+        };
+        db.Employees.Add(managerEmp);
+        var managerUser = new User
+        {
+            Email = "neha.mgr@test.local",
+            NormalizedEmail = "NEHA.MGR@TEST.LOCAL",
+            FullName = "Neha Kapoor",
+            RoleId = mgrRole.Id,
+            EmployeeId = managerEmp.Id,
+            PasswordHash = "HASH",
+        };
+        db.Users.Add(managerUser);
+        await db.SaveChangesAsync();
+
+        var svc = CreateService(db);
+
+        // Invalid ProbationEndDate < JoinDate rejected
+        await Assert.ThrowsAsync<ValidationException>(() => svc.CreateAsync(new CreateEmployeeRequest(
+            null, "Rohit", null, "Sen", "rohit.bad@test.local", "9876543240",
+            dept.Id, null, null, null, managerEmp.Id, "Engineer", null,
+            EmploymentType.FullTime, new DateOnly(2025, 6, 1), 50000, 0, 0, 0, 0, "INR",
+            DateOfBirth: new DateOnly(1997, 1, 1),
+            ProbationDays: 60,
+            ProbationEndDate: new DateOnly(2025, 5, 1))));
+
+        // Default 60 days applied
+        var created = await svc.CreateAsync(new CreateEmployeeRequest(
+            null, "Rohit", null, "Sen", "rohit.ok@test.local", "9876543241",
+            dept.Id, null, null, null, managerEmp.Id, "Engineer", null,
+            EmploymentType.FullTime, new DateOnly(2025, 6, 1), 50000, 0, 0, 0, 0, "INR",
+            DateOfBirth: new DateOnly(1997, 1, 1)));
+
+        var saved = await db.Employees.FirstAsync(e => e.Id == created.Id);
+        Assert.Equal(60, saved.ProbationDays);
+        Assert.Equal(new DateOnly(2025, 7, 31), saved.ProbationEndDate);
+
+        // Check completed probations as of 2025-08-01 -> notifies HR (UserId == null) and Manager (UserId == managerUser.Id)
+        var alerts = await svc.CheckAndNotifyCompletedProbationsAsync(new DateOnly(2025, 8, 1));
+        Assert.Contains(alerts, a => a.EmployeeId == saved.Id && a.ProbationDays == 60);
+
+        var notifs = await db.Notifications.Where(n => n.Title == "Probation Period Completed").ToListAsync();
+        Assert.Contains(notifs, n => n.UserId == null);
+        Assert.Contains(notifs, n => n.UserId == managerUser.Id);
+
+        // Employee is NOT auto-confirmed
+        Assert.Equal(EmploymentStatus.Active, (await db.Employees.FindAsync(saved.Id))!.Status);
+    }
+
     private sealed class StubHrUser : ICurrentUser
     {
         public Guid? UserId => Guid.NewGuid();

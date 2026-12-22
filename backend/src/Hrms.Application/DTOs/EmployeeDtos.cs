@@ -83,7 +83,19 @@ public sealed record EmployeeDetailDto(
     string? PayrollGroupName = null,
     bool WelcomeEmailSent = false,
     string? WelcomeEmailError = null,
-    string? SetPasswordUrl = null);
+    string? SetPasswordUrl = null,
+    int ProbationDays = 60,
+    DateOnly? ProbationEndDate = null);
+
+public sealed record ProbationCompletedAlertDto(
+    Guid EmployeeId,
+    string EmployeeName,
+    string EmployeeCode,
+    string Department,
+    DateOnly JoinDate,
+    int ProbationDays,
+    DateOnly ProbationEndDate,
+    string Message);
 
 public sealed record ResendWelcomeEmailResponse(
     bool Sent,
@@ -130,7 +142,9 @@ public sealed record CreateEmployeeRequest(
     string? EmergencyContactName = null,
     string? EmergencyContactPhone = null,
     bool SendWelcomeEmail = false,
-    Guid? PayrollGroupId = null);
+    Guid? PayrollGroupId = null,
+    int ProbationDays = 60,
+    DateOnly? ProbationEndDate = null);
 
 public sealed record UpdateEmployeeRequest(
     string? Salutation,
@@ -181,4 +195,6 @@ public sealed record UpdateEmployeeRequest(
     string? EmergencyContactName = null,
     string? EmergencyContactPhone = null,
     string? Password = null,
-    Guid? PayrollGroupId = null);
+    Guid? PayrollGroupId = null,
+    int? ProbationDays = null,
+    DateOnly? ProbationEndDate = null);

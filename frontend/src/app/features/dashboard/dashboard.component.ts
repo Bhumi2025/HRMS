@@ -1,6 +1,7 @@
 import { CommonModule } from '@angular/common';
-import { Component, OnInit, computed, inject } from '@angular/core';
+import { Component, OnInit, computed, inject, signal } from '@angular/core';
 import { Router } from '@angular/router';
+import { ApiService } from '../../core/api/api.service';
 import { SessionService } from '../../core/services/session.service';
 import { TemplateDashboardComponent } from './template-dashboard.component';
 import { SuperAdminDashboardComponent } from './super-admin-dashboard.component';
@@ -13,6 +14,14 @@ import { SuperAdminDashboardComponent } from './super-admin-dashboard.component'
     @if (isSuperAdmin()) {
       <app-super-admin-dashboard />
     } @else {
+      @if (probationAlerts().length > 0) {
+        <div class="alert alert-warning" style="margin-bottom: 12px; padding: 10px 14px; border-radius: 8px; background: #fffbeb; border: 1px solid #fcd34d; color: #92400e; font-size: 13px; flex-shrink: 0;">
+          <strong>Probation Review Required:</strong>
+          @for (p of probationAlerts(); track p.employeeId; let last = $last) {
+            <span>{{ p.employeeName }} ({{ p.employeeCode }}, ended {{ p.probationEndDate }}){{ last ? '' : '; ' }}</span>
+          }
+        </div>
+      }
       <app-template-dashboard class="workspace-wrapper" />
     }
   `,
@@ -52,13 +61,22 @@ import { SuperAdminDashboardComponent } from './super-admin-dashboard.component'
   ],
 })
 export class DashboardComponent implements OnInit {
+  private readonly api = inject(ApiService);
   private readonly session = inject(SessionService);
   private readonly router = inject(Router);
   protected readonly isSuperAdmin = computed(() => this.session.activeRole() === 'Super Admin');
+  protected readonly probationAlerts = signal<any[]>([]);
 
   ngOnInit(): void {
     if (this.session.activeRole() === 'Employee') {
       void this.router.navigateByUrl('/me/dashboard', { replaceUrl: true });
+      return;
+    }
+    if (!this.isSuperAdmin()) {
+      this.api.probationAlerts().subscribe({
+        next: (list) => this.probationAlerts.set(list || []),
+        error: () => { },
+      });
     }
   }
 }
