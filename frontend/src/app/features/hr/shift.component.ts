@@ -1,6 +1,7 @@
 import { CommonModule } from '@angular/common';
 import { Component, HostListener, OnInit, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
+import { ShiftDto } from '../../core/api/api.models';
 import { ApiService } from '../../core/api/api.service';
 import { IconDirective } from '../../core/icons/icon.directive';
 import { ConfirmDialogService } from '../../core/services/confirm-dialog.service';
@@ -108,6 +109,126 @@ export interface ShiftTemplateItem {
       <app-table-pagination [total]="templates().length" [page]="page()" (pageChange)="page.set($event)" />
     </div>
 
+    <!-- SHIFT MASTER SCHEDULES & MONTHLY WEEK-OFF RULES -->
+    <div class="card" style="margin-top: 16px;">
+      <div class="card-header" style="display: flex; justify-content: space-between; align-items: center;">
+        <div>
+          <div class="card-title" style="margin: 0;">Shift Master &amp; Monthly Week-Off Rules</div>
+          <div style="font-size: 12px; color: var(--muted);">Configure recurring monthly week-offs per shift (e.g., 3rd Saturday off).</div>
+        </div>
+        @if (perms.canCreate('Shift')) {
+          <button class="btn btn-outline btn-sm" (click)="openMasterShiftModal(null)">+ Add Shift Schedule</button>
+        }
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Shift Name</th>
+              <th>Timing</th>
+              <th>Working Days</th>
+              <th>Monthly Week-Off</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (ms of masterShifts(); track ms.id) {
+              <tr>
+                <td style="font-weight: 600;">{{ ms.name }}</td>
+                <td>{{ formatTimeDisplay(ms.startTime) }} – {{ formatTimeDisplay(ms.endTime) }}</td>
+                <td>{{ ms.workingDays }}</td>
+                <td>
+                  @if (ms.monthlyWeekOffDay !== null && ms.monthlyWeekOffDay !== undefined && ms.monthlyWeekOffWeeks) {
+                    <span class="badge badge-info">{{ formatMonthlyWeekOff(ms) }}</span>
+                  } @else {
+                    <span style="color: var(--muted); font-size: 12px;">None</span>
+                  }
+                </td>
+                <td>
+                  @if (perms.canEdit('Shift')) {
+                    <button class="tbl-btn" data-tooltip="Configure Week-Off" (click)="openMasterShiftModal(ms)">
+                      <span [appIcon]="'edit'"></span>
+                    </button>
+                  }
+                </td>
+              </tr>
+            } @empty {
+              <tr>
+                <td colspan="5" style="text-align: center; padding: 20px; color: var(--muted);">No master shifts found.</td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    @if (showMasterShiftModal()) {
+      <div class="modal-overlay open" (click)="showMasterShiftModal.set(false)">
+        <div class="modal" style="max-width: 500px;" (click)="$event.stopPropagation()">
+          <div class="modal-header">
+            <div class="modal-title">{{ editingMasterShiftId() ? 'Edit Shift & Monthly Week-Off' : 'Add Shift Schedule' }}</div>
+            <button type="button" class="btn btn-ghost btn-sm" (click)="showMasterShiftModal.set(false)">✕</button>
+          </div>
+          <div class="modal-body">
+            <div class="form-group">
+              <label class="form-label">Shift Name *</label>
+              <input class="form-control" [(ngModel)]="masterShiftForm.name" placeholder="e.g. General Shift" />
+            </div>
+            <div class="grid-2">
+              <div class="form-group">
+                <label class="form-label">Start Time *</label>
+                <app-time-picker [(ngModel)]="masterShiftForm.startTime" />
+              </div>
+              <div class="form-group">
+                <label class="form-label">End Time *</label>
+                <app-time-picker [(ngModel)]="masterShiftForm.endTime" />
+              </div>
+            </div>
+            <div class="grid-2">
+              <div class="form-group">
+                <label class="form-label">Daily Hours</label>
+                <input class="form-control" type="number" min="1" max="24" [(ngModel)]="masterShiftForm.dailyHours" />
+              </div>
+              <div class="form-group">
+                <label class="form-label">Working Days *</label>
+                <input class="form-control" [(ngModel)]="masterShiftForm.workingDays" placeholder="Mon, Tue, Wed, Thu, Fri, Sat" />
+              </div>
+            </div>
+            <div class="form-group">
+              <label class="form-label">Monthly Week-Off Weekday</label>
+              <select class="form-control" [(ngModel)]="masterShiftForm.monthlyWeekOffDay">
+                <option value="">None (No monthly rule)</option>
+                <option value="0">Sunday</option>
+                <option value="1">Monday</option>
+                <option value="2">Tuesday</option>
+                <option value="3">Wednesday</option>
+                <option value="4">Thursday</option>
+                <option value="5">Friday</option>
+                <option value="6">Saturday</option>
+              </select>
+            </div>
+            @if (masterShiftForm.monthlyWeekOffDay !== '') {
+              <div class="form-group">
+                <label class="form-label">Weeks of the Month (1st to 5th)</label>
+                <div style="display: flex; gap: 12px; flex-wrap: wrap; padding: 6px 0;">
+                  @for (w of [1, 2, 3, 4, 5]; track w) {
+                    <label style="display: inline-flex; align-items: center; gap: 6px; cursor: pointer; font-size: 13px;">
+                      <input type="checkbox" [checked]="isWeekSelected(w)" (change)="toggleMasterWeek(w)" />
+                      <span>{{ weekOrdinal(w) }}</span>
+                    </label>
+                  }
+                </div>
+              </div>
+            }
+          </div>
+          <div class="modal-footer">
+            <button type="button" class="btn btn-outline" (click)="showMasterShiftModal.set(false)">Cancel</button>
+            <button type="button" class="btn btn-primary" (click)="saveMasterShift()">Save Schedule</button>
+          </div>
+        </div>
+      </div>
+    }
+
     <!-- Modal: Add / Edit Shift Template -->
     @if (showShiftModal()) {
       <div class="modal-overlay open" (mousedown)="backdrop.onPointerDown($event)" (click)="onOverlayClick($event)">
@@ -172,6 +293,18 @@ export class ShiftComponent implements OnInit {
   protected readonly showShiftModal = signal(false);
   protected readonly editingShiftId = signal<string | null>(null);
   protected readonly templates = signal<ShiftTemplateItem[]>([]);
+  protected readonly masterShifts = signal<ShiftDto[]>([]);
+  protected readonly showMasterShiftModal = signal(false);
+  protected readonly editingMasterShiftId = signal<string | null>(null);
+  protected masterShiftForm = {
+    name: '',
+    startTime: '09:00',
+    endTime: '18:00',
+    dailyHours: 9,
+    workingDays: 'Mon, Tue, Wed, Thu, Fri, Sat',
+    monthlyWeekOffDay: '',
+    weeks: [] as number[],
+  };
   protected readonly workingDaysPerWeek = signal<number>(5.0);
   protected readonly page = signal(1);
   protected readonly paginatedTemplates = computed(() => paginateSlice(this.templates(), this.page()));
@@ -204,6 +337,105 @@ export class ShiftComponent implements OnInit {
       error: () => { },
     });
     this.loadShiftTemplates();
+    this.loadMasterShifts();
+  }
+
+  protected loadMasterShifts(): void {
+    this.api.shifts().subscribe({
+      next: (list) => this.masterShifts.set(list || []),
+      error: () => { },
+    });
+  }
+
+  protected weekOrdinal(w: number): string {
+    return w === 1 ? '1st' : w === 2 ? '2nd' : w === 3 ? '3rd' : `${w}th`;
+  }
+
+  protected formatMonthlyWeekOff(ms: ShiftDto): string {
+    const days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+    const dayName = ms.monthlyWeekOffDay !== null && ms.monthlyWeekOffDay !== undefined ? days[ms.monthlyWeekOffDay] : '';
+    const weeks = (ms.monthlyWeekOffWeeks || '')
+      .split(',')
+      .map((x) => parseInt(x.trim(), 10))
+      .filter((n) => !isNaN(n))
+      .map((n) => this.weekOrdinal(n))
+      .join(', ');
+    return weeks && dayName ? `${weeks} ${dayName} off` : 'None';
+  }
+
+  protected isWeekSelected(w: number): boolean {
+    return this.masterShiftForm.weeks.includes(w);
+  }
+
+  protected toggleMasterWeek(w: number): void {
+    const idx = this.masterShiftForm.weeks.indexOf(w);
+    if (idx >= 0) {
+      this.masterShiftForm.weeks = this.masterShiftForm.weeks.filter((x) => x !== w);
+    } else {
+      this.masterShiftForm.weeks = [...this.masterShiftForm.weeks, w].sort((a, b) => a - b);
+    }
+  }
+
+  protected openMasterShiftModal(existing: ShiftDto | null): void {
+    if (existing) {
+      this.editingMasterShiftId.set(existing.id);
+      this.masterShiftForm = {
+        name: existing.name,
+        startTime: normalizeTime24h(existing.startTime) || '09:00',
+        endTime: normalizeTime24h(existing.endTime) || '18:00',
+        dailyHours: existing.dailyHours || 9,
+        workingDays: existing.workingDays || 'Mon, Tue, Wed, Thu, Fri',
+        monthlyWeekOffDay: existing.monthlyWeekOffDay !== null && existing.monthlyWeekOffDay !== undefined ? String(existing.monthlyWeekOffDay) : '',
+        weeks: (existing.monthlyWeekOffWeeks || '')
+          .split(',')
+          .map((x) => parseInt(x.trim(), 10))
+          .filter((n) => !isNaN(n)),
+      };
+    } else {
+      this.editingMasterShiftId.set(null);
+      this.masterShiftForm = {
+        name: '',
+        startTime: '09:00',
+        endTime: '18:00',
+        dailyHours: 9,
+        workingDays: 'Mon, Tue, Wed, Thu, Fri, Sat',
+        monthlyWeekOffDay: '6',
+        weeks: [3],
+      };
+    }
+    this.showMasterShiftModal.set(true);
+  }
+
+  protected saveMasterShift(): void {
+    const name = (this.masterShiftForm.name || '').trim();
+    if (!name) {
+      this.toast.show('Shift name is required.', 'warning');
+      return;
+    }
+    const start = normalizeTime24h(this.masterShiftForm.startTime) || '09:00';
+    const end = normalizeTime24h(this.masterShiftForm.endTime) || '18:00';
+    const dayVal = this.masterShiftForm.monthlyWeekOffDay !== '' ? Number(this.masterShiftForm.monthlyWeekOffDay) : null;
+    const weeksVal = dayVal !== null && this.masterShiftForm.weeks.length > 0 ? this.masterShiftForm.weeks.join(',') : null;
+
+    const payload = {
+      name,
+      startTime: `${start}:00`,
+      endTime: `${end}:00`,
+      dailyHours: Number(this.masterShiftForm.dailyHours) || 9,
+      workingDays: (this.masterShiftForm.workingDays || 'Mon - Fri').trim(),
+      monthlyWeekOffDay: dayVal,
+      monthlyWeekOffWeeks: weeksVal,
+    };
+    const id = this.editingMasterShiftId();
+    const req$ = id ? this.api.updateShift(id, payload) : this.api.createShift(payload);
+    req$.subscribe({
+      next: () => {
+        this.showMasterShiftModal.set(false);
+        this.toast.show('Shift schedule saved.', 'success');
+        this.loadMasterShifts();
+      },
+      error: (err) => this.toast.show(extractApiError(err, 'Failed to save shift schedule.'), 'danger'),
+    });
   }
 
   protected formatTimeDisplay(raw?: string | null): string {

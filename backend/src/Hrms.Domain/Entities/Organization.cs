@@ -62,6 +62,10 @@ public class Shift : BaseEntity
 
     public int LateGraceMinutes { get; set; } = 15;
 
+    public int? MonthlyWeekOffDay { get; set; }
+
+    public string? MonthlyWeekOffWeeks { get; set; }
+
     public ICollection<Employee> Employees { get; set; } = new List<Employee>();
 }
 

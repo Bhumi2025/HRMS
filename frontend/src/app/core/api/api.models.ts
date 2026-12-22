@@ -786,6 +786,8 @@ export interface ShiftDto {
   endTime: string;
   dailyHours: number;
   workingDays: string;
+  monthlyWeekOffDay?: number | null;
+  monthlyWeekOffWeeks?: string | null;
 }
 
 export interface EmployeePunch {

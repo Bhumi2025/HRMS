@@ -87,11 +87,21 @@ public sealed record SaveHolidayTemplateAssignmentRequest(
     Guid? BranchId,
     Guid? EmployeeId);
 
-public sealed record ShiftDto(Guid Id, string Name, string StartTime, string EndTime, int DailyHours, string WorkingDays);
+public sealed record ShiftDto(
+    Guid Id,
+    string Name,
+    string StartTime,
+    string EndTime,
+    int DailyHours,
+    string WorkingDays,
+    int? MonthlyWeekOffDay = null,
+    string? MonthlyWeekOffWeeks = null);
 
 public sealed record SaveShiftRequest(
     [Required, MaxLength(80)] string Name,
     TimeOnly StartTime,
     TimeOnly EndTime,
     [Range(1, 24)] int DailyHours,
-    [Required, MaxLength(60)] string WorkingDays);
+    [Required, MaxLength(60)] string WorkingDays,
+    int? MonthlyWeekOffDay = null,
+    [MaxLength(20)] string? MonthlyWeekOffWeeks = null);

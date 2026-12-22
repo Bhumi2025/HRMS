@@ -622,8 +622,41 @@ public sealed class OrganizationService : IOrganizationService
         return await _uow.Shifts.ToListAsync(
             _uow.Shifts.Query()
                 .OrderBy(s => s.Name)
-                .Select(s => new ShiftDto(s.Id, s.Name, s.StartTime.ToString(), s.EndTime.ToString(), s.DailyHours, s.WorkingDays)),
+                .Select(s => new ShiftDto(
+                    s.Id, s.Name, s.StartTime.ToString(), s.EndTime.ToString(),
+                    s.DailyHours, s.WorkingDays, s.MonthlyWeekOffDay, s.MonthlyWeekOffWeeks)),
             ct);
+    }
+
+    private static (int? Day, string? Weeks) ValidateMonthlyWeekOff(int? day, string? weeks)
+    {
+        if (!day.HasValue && string.IsNullOrWhiteSpace(weeks))
+        {
+            return (null, null);
+        }
+        if (day.HasValue && (day.Value < 0 || day.Value > 6))
+        {
+            throw new ValidationException("Week-off weekday must be between 0 (Sunday) and 6 (Saturday).");
+        }
+        if (string.IsNullOrWhiteSpace(weeks))
+        {
+            return (day, null);
+        }
+        var parsed = new List<int>();
+        foreach (var part in weeks.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            if (!int.TryParse(part, out var w) || w < 1 || w > 5)
+            {
+                throw new ValidationException("Monthly week-off weeks must be numbers between 1 and 5.");
+            }
+            if (!parsed.Contains(w)) parsed.Add(w);
+        }
+        parsed.Sort();
+        if (!day.HasValue && parsed.Count > 0)
+        {
+            throw new ValidationException("Please select a weekday when configuring monthly week-off weeks.");
+        }
+        return (day, parsed.Count > 0 ? string.Join(",", parsed) : null);
     }
 
     public async Task<ShiftDto> CreateShiftAsync(SaveShiftRequest request, CancellationToken ct = default)
@@ -633,6 +666,8 @@ public sealed class OrganizationService : IOrganizationService
             throw new ValidationException("The shift end time must be after the start time.");
         }
 
+        var (weekOffDay, weekOffWeeks) = ValidateMonthlyWeekOff(request.MonthlyWeekOffDay, request.MonthlyWeekOffWeeks);
+
         var shift = new Shift
         {
             Name = request.Name.Trim(),
@@ -640,11 +675,15 @@ public sealed class OrganizationService : IOrganizationService
             EndTime = request.EndTime,
             DailyHours = request.DailyHours,
             WorkingDays = request.WorkingDays.Trim(),
+            MonthlyWeekOffDay = weekOffDay,
+            MonthlyWeekOffWeeks = weekOffWeeks,
         };
 
         await _uow.Shifts.AddAsync(shift, ct);
         await _uow.SaveChangesAsync(ct);
-        return new ShiftDto(shift.Id, shift.Name, shift.StartTime.ToString(), shift.EndTime.ToString(), shift.DailyHours, shift.WorkingDays);
+        return new ShiftDto(
+            shift.Id, shift.Name, shift.StartTime.ToString(), shift.EndTime.ToString(),
+            shift.DailyHours, shift.WorkingDays, shift.MonthlyWeekOffDay, shift.MonthlyWeekOffWeeks);
     }
 
     public async Task<ShiftDto> UpdateShiftAsync(Guid id, SaveShiftRequest request, CancellationToken ct = default)
@@ -654,6 +693,8 @@ public sealed class OrganizationService : IOrganizationService
             throw new ValidationException("The shift end time must be after the start time.");
         }
 
+        var (weekOffDay, weekOffWeeks) = ValidateMonthlyWeekOff(request.MonthlyWeekOffDay, request.MonthlyWeekOffWeeks);
+
         var shift = await _uow.Shifts.GetByIdAsync(id, ct)
                     ?? throw NotFoundException.For("Shift", id);
 
@@ -662,10 +703,14 @@ public sealed class OrganizationService : IOrganizationService
         shift.EndTime = request.EndTime;
         shift.DailyHours = request.DailyHours;
         shift.WorkingDays = request.WorkingDays.Trim();
+        shift.MonthlyWeekOffDay = weekOffDay;
+        shift.MonthlyWeekOffWeeks = weekOffWeeks;
 
         _uow.Shifts.Update(shift);
         await _uow.SaveChangesAsync(ct);
-        return new ShiftDto(shift.Id, shift.Name, shift.StartTime.ToString(), shift.EndTime.ToString(), shift.DailyHours, shift.WorkingDays);
+        return new ShiftDto(
+            shift.Id, shift.Name, shift.StartTime.ToString(), shift.EndTime.ToString(),
+            shift.DailyHours, shift.WorkingDays, shift.MonthlyWeekOffDay, shift.MonthlyWeekOffWeeks);
     }
 
     public async Task DeleteShiftAsync(Guid id, CancellationToken ct = default)

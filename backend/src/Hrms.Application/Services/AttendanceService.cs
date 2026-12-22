@@ -2615,8 +2615,23 @@ public sealed class AttendanceService : IAttendanceService
             finalizedCount);
     }
 
-    internal static bool IsEmployeeWeekOff(Employee? emp, DateOnly date, decimal workingDaysPerWeek = 5.0m)
+    public static bool IsEmployeeWeekOff(Employee? emp, DateOnly date, decimal workingDaysPerWeek = 5.0m)
     {
+        // 0. Monthly week-off rule per shift (e.g. 3rd Saturday off)
+        if (emp?.Shift != null &&
+            emp.Shift.MonthlyWeekOffDay.HasValue &&
+            !string.IsNullOrWhiteSpace(emp.Shift.MonthlyWeekOffWeeks) &&
+            (int)date.DayOfWeek == emp.Shift.MonthlyWeekOffDay.Value)
+        {
+            var weekOfMonth = ((date.Day - 1) / 7) + 1;
+            var weeks = emp.Shift.MonthlyWeekOffWeeks
+                .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            if (weeks.Any(w => int.TryParse(w, out var wn) && wn == weekOfMonth))
+            {
+                return true;
+            }
+        }
+
         // 1. Employee shift working days specification
         if (emp?.Shift != null && !string.IsNullOrWhiteSpace(emp.Shift.WorkingDays))
         {
