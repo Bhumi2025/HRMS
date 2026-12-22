@@ -245,14 +245,25 @@ import { NoAutofillDirective } from '../../shared/no-autofill.directive';
             </div>
           </div>
 
-          <div class="form-group">
-            <label class="form-label">Reason for Leaving<span class="req">*</span></label>
-            <app-select 
-              [options]="reasonOptions" 
-              [value]="initiateForm.reason" 
-              (valueChange)="initiateForm.reason = $event; initiateError.set('')" 
-              width="100%" 
-            />
+          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px;">
+            <div class="form-group">
+              <label class="form-label">Exit Status<span class="req">*</span></label>
+              <app-select
+                [options]="exitStatusOptions"
+                [value]="initiateForm.exitStatus"
+                (valueChange)="initiateForm.exitStatus = $event; initiateError.set('')"
+                width="100%"
+              />
+            </div>
+            <div class="form-group">
+              <label class="form-label">Reason for Leaving<span class="req">*</span></label>
+              <app-select 
+                [options]="reasonOptions" 
+                [value]="initiateForm.reason" 
+                (valueChange)="initiateForm.reason = $event; initiateError.set('')" 
+                width="100%" 
+              />
+            </div>
           </div>
 
           <div class="form-group">
@@ -348,11 +359,12 @@ import { NoAutofillDirective } from '../../shared/no-autofill.directive';
                   type="checkbox" 
                   style="width: 18px; height: 18px; accent-color: var(--p); cursor: pointer;"
                   [checked]="manageForm.isFinalSettlementDone"
+                  [disabled]="!manageForm.isAssetReturned || !manageForm.isAccessRevoked"
                   (change)="manageForm.isFinalSettlementDone = $any($event.target).checked"
                 />
                 <div>
                   <div style="font-size: 13px; font-weight: 600; color: var(--text);">Final Settlement &amp; Payroll Clearance</div>
-                  <div style="font-size: 11px; color: var(--muted);">Gratuity, encashed leaves, final month pay slip finalized</div>
+                  <div style="font-size: 11px; color: var(--muted);">Requires Company Assets Returned and System Access Revoked first</div>
                 </div>
               </label>
             </div>
@@ -429,10 +441,17 @@ export class OffboardingComponent implements OnInit {
   protected readonly initiateError = signal('');
   protected readonly manageError = signal('');
 
+  protected readonly exitStatusOptions: SelectOption[] = [
+    { v: 'Left', l: 'Left' },
+    { v: 'Inactive', l: 'Inactive' },
+    { v: 'Terminated', l: 'Terminated' },
+  ];
+
   protected readonly initiateForm = {
     employeeId: '',
     resignationDate: new Date().toISOString().slice(0, 10),
     finalWorkingDate: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10),
+    exitStatus: 'Left',
     reason: 'Better Opportunity',
     notes: '',
   };
@@ -557,6 +576,7 @@ export class OffboardingComponent implements OnInit {
         resignationDate: this.initiateForm.resignationDate,
         finalWorkingDate: this.initiateForm.finalWorkingDate,
         reason: this.initiateForm.reason,
+        exitStatus: this.initiateForm.exitStatus,
         notes: this.initiateForm.notes || undefined,
       })
       .subscribe({

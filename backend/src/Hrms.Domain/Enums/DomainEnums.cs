@@ -43,6 +43,8 @@ public enum EmploymentStatus
     Offboarding = 3,
     Resigned = 4,
     Terminated = 5,
+    Left = 6,
+    Inactive = 7,
 }
 
 public enum Gender

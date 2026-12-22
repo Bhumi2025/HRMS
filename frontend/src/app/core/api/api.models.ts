@@ -1337,6 +1337,7 @@ export interface InitiateOffboardingRequest {
   resignationDate: string;
   finalWorkingDate: string;
   reason: string;
+  exitStatus?: string;
   notes?: string | null;
 }
 

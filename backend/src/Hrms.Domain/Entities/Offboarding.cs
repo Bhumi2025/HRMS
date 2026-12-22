@@ -23,6 +23,8 @@ public class OffboardingRecord : BaseEntity
 
     public string Reason { get; set; } = string.Empty;
 
+    public string ExitStatus { get; set; } = "Left";
+
     public string? ReasonDetails { get; set; }
 
     public OffboardingStatus Status { get; set; } = OffboardingStatus.Pending;

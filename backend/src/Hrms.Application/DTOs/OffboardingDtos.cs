@@ -19,7 +19,8 @@ public sealed record OffboardingDto(
     bool FinalSettlementProcessed,
     string? Remarks,
     DateTime CreatedAtUtc,
-    DateTime? CompletedAtUtc);
+    DateTime? CompletedAtUtc,
+    string ExitStatus = "Left");
 
 public sealed record InitiateOffboardingRequest(
     Guid EmployeeId,
@@ -28,7 +29,8 @@ public sealed record InitiateOffboardingRequest(
     string Reason,
     string? ReasonDetails,
     string? HandoverNotes,
-    string? Remarks);
+    string? Remarks,
+    string? ExitStatus = "Left");
 
 public sealed record UpdateOffboardingRequest(
     DateOnly FinalWorkingDate,
@@ -39,7 +41,8 @@ public sealed record UpdateOffboardingRequest(
     bool AccessRevoked,
     bool FinalSettlementProcessed,
     string? Remarks,
-    string? Status);
+    string? Status,
+    string? ExitStatus = null);
 
 public sealed record CompleteOffboardingRequest(
     bool RevokeSystemAccess = true,

@@ -118,12 +118,15 @@ public sealed class OffboardingService : IOffboardingService
             _uow.Users.Update(linkedUser);
         }
 
+        var exitStatus = NormalizeExitStatus(request.ExitStatus);
+
         var record = new OffboardingRecord
         {
             EmployeeId = employee.Id,
             ResignationDate = request.ResignationDate,
             FinalWorkingDate = request.FinalWorkingDate,
             Reason = request.Reason.Trim(),
+            ExitStatus = exitStatus,
             ReasonDetails = request.ReasonDetails?.Trim(),
             HandoverNotes = request.HandoverNotes?.Trim(),
             Remarks = request.Remarks?.Trim(),
@@ -164,6 +167,16 @@ public sealed class OffboardingService : IOffboardingService
             throw new ValidationException("Offboarding reason is required.");
         }
 
+        if (request.FinalSettlementProcessed && (!request.CompanyAssetsReturned || !request.AccessRevoked))
+        {
+            throw new ValidationException("Clearance checklist (Company Assets Returned and System Access Revoked) must be completed before Final Settlement.");
+        }
+
+        if (!string.IsNullOrWhiteSpace(request.ExitStatus))
+        {
+            record.ExitStatus = NormalizeExitStatus(request.ExitStatus);
+        }
+
         record.FinalWorkingDate = request.FinalWorkingDate;
         record.Reason = request.Reason.Trim();
         record.ReasonDetails = request.ReasonDetails?.Trim();
@@ -171,17 +184,26 @@ public sealed class OffboardingService : IOffboardingService
         record.CompanyAssetsReturned = request.CompanyAssetsReturned;
         record.AccessRevoked = request.AccessRevoked;
         record.FinalSettlementProcessed = request.FinalSettlementProcessed;
-        record.Remarks = request.Remarks?.Trim();
+        var actor = _currentUser.Email ?? _currentUser.Role ?? "HR";
+        var auditLine = $"[Clearance updated by {actor} on {DateTime.UtcNow:yyyy-MM-dd HH:mm} UTC: Assets={record.CompanyAssetsReturned}, Access={record.AccessRevoked}, Settlement={record.FinalSettlementProcessed}]";
+        record.Remarks = string.IsNullOrWhiteSpace(request.Remarks)
+            ? (string.IsNullOrWhiteSpace(record.Remarks) ? auditLine : $"{record.Remarks} | {auditLine}")
+            : $"{request.Remarks.Trim()} | {auditLine}";
 
         if (!string.IsNullOrWhiteSpace(request.Status) && Enum.TryParse<OffboardingStatus>(request.Status, true, out var newStatus))
         {
+            if (newStatus == OffboardingStatus.Completed &&
+                (!record.CompanyAssetsReturned || !record.AccessRevoked || !record.FinalSettlementProcessed))
+            {
+                throw new ValidationException("All clearance checklist items and Final Settlement must be completed before marking offboarding as Completed.");
+            }
             record.Status = newStatus;
             if (newStatus == OffboardingStatus.Completed)
             {
                 record.CompletedAtUtc = DateTime.UtcNow;
                 if (employee != null)
                 {
-                    employee.Status = EmploymentStatus.Terminated;
+                    employee.Status = ParseEmploymentExitStatus(record.ExitStatus);
                     _uow.Employees.Update(employee);
                 }
 
@@ -230,9 +252,13 @@ public sealed class OffboardingService : IOffboardingService
             throw new ConflictException("This offboarding process has already been completed.");
         }
 
+        if (!record.CompanyAssetsReturned)
+        {
+            throw new ValidationException("Company assets clearance must be completed before final settlement and completion.");
+        }
+
         record.Status = OffboardingStatus.Completed;
         record.CompletedAtUtc = DateTime.UtcNow;
-        record.CompanyAssetsReturned = true;
         record.FinalSettlementProcessed = true;
         record.AccessRevoked = request.RevokeSystemAccess;
 
@@ -245,7 +271,7 @@ public sealed class OffboardingService : IOffboardingService
 
         if (employee != null)
         {
-            employee.Status = EmploymentStatus.Terminated;
+            employee.Status = ParseEmploymentExitStatus(record.ExitStatus);
             _uow.Employees.Update(employee);
         }
 
@@ -306,6 +332,25 @@ public sealed class OffboardingService : IOffboardingService
             r.FinalSettlementProcessed,
             r.Remarks,
             r.CreatedAtUtc,
-            r.CompletedAtUtc);
+            r.CompletedAtUtc,
+            r.ExitStatus);
     }
+
+    private static string NormalizeExitStatus(string? exitStatus)
+    {
+        if (string.IsNullOrWhiteSpace(exitStatus)) return "Left";
+        var trimmed = exitStatus.Trim();
+        if (trimmed.Equals("Left", StringComparison.OrdinalIgnoreCase)) return "Left";
+        if (trimmed.Equals("Inactive", StringComparison.OrdinalIgnoreCase)) return "Inactive";
+        if (trimmed.Equals("Terminated", StringComparison.OrdinalIgnoreCase)) return "Terminated";
+        throw new ValidationException("Exit status must be one of: Left, Inactive, Terminated.");
+    }
+
+    private static EmploymentStatus ParseEmploymentExitStatus(string? exitStatus) =>
+        exitStatus switch
+        {
+            "Inactive" => EmploymentStatus.Inactive,
+            "Terminated" => EmploymentStatus.Terminated,
+            _ => EmploymentStatus.Left,
+        };
 }

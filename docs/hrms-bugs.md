@@ -34,8 +34,8 @@ Rules: fix one ID at a time. Check this list before reporting anything new. Mark
 | C10 | Profile | Move the button to the bottom of the page (which button?) | Blocked |
 | C11 | Payroll | Payroll groups with deductions as amount or % | Ready for testing |
 | C12 | Payroll | Finalize payroll after month end, then download payslip | Ready for testing |
-| C13 | Offboarding | Dropdown: Left, Inactive, Terminated | Open |
-| C14 | Offboarding | Clearance checklist with status update | Open |
+| C13 | Offboarding | Dropdown: Left, Inactive, Terminated | Ready for testing |
+| C14 | Offboarding | Clearance checklist with status update | Ready for testing |
 | C15 | Reports | Add payroll report and attendance muster report (confirm) | Open |
 
 ## Professional standard: done when

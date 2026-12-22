@@ -101,6 +101,10 @@ IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'Payr
 IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'PayrollRuns' AND COLUMN_NAME = 'ReopenAuditLog')
     ALTER TABLE PayrollRuns ADD ReopenAuditLog NVARCHAR(MAX) NULL;
 
+-- 5d. Ensure OffboardingRecords ExitStatus column
+IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'OffboardingRecords' AND COLUMN_NAME = 'ExitStatus')
+    ALTER TABLE OffboardingRecords ADD ExitStatus NVARCHAR(30) NOT NULL CONSTRAINT DF_OffboardingRecords_ExitStatus DEFAULT 'Left';
+
 -- 6. Ensure CompanySettings LogoUrl, TimeZone, TaxNumberLabel, RegistrationNumberLabel
 IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'CompanySettings' AND COLUMN_NAME = 'LogoUrl')
     ALTER TABLE CompanySettings ADD LogoUrl NVARCHAR(500) NULL;
