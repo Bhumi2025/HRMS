@@ -1,0 +1,66 @@
+# HRMS bug and change list
+
+Rules: fix one ID at a time. Check this list before reporting anything new. Mark Done only after a test passes and a tester has retested.
+
+## Bugs (fix in this order)
+
+| ID | Area | Problem | Status |
+|---|---|---|---|
+| B01 | Company panel | Suspending a company has no effect | Open |
+| B02 | Attendance | Day calculation is wrong | Open |
+| B03 | Attendance | Cannot add attendance manually | Open |
+| B04 | Onboarding | Shift mismatch / conflict | Open |
+| B05 | Onboarding | Designation conflict | Open |
+| B06 | Onboarding | Date validation | Open |
+| B07 | Onboarding | Department validation | Open |
+| B08 | Company panel | Cannot add company logo | Open |
+| B09 | All forms | "Save password" popup opens when adding or updating details (including designation and department) | Open |
+| B10 | Navigation | Fix navigation (which screen?) | Open |
+| B11 | Attendance | Adjust spacing | Open |
+
+## Changes and new features (after urgent bugs)
+
+| ID | Area | Change | Status |
+|---|---|---|---|
+| C01 | Activate email account | Add eye (show password) option | Open |
+| C02 | Holidays | Remove from Company and add on Leave page; create individually and assign automatically | Open |
+| C03 | Holidays / week off | Support a regular "3rd week" off (confirm meaning) | Open |
+| C04 | Onboarding | Designation as dropdown | Open |
+| C05 | Onboarding | Shift time linked to payroll group (confirm meaning) | Open |
+| C06 | Onboarding | Probation period, with message when completed | Open |
+| C07 | Employee | Change employee table format | Open |
+| C08 | Employee | Mobile punch not allowed by default | Open |
+| C09 | Approval | Give mobile access to a particular person | Open |
+| C10 | Profile | Move the button to the bottom of the page (which button?) | Open |
+| C11 | Payroll | Payroll groups with deductions as amount or % | Open |
+| C12 | Payroll | Finalize payroll after month end, then download payslip | Open |
+| C13 | Offboarding | Dropdown: Left, Inactive, Terminated | Open |
+| C14 | Offboarding | Clearance checklist with status update | Open |
+| C15 | Reports | Add payroll report and attendance muster report (confirm) | Open |
+
+## Professional standard: done when
+
+These are recommended behaviours. Confirm they match your company policy.
+
+| IDs | Done when |
+|---|---|
+| B01 | A suspended company's users cannot log in or call the API, open sessions end, data is kept, and reactivation restores access |
+| B02, B03 | Days follow shift, holidays, week off, leave and half day; manual entry needs a reason, permission and history; locked payroll months cannot be edited |
+| B04, B05, C04, C05 | Shift and designation come from one master list; inactive ones cannot be selected |
+| B06, B07 | Checked on server and screen; joining and probation dates are in a valid order; department is active and belongs to that company |
+| B08 | Allowed file types and size are checked, and each company sees only its own logo |
+| B09, C01 | Non-login forms do not trigger password saving; the eye button shows and hides the password |
+| C02, C03 | One holiday calendar per year and location; week off rules are set per shift or group |
+| C06 to C10 | Probation reminder goes to HR and manager; mobile punch is off until approved, and each change is logged |
+| C11, C12 | Salary rules have effective dates; flow is draft, review, finalize, then payslip; finalized payroll cannot change silently |
+| C13, C14 | Exit records last working day and reason; access is removed; clearance is complete before final settlement |
+
+For every item: check role permissions on the server, keep each company's data separate, and record who changed what and when.
+
+For payroll in India, have an accountant confirm PF, ESI, professional tax and TDS rules.
+
+## Confirm before building
+
+- C02: move holidays to the Leave page, and should assignment be automatic?
+- C06: notification, dashboard message, or both? Is probation 60 days?
+- One Gujarati line under Attendance is crossed out in the notebook, so it is not listed.
