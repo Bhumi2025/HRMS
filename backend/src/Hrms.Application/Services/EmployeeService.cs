@@ -741,7 +741,9 @@ public sealed class EmployeeService : IEmployeeService
         roleCode,
         roleName,
         e.PayrollGroupId,
-        e.PayrollGroup?.Name);
+        e.PayrollGroup?.Name,
+        e.Designation?.Name ?? e.JobTitle,
+        e.Shift?.Name);
 
     private static EmployeeDetailDto ToDetailDto(Employee e, string? roleCode = null, string? roleName = null, bool hasPassword = false) => new(
         e.Id,

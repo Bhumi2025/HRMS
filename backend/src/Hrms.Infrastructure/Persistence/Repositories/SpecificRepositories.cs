@@ -61,6 +61,7 @@ public sealed class EmployeeRepository : Repository<Employee>, IEmployeeReposito
         var query = Set.AsNoTracking()
             .Include(e => e.Department)
             .Include(e => e.Designation)
+            .Include(e => e.Shift)
             .Include(e => e.PayrollGroup)
             .AsQueryable();
 
@@ -99,6 +100,7 @@ public sealed class EmployeeRepository : Repository<Employee>, IEmployeeReposito
         await Set.AsNoTracking()
             .Include(e => e.Department)
             .Include(e => e.Designation)
+            .Include(e => e.Shift)
             .Include(e => e.PayrollGroup)
             .Include(e => e.Banks)
             .OrderBy(e => e.EmployeeCode)

@@ -29,6 +29,9 @@ interface Employee {
   roleCode?: string;
   roleName?: string;
   designationId?: string | null;
+  designation?: string | null;
+  shiftName?: string | null;
+  joinDateIso?: string;
   payrollGroupId?: string | null;
   payrollGroupName?: string | null;
   isFaceEnrolled?: boolean;
@@ -114,20 +117,20 @@ interface Employee {
         <table>
           <thead>
             <tr>
-              <th>Employee</th>
-              <th>ID</th>
-              <th class="emp-col-dept">Department</th>
-              <th>Role</th>
-              <th class="emp-col-join">Join Date</th>
-              <th class="emp-col-salary">Salary</th>
-              <th>Status</th>
-              <th>Face ID</th>
+              <th style="cursor: pointer; user-select: none;" (click)="toggleSort('id')">Employee ID {{ sortArrow('id') }}</th>
+              <th style="cursor: pointer; user-select: none;" (click)="toggleSort('name')">Name {{ sortArrow('name') }}</th>
+              <th class="emp-col-dept" style="cursor: pointer; user-select: none;" (click)="toggleSort('dept')">Department {{ sortArrow('dept') }}</th>
+              <th style="cursor: pointer; user-select: none;" (click)="toggleSort('designation')">Designation {{ sortArrow('designation') }}</th>
+              <th style="cursor: pointer; user-select: none;" (click)="toggleSort('shiftName')">Shift {{ sortArrow('shiftName') }}</th>
+              <th class="emp-col-join" style="cursor: pointer; user-select: none;" (click)="toggleSort('join')">Joining Date {{ sortArrow('join') }}</th>
+              <th style="cursor: pointer; user-select: none;" (click)="toggleSort('status')">Status {{ sortArrow('status') }}</th>
               <th>Actions</th>
             </tr>
           </thead>
           <tbody>
             @for (e of paginatedEmployees(); track e.id) {
               <tr [class.hr-manager-row]="isHrManager(e)">
+                <td style="color: var(--text); font-weight: 600; white-space: nowrap">{{ e.id }}</td>
                 <td>
                   <div class="table-avatar">
                     <a 
@@ -146,37 +149,17 @@ interface Employee {
                       >
                         {{ e.name }}
                       </a>
-                      <div style="font-size: 13px; color: var(--muted); white-space: nowrap">{{ e.email }}</div>
+                      <div style="font-size: 12px; color: var(--muted); white-space: nowrap">{{ e.email }}</div>
                     </div>
                   </div>
                 </td>
-                <td style="color: var(--text); font-weight: 600; white-space: nowrap">{{ e.id }}</td>
                 <td class="emp-col-dept">
                   <span style="color: var(--text); font-weight: 600; white-space: nowrap">{{ e.dept }}</span>
                 </td>
-                <td>
-                  <span class="badge" [class]="roleBadgeClass(e)" style="white-space: nowrap; font-weight: 600;">
-                    {{ displayRole(e) }}
-                  </span>
-                </td>
+                <td style="white-space: nowrap">{{ e.designation || e.role || '—' }}</td>
+                <td style="white-space: nowrap">{{ e.shiftName || '—' }}</td>
                 <td class="emp-col-join" style="white-space: nowrap">{{ e.join }}</td>
-                <td class="emp-col-salary" style="font-weight: 600; white-space: nowrap">{{ e.salary }}</td>
                 <td><span class="badge" [class]="statusClass(e.status)">{{ e.status }}</span></td>
-                <td>
-                  @if (e.isFaceEnrolled) {
-                    <span class="badge" style="background: rgba(16, 185, 129, 0.15); color: #10b981; border: 1px solid rgba(16, 185, 129, 0.3); font-size: 11px; padding: 3px 8px; border-radius: 9999px; display: inline-flex; align-items: center; gap: 4px; font-weight: 600;">
-                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg>
-                      Enrolled
-                    </span>
-                  } @else if (canEditEmployee(e)) {
-                    <button class="btn btn-outline btn-sm" (click)="openFaceEnroll(e)" style="font-size: 11px; padding: 2px 8px; display: inline-flex; align-items: center; gap: 4px; border-color: #38bdf8; color: #0284c7; font-weight: 600;">
-                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
-                      + Scan Face
-                    </button>
-                  } @else {
-                    <span class="badge" style="background: var(--bg); color: var(--muted); font-size: 11px;">Not Enrolled</span>
-                  }
-                </td>
                 <td>
                   <div style="display: flex; gap: 4px">
                     <a class="btn btn-ghost btn-sm" [routerLink]="['/employee-profile']" [queryParams]="{ id: e.apiId || e.id }" data-tooltip="Full Profile"><span [appIcon]="'user'"></span></a>
@@ -723,8 +706,32 @@ export class EmployeesComponent implements OnInit, AfterViewInit {
     return total > 0 ? Math.ceil(total / this.pageSize()) : 1;
   });
 
+  protected readonly sortColumn = signal<'id' | 'name' | 'dept' | 'designation' | 'shiftName' | 'join' | 'status'>('id');
+  protected readonly sortDirection = signal<'asc' | 'desc'>('asc');
+
+  protected toggleSort(col: 'id' | 'name' | 'dept' | 'designation' | 'shiftName' | 'join' | 'status'): void {
+    if (this.sortColumn() === col) {
+      this.sortDirection.set(this.sortDirection() === 'asc' ? 'desc' : 'asc');
+    } else {
+      this.sortColumn.set(col);
+      this.sortDirection.set('asc');
+    }
+    this.currentPage.set(1);
+  }
+
+  protected sortArrow(col: string): string {
+    if (this.sortColumn() !== col) return '';
+    return this.sortDirection() === 'asc' ? '▲' : '▼';
+  }
+
   protected readonly paginatedEmployees = computed(() => {
-    const list = this.filtered();
+    const col = this.sortColumn();
+    const dir = this.sortDirection() === 'asc' ? 1 : -1;
+    const list = [...this.filtered()].sort((a, b) => {
+      const av = col === 'join' ? (a.joinDateIso || a.join) : (col === 'designation' ? (a.designation || a.role || '') : (a[col] || ''));
+      const bv = col === 'join' ? (b.joinDateIso || b.join) : (col === 'designation' ? (b.designation || b.role || '') : (b[col] || ''));
+      return String(av).localeCompare(String(bv), undefined, { numeric: true, sensitivity: 'base' }) * dir;
+    });
     const page = this.currentPage();
     const size = this.pageSize();
     const start = (page - 1) * size;
@@ -855,8 +862,11 @@ export class EmployeesComponent implements OnInit, AfterViewInit {
       apiId: e.id,
       name: e.fullName,
       dept: e.department,
+      designation: (e as any).designation ?? e.jobTitle,
+      shiftName: (e as any).shiftName ?? null,
       status: normalizedStatus,
       join: this.formatDate(e.joinDate),
+      joinDateIso: e.joinDate,
       salary: `${this.currencySymbol(e.currency)}${e.salary.toLocaleString()}`,
       email: e.email,
       role: e.jobTitle,

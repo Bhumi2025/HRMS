@@ -20,7 +20,9 @@ public sealed record EmployeeListItemDto(
     string? RoleCode = null,
     string? RoleName = null,
     Guid? PayrollGroupId = null,
-    string? PayrollGroupName = null);
+    string? PayrollGroupName = null,
+    string? Designation = null,
+    string? ShiftName = null);
 
 public sealed record EmployeeDetailDto(
     Guid Id,
