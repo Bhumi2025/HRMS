@@ -22,7 +22,7 @@ Rules: fix one ID at a time. Check this list before reporting anything new. Mark
 
 | ID | Area | Change | Status |
 |---|---|---|---|
-| C01 | Activate email account | Add eye (show password) option | Open |
+| C01 | Activate email account | Add eye (show password) option | Ready for testing |
 | C02 | Holidays | Remove from Company and add on Leave page; create individually and assign automatically | Open |
 | C03 | Holidays / week off | Support a regular "3rd week" off (confirm meaning) | Open |
 | C04 | Onboarding | Designation as dropdown | Open |

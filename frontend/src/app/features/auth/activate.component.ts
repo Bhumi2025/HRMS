@@ -16,6 +16,33 @@ import { ToastService } from '../../core/services/toast.service';
 @Component({
   selector: 'app-activate',
   imports: [CommonModule, FormsModule, RouterLink, IconDirective],
+  styles: [
+    `
+      .iw-eye {
+        position: relative;
+      }
+      .iw-eye input {
+        padding-right: 40px;
+      }
+      .act-eye {
+        position: absolute;
+        right: 10px;
+        top: 50%;
+        transform: translateY(-50%);
+        background: none;
+        border: none;
+        color: #94a3b8;
+        cursor: pointer;
+        padding: 4px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+      .act-eye:hover {
+        color: var(--p);
+      }
+    `,
+  ],
   template: `
     <div class="auth-forgot">
       <div class="card">
@@ -38,15 +65,43 @@ import { ToastService } from '../../core/services/toast.service';
             </p>
 
             <label>New Password</label>
-            <div class="iw">
+            <div class="iw iw-eye">
               <span [appIcon]="'lock'"></span>
-              <input type="password" placeholder="At least 8 characters" [(ngModel)]="newPassword" />
+              <input
+                [type]="showNewPassword() ? 'text' : 'password'"
+                placeholder="At least 8 characters"
+                [(ngModel)]="newPassword"
+                autocomplete="new-password"
+              />
+              <button
+                type="button"
+                class="act-eye"
+                (click)="showNewPassword.set(!showNewPassword())"
+                [attr.aria-label]="showNewPassword() ? 'Hide password' : 'Show password'"
+                [title]="showNewPassword() ? 'Hide password' : 'Show password'"
+              >
+                <span [appIcon]="showNewPassword() ? 'eye-off' : 'eye'"></span>
+              </button>
             </div>
 
             <label>Confirm Password</label>
-            <div class="iw">
+            <div class="iw iw-eye">
               <span [appIcon]="'lock'"></span>
-              <input type="password" placeholder="Re-enter your password" [(ngModel)]="confirmPassword" />
+              <input
+                [type]="showConfirmPassword() ? 'text' : 'password'"
+                placeholder="Re-enter your password"
+                [(ngModel)]="confirmPassword"
+                autocomplete="new-password"
+              />
+              <button
+                type="button"
+                class="act-eye"
+                (click)="showConfirmPassword.set(!showConfirmPassword())"
+                [attr.aria-label]="showConfirmPassword() ? 'Hide confirm password' : 'Show confirm password'"
+                [title]="showConfirmPassword() ? 'Hide confirm password' : 'Show confirm password'"
+              >
+                <span [appIcon]="showConfirmPassword() ? 'eye-off' : 'eye'"></span>
+              </button>
             </div>
 
             <button class="btn" [disabled]="submitting()" (click)="submit()">
@@ -69,6 +124,8 @@ export class ActivateComponent implements OnInit {
   protected readonly loading = signal(true);
   protected readonly info = signal<ActivationInfo | null>(null);
   protected readonly submitting = signal(false);
+  protected readonly showNewPassword = signal(false);
+  protected readonly showConfirmPassword = signal(false);
 
   protected newPassword = '';
   protected confirmPassword = '';
