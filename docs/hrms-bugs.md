@@ -31,7 +31,7 @@ Rules: fix one ID at a time. Check this list before reporting anything new. Mark
 | C07 | Employee | Change employee table format | Ready for testing |
 | C08 | Employee | Mobile punch not allowed by default | Ready for testing |
 | C09 | Approval | Give mobile access to a particular person | Ready for testing |
-| C10 | Profile | Move the button to the bottom of the page (which button?) | Open |
+| C10 | Profile | Move the button to the bottom of the page (which button?) | Blocked |
 | C11 | Payroll | Payroll groups with deductions as amount or % | Open |
 | C12 | Payroll | Finalize payroll after month end, then download payslip | Open |
 | C13 | Offboarding | Dropdown: Left, Inactive, Terminated | Open |
