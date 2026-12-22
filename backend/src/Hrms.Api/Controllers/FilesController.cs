@@ -69,6 +69,12 @@ public sealed class FilesController : ControllerBase
             return BadRequest(new { message = $"File format '{ext}' is not supported. Allowed formats are PDF, JPG, and PNG only (up to 2MB)." });
         }
 
+        if (string.Equals(userId, "company-logo", StringComparison.OrdinalIgnoreCase) &&
+            ext is not (".png" or ".jpg" or ".jpeg"))
+        {
+            return BadRequest(new { message = "Company logo must be a PNG or JPG image (up to 2MB)." });
+        }
+
         // Determine company code
         var effectiveCompanyCode = !string.IsNullOrWhiteSpace(companyCode)
             ? companyCode.Trim()

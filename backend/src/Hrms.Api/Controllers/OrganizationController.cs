@@ -34,6 +34,7 @@ public sealed class OrganizationController : ControllerBase
         Ok(await _company.UpdateAsync(request, ct));
 
     [HttpPost("company/logo")]
+    [Authorize(Policy = "HrAdmin")]
     [Consumes("multipart/form-data")]
     [ProducesResponseType(typeof(CompanyLogoResponse), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]

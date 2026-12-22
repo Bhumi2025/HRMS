@@ -140,6 +140,16 @@ public sealed class CompanyService : ICompanyService
 
     public async Task<string> UploadLogoAsync(Stream stream, string fileName, string contentType, long length, CancellationToken ct = default)
     {
+        if (!_tenantContext.CompanyId.HasValue)
+        {
+            throw new ForbiddenException("Company context is required to update the company logo.");
+        }
+
+        if (length <= 0)
+        {
+            throw new ValidationException("Logo file cannot be empty.");
+        }
+
         if (length > 2 * 1024 * 1024)
         {
             throw new ValidationException("File size exceeds the 2MB limit.");
@@ -235,18 +245,19 @@ public sealed class CompanyService : ICompanyService
 
         if (settings is null)
         {
-            settings = new CompanySettings();
+            settings = new CompanySettings { LogoUrl = publicUrl };
             await _uow.CompanySettings.AddAsync(settings, ct);
         }
-        settings.LogoUrl = publicUrl;
-        _uow.CompanySettings.Update(settings);
+        else
+        {
+            settings.LogoUrl = publicUrl;
+            _uow.CompanySettings.Update(settings);
+        }
         await _uow.SaveChangesAsync(ct);
 
-        // Single write path: Update Master DB Company entity & invalidate cache
-        var companyId = _tenantContext.CompanyId;
-        var masterComp = companyId.HasValue
-            ? await _masterUow.Companies.GetByIdAsync(companyId.Value, ct)
-            : await _masterUow.Companies.GetDefaultAsync(ct);
+        // Single write path: Update Master DB owning Company entity & invalidate cache
+        var companyId = _tenantContext.CompanyId.Value;
+        var masterComp = await _masterUow.Companies.GetByIdAsync(companyId, ct);
 
         if (masterComp != null)
         {
