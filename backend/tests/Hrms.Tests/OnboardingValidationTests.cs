@@ -104,6 +104,53 @@ public sealed class OnboardingValidationTests
         Assert.Equal(engDesig.Id, saved.DesignationId);
     }
 
+    [Fact]
+    public async Task CreateAsync_RejectsInvalidDateOfBirthAndJoinDateOrdering()
+    {
+        var db = new HrmsDbContext(new DbContextOptionsBuilder<HrmsDbContext>()
+            .UseInMemoryDatabase("onb-b06-" + Guid.NewGuid())
+            .Options);
+
+        var role = new Role { Code = "Employee", Name = "Employee", IsSystem = true };
+        var dept = new Department { Name = "Engineering", Code = "ENG", IsActive = true };
+        db.Roles.Add(role);
+        db.Departments.Add(dept);
+        await db.SaveChangesAsync();
+
+        var svc = CreateService(db);
+        var futureDob = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(10));
+
+        // 1. Future DOB rejected
+        await Assert.ThrowsAsync<ValidationException>(() => svc.CreateAsync(new CreateEmployeeRequest(
+            null, "Meera", null, "Joshi", "meera1@test.local", "9876543221",
+            dept.Id, null, null, null, null, "Engineer", null,
+            EmploymentType.FullTime, new DateOnly(2025, 6, 1), 50000, 0, 0, 0, 0, "INR",
+            DateOfBirth: futureDob)));
+
+        // 2. DOB >= JoinDate rejected
+        await Assert.ThrowsAsync<ValidationException>(() => svc.CreateAsync(new CreateEmployeeRequest(
+            null, "Meera", null, "Joshi", "meera2@test.local", "9876543222",
+            dept.Id, null, null, null, null, "Engineer", null,
+            EmploymentType.FullTime, new DateOnly(2020, 6, 1), 50000, 0, 0, 0, 0, "INR",
+            DateOfBirth: new DateOnly(2021, 1, 1))));
+
+        // 3. Underage (< 14 years old at JoinDate) rejected
+        await Assert.ThrowsAsync<ValidationException>(() => svc.CreateAsync(new CreateEmployeeRequest(
+            null, "Meera", null, "Joshi", "meera3@test.local", "9876543223",
+            dept.Id, null, null, null, null, "Engineer", null,
+            EmploymentType.FullTime, new DateOnly(2025, 6, 1), 50000, 0, 0, 0, 0, "INR",
+            DateOfBirth: new DateOnly(2015, 1, 1))));
+
+        // 4. Valid DOB and JoinDate accepted
+        var created = await svc.CreateAsync(new CreateEmployeeRequest(
+            null, "Meera", null, "Joshi", "meera4@test.local", "9876543224",
+            dept.Id, null, null, null, null, "Engineer", null,
+            EmploymentType.FullTime, new DateOnly(2025, 6, 1), 50000, 0, 0, 0, 0, "INR",
+            DateOfBirth: new DateOnly(1998, 5, 10)));
+
+        Assert.Equal("meera4@test.local", created.Email);
+    }
+
     private sealed class StubHrUser : ICurrentUser
     {
         public Guid? UserId => Guid.NewGuid();

@@ -11,7 +11,7 @@ Rules: fix one ID at a time. Check this list before reporting anything new. Mark
 | B03 | Attendance | Cannot add attendance manually | Ready for testing |
 | B04 | Onboarding | Shift mismatch / conflict | Ready for testing |
 | B05 | Onboarding | Designation conflict | Ready for testing |
-| B06 | Onboarding | Date validation | Open |
+| B06 | Onboarding | Date validation | Ready for testing |
 | B07 | Onboarding | Department validation | Open |
 | B08 | Company panel | Cannot add company logo | Open |
 | B09 | All forms | "Save password" popup opens when adding or updating details (including designation and department) | Open |

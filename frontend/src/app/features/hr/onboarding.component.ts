@@ -1846,6 +1846,20 @@ export class OnboardingComponent implements OnInit, OnDestroy {
 
       if (!p.dob || !p.dob.trim()) {
         errs['dob'] = 'Date of birth is required.';
+      } else {
+        const dobIso = this.toIso(p.dob);
+        const todayIso = new Date().toISOString().slice(0, 10);
+        if (!dobIso) {
+          errs['dob'] = 'Please enter a valid date of birth.';
+        } else if (dobIso >= todayIso) {
+          errs['dob'] = 'Date of birth must be in the past.';
+        } else {
+          const [y, m, d] = dobIso.split('-').map(Number);
+          const min14 = new Date(Date.UTC(y + 14, m - 1, d)).toISOString().slice(0, 10);
+          if (min14 > todayIso) {
+            errs['dob'] = 'Employee must be at least 14 years old.';
+          }
+        }
       }
 
       this.errors.set(errs);
@@ -1872,6 +1886,22 @@ export class OnboardingComponent implements OnInit, OnDestroy {
 
       if (!j.joinDate) {
         errs['joinDate'] = 'Join date is required.';
+      } else {
+        const joinIso = this.toIso(j.joinDate);
+        const dobIso = this.toIso(this.personal().dob);
+        if (!joinIso) {
+          errs['joinDate'] = 'Please enter a valid join date.';
+        } else if (dobIso) {
+          if (joinIso <= dobIso) {
+            errs['joinDate'] = 'Join date must be after date of birth.';
+          } else {
+            const [y, m, d] = dobIso.split('-').map(Number);
+            const min14AtJoin = new Date(Date.UTC(y + 14, m - 1, d)).toISOString().slice(0, 10);
+            if (min14AtJoin > joinIso) {
+              errs['joinDate'] = 'Employee must be at least 14 years old as of join date.';
+            }
+          }
+        }
       }
 
       this.errors.set(errs);

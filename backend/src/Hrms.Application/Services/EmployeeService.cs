@@ -259,6 +259,8 @@ public sealed class EmployeeService : IEmployeeService
         var department = await _uow.Departments.GetByIdAsync(request.DepartmentId, ct)
                          ?? throw NotFoundException.For("Department", request.DepartmentId);
 
+        ValidateEmploymentDates(request.DateOfBirth, request.JoinDate);
+
         var normalizedDesignationId = await ValidateDesignationAsync(request.DesignationId, department.Id, ct);
 
         Guid? normalizedShiftId = request.ShiftId.HasValue && request.ShiftId.Value != Guid.Empty
@@ -434,6 +436,8 @@ public sealed class EmployeeService : IEmployeeService
 
             _ = await _uow.Departments.GetByIdAsync(request.DepartmentId, ct)
                 ?? throw NotFoundException.For("Department", request.DepartmentId);
+
+            ValidateEmploymentDates(request.DateOfBirth, request.JoinDate);
 
             var normalizedDesignationId = await ValidateDesignationAsync(request.DesignationId, request.DepartmentId, ct);
 
@@ -804,6 +808,31 @@ public sealed class EmployeeService : IEmployeeService
 
         var (sent, error, url) = await SendOnboardingWelcomeEmailAsync(employee, userId, roleName, ct);
         return new ResendWelcomeEmailResponse(sent, url, error);
+    }
+
+    private static void ValidateEmploymentDates(DateOnly? dateOfBirth, DateOnly joinDate)
+    {
+        if (!dateOfBirth.HasValue)
+        {
+            return;
+        }
+
+        var dob = dateOfBirth.Value;
+        var today = DateOnly.FromDateTime(DateTime.UtcNow);
+        if (dob >= today)
+        {
+            throw new ValidationException("Date of birth must be in the past.");
+        }
+
+        if (dob >= joinDate)
+        {
+            throw new ValidationException("Date of birth must be before join date.");
+        }
+
+        if (dob.AddYears(14) > joinDate)
+        {
+            throw new ValidationException("Employee must be at least 14 years old as of the join date.");
+        }
     }
 
     private async Task<Guid?> ValidateDesignationAsync(Guid? designationId, Guid departmentId, CancellationToken ct)
