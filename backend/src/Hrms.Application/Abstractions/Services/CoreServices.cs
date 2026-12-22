@@ -50,6 +50,8 @@ public interface IEmployeeService
 
     Task<IReadOnlyList<ProbationCompletedAlertDto>> CheckAndNotifyCompletedProbationsAsync(DateOnly? asOfDate = null, CancellationToken ct = default);
 
+    Task<EmployeeDetailDto> SetMobilePunchAccessAsync(Guid id, bool allowed, string? reason, CancellationToken ct = default);
+
     /// <summary>Resolves the employee record linked to the current user (or the first employee).</summary>
     Task<Guid> ResolveEmployeeIdAsync(Guid? explicitEmployeeId, CancellationToken ct = default);
 }

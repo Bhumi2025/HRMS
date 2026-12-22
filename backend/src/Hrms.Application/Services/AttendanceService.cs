@@ -1097,6 +1097,16 @@ public sealed class AttendanceService : IAttendanceService
                            string.Equals(request.Device, "HR Console", StringComparison.OrdinalIgnoreCase) ||
                            (request.Note != null && request.Note.Contains("HR Console", StringComparison.OrdinalIgnoreCase));
 
+        if (!isHrConsole && !string.IsNullOrWhiteSpace(request.Device) &&
+            (request.Device.Contains("Mobile", StringComparison.OrdinalIgnoreCase) ||
+             request.Device.Contains("Android", StringComparison.OrdinalIgnoreCase) ||
+             request.Device.Contains("iOS", StringComparison.OrdinalIgnoreCase) ||
+             request.Device.Contains("App", StringComparison.OrdinalIgnoreCase)) &&
+            !employee.MobilePunchAllowed)
+        {
+            throw new ForbiddenException("Mobile punch is not enabled for your account. Please request approval from HR.");
+        }
+
         if (!isHrConsole)
         {
             if (lastPunch == null || lastPunch.PunchType == PunchType.ClockOut)

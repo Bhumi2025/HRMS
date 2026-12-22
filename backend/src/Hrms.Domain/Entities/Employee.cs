@@ -141,6 +141,10 @@ public class Employee : BaseEntity
 
     public PayrollGroup? PayrollGroup { get; set; }
 
+    public bool MobilePunchAllowed { get; set; } = false;
+
+    public string? MobilePunchAuditLog { get; set; }
+
     // ── Collections ──
     public ICollection<EmployeeDocument> Documents { get; set; } = new List<EmployeeDocument>();
 

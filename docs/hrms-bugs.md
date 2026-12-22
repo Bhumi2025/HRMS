@@ -29,7 +29,7 @@ Rules: fix one ID at a time. Check this list before reporting anything new. Mark
 | C05 | Onboarding | Shift time linked to payroll group (confirm meaning) | Ready for testing |
 | C06 | Onboarding | Probation period, with message when completed | Ready for testing |
 | C07 | Employee | Change employee table format | Ready for testing |
-| C08 | Employee | Mobile punch not allowed by default | Open |
+| C08 | Employee | Mobile punch not allowed by default | Ready for testing |
 | C09 | Approval | Give mobile access to a particular person | Open |
 | C10 | Profile | Move the button to the bottom of the page (which button?) | Open |
 | C11 | Payroll | Payroll groups with deductions as amount or % | Open |

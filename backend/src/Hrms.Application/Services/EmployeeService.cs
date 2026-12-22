@@ -743,7 +743,8 @@ public sealed class EmployeeService : IEmployeeService
         e.PayrollGroupId,
         e.PayrollGroup?.Name,
         e.Designation?.Name ?? e.JobTitle,
-        e.Shift?.Name);
+        e.Shift?.Name,
+        e.MobilePunchAllowed);
 
     private static EmployeeDetailDto ToDetailDto(Employee e, string? roleCode = null, string? roleName = null, bool hasPassword = false) => new(
         e.Id,
@@ -805,7 +806,47 @@ public sealed class EmployeeService : IEmployeeService
         e.PayrollGroupId,
         e.PayrollGroup?.Name,
         ProbationDays: e.ProbationDays,
-        ProbationEndDate: e.ProbationEndDate);
+        ProbationEndDate: e.ProbationEndDate,
+        MobilePunchAllowed: e.MobilePunchAllowed,
+        MobilePunchAuditLog: e.MobilePunchAuditLog);
+
+    public async Task<EmployeeDetailDto> SetMobilePunchAccessAsync(Guid id, bool allowed, string? reason, CancellationToken ct = default)
+    {
+        if (!_currentUser.IsHrOrAdmin())
+        {
+            throw new ForbiddenException("Only HR or Admin users can change mobile punch access.");
+        }
+
+        var employee = await _uow.Employees.GetWithDetailsAsync(id, ct)
+                       ?? await _uow.Employees.GetByIdAsync(id, ct)
+                       ?? throw NotFoundException.For("Employee", id);
+
+        employee.MobilePunchAllowed = allowed;
+        var actor = _currentUser.Email ?? _currentUser.Role ?? "HR";
+        var entry = $"[{DateTime.UtcNow:yyyy-MM-dd HH:mm} UTC] {(allowed ? "Enabled" : "Disabled")} by {actor}{(string.IsNullOrWhiteSpace(reason) ? "" : $" | Reason: {reason.Trim()}")}";
+        employee.MobilePunchAuditLog = string.IsNullOrWhiteSpace(employee.MobilePunchAuditLog)
+            ? entry
+            : $"{employee.MobilePunchAuditLog}\n{entry}";
+
+        _uow.Employees.Update(employee);
+
+        var targetUser = await _uow.Users.FirstOrDefaultAsync(
+            _uow.Users.Query().Where(u => u.EmployeeId == employee.Id || u.Email == employee.Email),
+            ct);
+        await _uow.Notifications.AddAsync(new Notification
+        {
+            UserId = targetUser?.Id,
+            IconKey = "bell",
+            Title = allowed ? "Mobile Punch Enabled" : "Mobile Punch Disabled",
+            Message = $"Your mobile punch access was {(allowed ? "enabled" : "disabled")} by {actor}.",
+            TimeLabel = "Just now",
+            IsRead = false,
+            CreatedAtUtc = DateTime.UtcNow,
+        }, ct);
+
+        await _uow.SaveChangesAsync(ct);
+        return ToDetailDto(employee, hasPassword: !string.IsNullOrWhiteSpace(employee.Password));
+    }
 
     public async Task<IReadOnlyList<ProbationCompletedAlertDto>> CheckAndNotifyCompletedProbationsAsync(DateOnly? asOfDate = null, CancellationToken ct = default)
     {

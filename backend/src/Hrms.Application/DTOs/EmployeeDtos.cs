@@ -22,7 +22,12 @@ public sealed record EmployeeListItemDto(
     Guid? PayrollGroupId = null,
     string? PayrollGroupName = null,
     string? Designation = null,
-    string? ShiftName = null);
+    string? ShiftName = null,
+    bool MobilePunchAllowed = false);
+
+public sealed record SetMobilePunchAccessRequest(
+    bool Allowed,
+    [MaxLength(300)] string? Reason = null);
 
 public sealed record EmployeeDetailDto(
     Guid Id,
@@ -87,7 +92,9 @@ public sealed record EmployeeDetailDto(
     string? WelcomeEmailError = null,
     string? SetPasswordUrl = null,
     int ProbationDays = 60,
-    DateOnly? ProbationEndDate = null);
+    DateOnly? ProbationEndDate = null,
+    bool MobilePunchAllowed = false,
+    string? MobilePunchAuditLog = null);
 
 public sealed record ProbationCompletedAlertDto(
     Guid EmployeeId,
@@ -146,7 +153,9 @@ public sealed record CreateEmployeeRequest(
     bool SendWelcomeEmail = false,
     Guid? PayrollGroupId = null,
     int ProbationDays = 60,
-    DateOnly? ProbationEndDate = null);
+    DateOnly? ProbationEndDate = null,
+    bool MobilePunchAllowed = false,
+    string? MobilePunchAuditLog = null);
 
 public sealed record UpdateEmployeeRequest(
     string? Salutation,
