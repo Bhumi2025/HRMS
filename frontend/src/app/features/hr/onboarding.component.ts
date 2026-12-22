@@ -1449,6 +1449,7 @@ export class OnboardingComponent implements OnInit, OnDestroy {
     const currentDeptId = this.departmentIds.get(currentDeptName);
 
     const filtered = list.filter((d: any) => {
+      if (d.isActive === false) return false;
       if (!d.departmentId && !d.department) return true;
       if (currentDeptId && d.departmentId) {
         return d.departmentId.toLowerCase() === currentDeptId.toLowerCase();

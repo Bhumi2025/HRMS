@@ -59,6 +59,51 @@ public sealed class OnboardingValidationTests
         Assert.Equal(shift.Id, saved.ShiftId);
     }
 
+    [Fact]
+    public async Task CreateAsync_RejectsMissingOrCrossDepartmentDesignation_AndAcceptsValidDesignation()
+    {
+        var db = new HrmsDbContext(new DbContextOptionsBuilder<HrmsDbContext>()
+            .UseInMemoryDatabase("onb-b05-" + Guid.NewGuid())
+            .Options);
+
+        var role = new Role { Code = "Employee", Name = "Employee", IsSystem = true };
+        var eng = new Department { Name = "Engineering", Code = "ENG", IsActive = true };
+        var hr = new Department { Name = "Human Resources", Code = "HR", IsActive = true };
+        var hrDesig = new Designation { Name = "HR Executive", Grade = "L1", DepartmentId = hr.Id };
+        var engDesig = new Designation { Name = "Software Engineer", Grade = "L2", DepartmentId = eng.Id };
+
+        db.Roles.Add(role);
+        db.Departments.AddRange(eng, hr);
+        db.Designations.AddRange(hrDesig, engDesig);
+        await db.SaveChangesAsync();
+
+        var svc = CreateService(db);
+
+        // Non-existent DesignationId
+        await Assert.ThrowsAsync<ValidationException>(() => svc.CreateAsync(new CreateEmployeeRequest(
+            null, "Kiran", null, "Nair", "kiran.nair1@test.local", "9876543211",
+            eng.Id, Guid.NewGuid(), null, null, null, "Software Engineer", null,
+            EmploymentType.FullTime, new DateOnly(2025, 6, 1), 50000, 0, 0, 0, 0, "INR",
+            DateOfBirth: new DateOnly(1997, 3, 15))));
+
+        // Cross-department DesignationId (HR designation assigned to Engineering dept)
+        await Assert.ThrowsAsync<ValidationException>(() => svc.CreateAsync(new CreateEmployeeRequest(
+            null, "Kiran", null, "Nair", "kiran.nair2@test.local", "9876543212",
+            eng.Id, hrDesig.Id, null, null, null, "HR Executive", null,
+            EmploymentType.FullTime, new DateOnly(2025, 6, 1), 50000, 0, 0, 0, 0, "INR",
+            DateOfBirth: new DateOnly(1997, 3, 15))));
+
+        // Valid matching DesignationId
+        var created = await svc.CreateAsync(new CreateEmployeeRequest(
+            null, "Kiran", null, "Nair", "kiran.nair3@test.local", "9876543213",
+            eng.Id, engDesig.Id, null, null, null, "Software Engineer", null,
+            EmploymentType.FullTime, new DateOnly(2025, 6, 1), 50000, 0, 0, 0, 0, "INR",
+            DateOfBirth: new DateOnly(1997, 3, 15)));
+
+        var saved = await db.Employees.FirstAsync(e => e.Id == created.Id);
+        Assert.Equal(engDesig.Id, saved.DesignationId);
+    }
+
     private sealed class StubHrUser : ICurrentUser
     {
         public Guid? UserId => Guid.NewGuid();

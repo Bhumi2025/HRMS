@@ -259,6 +259,8 @@ public sealed class EmployeeService : IEmployeeService
         var department = await _uow.Departments.GetByIdAsync(request.DepartmentId, ct)
                          ?? throw NotFoundException.For("Department", request.DepartmentId);
 
+        var normalizedDesignationId = await ValidateDesignationAsync(request.DesignationId, department.Id, ct);
+
         Guid? normalizedShiftId = request.ShiftId.HasValue && request.ShiftId.Value != Guid.Empty
             ? request.ShiftId.Value
             : null;
@@ -294,7 +296,7 @@ public sealed class EmployeeService : IEmployeeService
             Email = email,
             Phone = string.IsNullOrWhiteSpace(request.Phone) ? null : request.Phone.Trim(),
             DepartmentId = department.Id,
-            DesignationId = request.DesignationId,
+            DesignationId = normalizedDesignationId,
             BranchId = request.BranchId,
             ShiftId = normalizedShiftId,
             ReportingManagerId = request.ReportingManagerId,
@@ -433,6 +435,8 @@ public sealed class EmployeeService : IEmployeeService
             _ = await _uow.Departments.GetByIdAsync(request.DepartmentId, ct)
                 ?? throw NotFoundException.For("Department", request.DepartmentId);
 
+            var normalizedDesignationId = await ValidateDesignationAsync(request.DesignationId, request.DepartmentId, ct);
+
             var previousEmail = employee.Email;
             employee.Salutation = string.IsNullOrWhiteSpace(request.Salutation) ? null : request.Salutation.Trim();
             employee.FirstName = firstName;
@@ -441,7 +445,7 @@ public sealed class EmployeeService : IEmployeeService
             employee.Email = email;
             employee.Phone = request.Phone;
             employee.DepartmentId = request.DepartmentId;
-            employee.DesignationId = request.DesignationId;
+            employee.DesignationId = normalizedDesignationId;
             employee.BranchId = request.BranchId;
             employee.ReportingManagerId = request.ReportingManagerId;
             employee.PayrollGroupId = (request.PayrollGroupId is null || request.PayrollGroupId == Guid.Empty)
@@ -800,6 +804,27 @@ public sealed class EmployeeService : IEmployeeService
 
         var (sent, error, url) = await SendOnboardingWelcomeEmailAsync(employee, userId, roleName, ct);
         return new ResendWelcomeEmailResponse(sent, url, error);
+    }
+
+    private async Task<Guid?> ValidateDesignationAsync(Guid? designationId, Guid departmentId, CancellationToken ct)
+    {
+        if (!designationId.HasValue || designationId.Value == Guid.Empty)
+        {
+            return null;
+        }
+
+        var designation = await _uow.Designations.GetByIdAsync(designationId.Value, ct);
+        if (designation is null)
+        {
+            throw new ValidationException("Selected designation does not exist in this company.");
+        }
+
+        if (designation.DepartmentId.HasValue && designation.DepartmentId.Value != departmentId)
+        {
+            throw new ValidationException("Selected designation does not belong to the chosen department.");
+        }
+
+        return designation.Id;
     }
 
     private static string? ValidatePersonName(string? value, string fieldLabel, bool required, int minLetters)
