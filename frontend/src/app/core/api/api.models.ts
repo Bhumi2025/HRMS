@@ -653,6 +653,10 @@ export interface PayrollGroup {
   isActive: boolean;
   employeeCount?: number;
   employeeIds?: string[] | null;
+  deductionType?: 'Percentage' | 'Amount' | string;
+  deductionAmount?: number;
+  percentageBase?: 'Basic' | 'Gross' | string;
+  effectiveFrom?: string | null;
 }
 
 export interface SavePayrollGroupRequest {
@@ -664,6 +668,10 @@ export interface SavePayrollGroupRequest {
   payFrequency?: string;
   isActive?: boolean;
   employeeIds?: string[] | null;
+  deductionType?: string;
+  deductionAmount?: number;
+  percentageBase?: string;
+  effectiveFrom?: string | null;
 }
 
 export interface PayrollRunPreviewRow {

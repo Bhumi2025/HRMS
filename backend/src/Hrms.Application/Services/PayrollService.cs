@@ -320,9 +320,14 @@ public sealed class PayrollService : IPayrollService
         int unpaidDays,
         decimal reductionPercent,
         decimal bonus,
-        decimal extraDeductions)
+        decimal extraDeductions,
+        string deductionType = "Percentage",
+        decimal deductionAmount = 0m,
+        string percentageBase = "Gross",
+        decimal allowances = 0m)
     {
         var safeBasic = Math.Max(0m, basicSalary);
+        var safeAllowances = Math.Max(0m, allowances);
         var safePct = Math.Clamp(reductionPercent, 0m, 100m);
         var safeBonus = Math.Max(0m, bonus);
         var safeExtra = Math.Max(0m, extraDeductions);
@@ -330,9 +335,22 @@ public sealed class PayrollService : IPayrollService
         var dailyRate = monthlyWorkingDays > 0m ? (safeBasic / monthlyWorkingDays) : 0m;
         var unpaidDeduction = Math.Round(unpaidDays * dailyRate, 2);
         var salaryAfterUnpaid = Math.Max(0m, safeBasic - unpaidDeduction);
-        var groupReductionAmount = Math.Round(salaryAfterUnpaid * (safePct / 100m), 2);
+
+        decimal groupReductionAmount;
+        if (string.Equals(deductionType, "Amount", StringComparison.OrdinalIgnoreCase))
+        {
+            groupReductionAmount = Math.Max(0m, Math.Round(deductionAmount, 2));
+        }
+        else
+        {
+            var pctBaseAmount = string.Equals(percentageBase, "Basic", StringComparison.OrdinalIgnoreCase)
+                ? salaryAfterUnpaid
+                : Math.Max(0m, salaryAfterUnpaid + safeAllowances);
+            groupReductionAmount = Math.Round(pctBaseAmount * (safePct / 100m), 2);
+        }
+
         var totalDeductions = Math.Round(unpaidDeduction + groupReductionAmount + safeExtra, 2);
-        var netSalary = Math.Max(0m, Math.Round(safeBasic + safeBonus - totalDeductions, 2));
+        var netSalary = Math.Max(0m, Math.Round(safeBasic + safeAllowances + safeBonus - totalDeductions, 2));
 
         return (unpaidDeduction, groupReductionAmount, totalDeductions, netSalary);
     }
@@ -380,7 +398,14 @@ public sealed class PayrollService : IPayrollService
         foreach (var emp in ctx.ActiveEmployees)
         {
             var grp = emp.PayrollGroup ?? (emp.PayrollGroupId.HasValue && ctx.GroupMap.TryGetValue(emp.PayrollGroupId.Value, out var g) ? g : null);
-            var effectivePct = grp is { IsActive: true } ? grp.DeductionPercent : defaultReductionPercent;
+            var ruleActive = grp is { IsActive: true } && (!grp.EffectiveFrom.HasValue || grp.EffectiveFrom.Value <= ctx.End);
+            var effectivePct = ruleActive && !string.Equals(grp!.DeductionType, "Amount", StringComparison.OrdinalIgnoreCase)
+                ? grp.DeductionPercent
+                : (ruleActive ? 0m : defaultReductionPercent);
+            var dedType = ruleActive ? grp!.DeductionType : "Percentage";
+            var dedAmt = ruleActive ? grp!.DeductionAmount : 0m;
+            var pctBase = ruleActive ? grp!.PercentageBase : "Gross";
+            var empAllowances = emp.HousingAllowance + emp.TransportAllowance + emp.MobileAllowance + emp.OtherAllowances;
             var (paidDays, unpaidDays) = ComputeEmployeeLeaves(emp.Id, ctx.Start, ctx.End, ctx.LeaveTypeMap, ctx.ApprovedLeaves);
 
             var (unpaidDed, grpRedAmt, totalDed, netSal) = ComputePayAmounts(
@@ -389,7 +414,11 @@ public sealed class PayrollService : IPayrollService
                 unpaidDays,
                 effectivePct,
                 0m,
-                0m);
+                0m,
+                dedType,
+                dedAmt,
+                pctBase,
+                empAllowances);
 
             var jobTitle = !string.IsNullOrWhiteSpace(emp.Designation?.Name) ? emp.Designation.Name : emp.JobTitle;
 
@@ -485,13 +514,20 @@ public sealed class PayrollService : IPayrollService
         foreach (var employee in ctx.ActiveEmployees)
         {
             var grp = employee.PayrollGroup ?? (employee.PayrollGroupId.HasValue && ctx.GroupMap.TryGetValue(employee.PayrollGroupId.Value, out var g) ? g : null);
+            var ruleActive = grp is { IsActive: true } && (!grp.EffectiveFrom.HasValue || grp.EffectiveFrom.Value <= ctx.End);
             var (_, unpaidDays) = ComputeEmployeeLeaves(employee.Id, ctx.Start, ctx.End, ctx.LeaveTypeMap, ctx.ApprovedLeaves);
 
             var hasOverride = overrideMap.TryGetValue(employee.Id, out var ov);
             var basic = hasOverride ? ov!.BasicSalary : employee.BasicSalary;
+            var empAllowances = employee.HousingAllowance + employee.TransportAllowance + employee.MobileAllowance + employee.OtherAllowances;
             var reductionPct = hasOverride
                 ? ov!.ReductionPercent
-                : (grp is { IsActive: true } ? grp.DeductionPercent : defaultReductionPct);
+                : (ruleActive && !string.Equals(grp!.DeductionType, "Amount", StringComparison.OrdinalIgnoreCase)
+                    ? grp.DeductionPercent
+                    : (ruleActive ? 0m : defaultReductionPct));
+            var dedType = hasOverride ? "Percentage" : (ruleActive ? grp!.DeductionType : "Percentage");
+            var dedAmt = hasOverride ? 0m : (ruleActive ? grp!.DeductionAmount : 0m);
+            var pctBase = ruleActive ? grp!.PercentageBase : "Gross";
             var bonus = hasOverride ? ov!.Bonus : 0m;
             var extraDeductions = hasOverride ? ov!.ExtraDeductions : 0m;
 
@@ -501,7 +537,11 @@ public sealed class PayrollService : IPayrollService
                 unpaidDays,
                 reductionPct,
                 bonus,
-                extraDeductions);
+                extraDeductions,
+                dedType,
+                dedAmt,
+                pctBase,
+                empAllowances);
 
             payslips.Add(new Payslip
             {
@@ -840,8 +880,38 @@ public sealed class PayrollService : IPayrollService
                 g.IsActive,
                 empIds.Count,
                 g.DeductionPercent,
-                empIds);
+                empIds,
+                g.DeductionType,
+                g.DeductionAmount,
+                g.PercentageBase,
+                g.EffectiveFrom);
         }).ToList();
+    }
+
+    private static (string DeductionType, decimal DeductionAmount, string PercentageBase) ValidateGroupDeductionRule(SavePayrollGroupRequest request)
+    {
+        var dedType = string.IsNullOrWhiteSpace(request.DeductionType) ? "Percentage" : request.DeductionType.Trim();
+        if (!dedType.Equals("Percentage", StringComparison.OrdinalIgnoreCase) &&
+            !dedType.Equals("Amount", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new ValidationException("Deduction type must be 'Percentage' or 'Amount'.");
+        }
+        var normalizedType = dedType.Equals("Amount", StringComparison.OrdinalIgnoreCase) ? "Amount" : "Percentage";
+
+        if (request.DeductionAmount < 0m)
+        {
+            throw new ValidationException("Deduction amount cannot be negative.");
+        }
+
+        var pctBase = string.IsNullOrWhiteSpace(request.PercentageBase) ? "Gross" : request.PercentageBase.Trim();
+        if (!pctBase.Equals("Basic", StringComparison.OrdinalIgnoreCase) &&
+            !pctBase.Equals("Gross", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new ValidationException("Percentage base must be 'Basic' or 'Gross'.");
+        }
+        var normalizedBase = pctBase.Equals("Basic", StringComparison.OrdinalIgnoreCase) ? "Basic" : "Gross";
+
+        return (normalizedType, Math.Round(request.DeductionAmount, 2), normalizedBase);
     }
 
     public async Task<PayrollGroupDto> CreateGroupAsync(SavePayrollGroupRequest request, CancellationToken ct = default)
@@ -856,6 +926,7 @@ public sealed class PayrollService : IPayrollService
         {
             throw new ValidationException("Deduction percentage must be between 0 and 100.");
         }
+        var (dedType, dedAmt, pctBase) = ValidateGroupDeductionRule(request);
 
         var exists = await _uow.PayrollGroups.AnyAsync(
             _uow.PayrollGroups.Query().Where(g => g.Code.ToUpper() == code || g.Name.ToLower() == name.ToLower()),
@@ -871,6 +942,10 @@ public sealed class PayrollService : IPayrollService
             Code = code,
             Description = string.IsNullOrWhiteSpace(request.Description) ? null : request.Description.Trim(),
             DeductionPercent = Math.Round(request.DeductionPercent, 2),
+            DeductionType = dedType,
+            DeductionAmount = dedAmt,
+            PercentageBase = pctBase,
+            EffectiveFrom = request.EffectiveFrom,
             DefaultBasicSalary = request.DefaultBasicSalary,
             PayFrequency = string.IsNullOrWhiteSpace(request.PayFrequency) ? "Monthly" : request.PayFrequency.Trim(),
             IsActive = request.IsActive,
@@ -897,7 +972,8 @@ public sealed class PayrollService : IPayrollService
         return new PayrollGroupDto(
             group.Id, group.Name, group.Code, group.Description,
             group.DefaultBasicSalary, group.PayFrequency, group.IsActive,
-            assignedIds.Count, group.DeductionPercent, assignedIds);
+            assignedIds.Count, group.DeductionPercent, assignedIds,
+            group.DeductionType, group.DeductionAmount, group.PercentageBase, group.EffectiveFrom);
     }
 
     public async Task<PayrollGroupDto> UpdateGroupAsync(Guid id, SavePayrollGroupRequest request, CancellationToken ct = default)
@@ -915,6 +991,7 @@ public sealed class PayrollService : IPayrollService
         {
             throw new ValidationException("Deduction percentage must be between 0 and 100.");
         }
+        var (dedType, dedAmt, pctBase) = ValidateGroupDeductionRule(request);
 
         var duplicate = await _uow.PayrollGroups.AnyAsync(
             _uow.PayrollGroups.Query().Where(g => g.Id != id && (g.Code.ToUpper() == code || g.Name.ToLower() == name.ToLower())),
@@ -928,6 +1005,10 @@ public sealed class PayrollService : IPayrollService
         group.Code = code;
         group.Description = string.IsNullOrWhiteSpace(request.Description) ? null : request.Description.Trim();
         group.DeductionPercent = Math.Round(request.DeductionPercent, 2);
+        group.DeductionType = dedType;
+        group.DeductionAmount = dedAmt;
+        group.PercentageBase = pctBase;
+        group.EffectiveFrom = request.EffectiveFrom;
         group.DefaultBasicSalary = request.DefaultBasicSalary;
         group.PayFrequency = string.IsNullOrWhiteSpace(request.PayFrequency) ? "Monthly" : request.PayFrequency.Trim();
         group.IsActive = request.IsActive;
@@ -957,7 +1038,8 @@ public sealed class PayrollService : IPayrollService
         return new PayrollGroupDto(
             group.Id, group.Name, group.Code, group.Description,
             group.DefaultBasicSalary, group.PayFrequency, group.IsActive,
-            empIds.Count, group.DeductionPercent, empIds);
+            empIds.Count, group.DeductionPercent, empIds,
+            group.DeductionType, group.DeductionAmount, group.PercentageBase, group.EffectiveFrom);
     }
 
     public async Task DeleteGroupAsync(Guid id, CancellationToken ct = default)

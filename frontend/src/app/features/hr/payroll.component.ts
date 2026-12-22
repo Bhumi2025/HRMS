@@ -396,7 +396,7 @@ export interface ComprehensivePayrollRow {
                       [style.border]="g.deductionPercent === 0 ? '1px solid rgba(16, 185, 129, 0.35)' : '1px solid rgba(245, 158, 11, 0.35)'"
                       style="font-weight: 700; padding: 4px 10px; border-radius: 999px;"
                     >
-                      {{ g.deductionPercent }}% {{ g.deductionPercent === 0 ? '(No Deduction)' : 'Reduction' }}
+                    {{ g.deductionType === 'Amount' ? ('Fixed ' + (g.deductionAmount || 0) + ' Deduction') : (g.deductionPercent + '% of ' + (g.percentageBase || 'Gross')) }}
                     </span>
                   </td>
                   <td><span class="badge" style="background: var(--bg); border: 1px solid var(--border);">{{ g.employeeCount || 0 }} Staff</span></td>
@@ -449,26 +449,50 @@ export interface ComprehensivePayrollRow {
               </div>
             </div>
 
-            <div class="form-group" style="margin-bottom: 12px;">
-              <label class="form-label">Salary Reduction / Deduction (%) *</label>
-              <div style="display: flex; align-items: center; gap: 8px;">
-                <input
-                  class="form-control"
-                  type="number"
-                  min="0"
-                  max="100"
-                  step="0.5"
-                  [ngModel]="groupForm.deductionPercent"
-                  (keydown)="blockInvalidPercentKey($event)"
-                  (input)="onGroupReductionInput($event)"
-                  (blur)="onGroupReductionBlur($event)"
-                  placeholder="0"
-                  style="max-width: 140px;"
-                />
-                <span style="font-weight: 700; color: var(--muted);">%</span>
-                <span style="font-size: 12px; color: var(--muted);">(0 = full salary without group deduction; e.g. 10 or 20 cuts 10% / 20%)</span>
+            <div class="grid-2" style="gap: 12px; margin-bottom: 12px;">
+              <div class="form-group">
+                <label class="form-label">Deduction Type</label>
+                <select class="form-control" [(ngModel)]="groupForm.deductionType">
+                  <option value="Percentage">Percentage (%)</option>
+                  <option value="Amount">Fixed Amount</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label class="form-label">Effective From (optional)</label>
+                <input class="form-control" type="date" [(ngModel)]="groupForm.effectiveFrom" />
               </div>
             </div>
+
+            @if (groupForm.deductionType === 'Amount') {
+              <div class="form-group" style="margin-bottom: 12px;">
+                <label class="form-label">Fixed Deduction Amount</label>
+                <input class="form-control" type="number" min="0" step="1" [(ngModel)]="groupForm.deductionAmount" placeholder="0" style="max-width: 180px;" />
+              </div>
+            } @else {
+              <div class="form-group" style="margin-bottom: 12px;">
+                <label class="form-label">Salary Deduction Percentage &amp; Base</label>
+                <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                  <input
+                    class="form-control"
+                    type="number"
+                    min="0"
+                    max="100"
+                    step="0.5"
+                    [ngModel]="groupForm.deductionPercent"
+                    (keydown)="blockInvalidPercentKey($event)"
+                    (input)="onGroupReductionInput($event)"
+                    (blur)="onGroupReductionBlur($event)"
+                    placeholder="0"
+                    style="max-width: 120px;"
+                  />
+                  <span style="font-weight: 700; color: var(--muted);">% of</span>
+                  <select class="form-control" [(ngModel)]="groupForm.percentageBase" style="max-width: 150px;">
+                    <option value="Gross">Gross Salary</option>
+                    <option value="Basic">Basic Salary</option>
+                  </select>
+                </div>
+              </div>
+            }
 
             <div class="form-group" style="margin-bottom: 12px;">
               <label class="form-label">Description</label>
@@ -1575,6 +1599,10 @@ export class PayrollComponent implements OnInit, AfterViewInit {
       code: '',
       description: '',
       deductionPercent: 0,
+      deductionType: 'Percentage',
+      deductionAmount: 0,
+      percentageBase: 'Gross',
+      effectiveFrom: '',
       defaultBasicSalary: 0,
       payFrequency: 'Monthly',
       isActive: true,
@@ -1592,6 +1620,10 @@ export class PayrollComponent implements OnInit, AfterViewInit {
       code: g.code,
       description: g.description ?? '',
       deductionPercent: g.deductionPercent ?? 0,
+      deductionType: g.deductionType || 'Percentage',
+      deductionAmount: g.deductionAmount ?? 0,
+      percentageBase: g.percentageBase || 'Gross',
+      effectiveFrom: g.effectiveFrom || '',
       defaultBasicSalary: g.defaultBasicSalary,
       payFrequency: g.payFrequency,
       isActive: g.isActive,
@@ -1628,6 +1660,10 @@ export class PayrollComponent implements OnInit, AfterViewInit {
       code,
       description: this.groupForm.description?.trim() || null,
       deductionPercent: Math.round(pct * 100) / 100,
+      deductionType: this.groupForm.deductionType || 'Percentage',
+      deductionAmount: Math.max(0, Number(this.groupForm.deductionAmount ?? 0)),
+      percentageBase: this.groupForm.percentageBase || 'Gross',
+      effectiveFrom: this.groupForm.effectiveFrom || null,
       defaultBasicSalary: 0,
       payFrequency: 'Monthly',
       isActive: this.groupForm.isActive ?? true,

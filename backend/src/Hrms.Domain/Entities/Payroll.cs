@@ -76,6 +76,14 @@ public class PayrollGroup : BaseEntity
 
     public decimal DeductionPercent { get; set; }
 
+    public string DeductionType { get; set; } = "Percentage";
+
+    public decimal DeductionAmount { get; set; }
+
+    public string PercentageBase { get; set; } = "Gross";
+
+    public DateOnly? EffectiveFrom { get; set; }
+
     public decimal DefaultBasicSalary { get; set; }
 
     public string PayFrequency { get; set; } = "Monthly";

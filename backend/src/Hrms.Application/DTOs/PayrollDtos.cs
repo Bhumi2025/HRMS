@@ -123,7 +123,11 @@ public sealed record PayrollGroupDto(
     bool IsActive,
     int EmployeeCount = 0,
     decimal DeductionPercent = 0m,
-    IReadOnlyList<Guid>? EmployeeIds = null);
+    IReadOnlyList<Guid>? EmployeeIds = null,
+    string DeductionType = "Percentage",
+    decimal DeductionAmount = 0m,
+    string PercentageBase = "Gross",
+    DateOnly? EffectiveFrom = null);
 
 public sealed record SavePayrollGroupRequest(
     [Required, MaxLength(100)] string Name,
@@ -133,4 +137,8 @@ public sealed record SavePayrollGroupRequest(
     [MaxLength(30)] string PayFrequency = "Monthly",
     bool IsActive = true,
     [Range(0, 100)] decimal DeductionPercent = 0,
-    IReadOnlyList<Guid>? EmployeeIds = null);
+    IReadOnlyList<Guid>? EmployeeIds = null,
+    [MaxLength(20)] string DeductionType = "Percentage",
+    [Range(0, 100000000)] decimal DeductionAmount = 0,
+    [MaxLength(20)] string PercentageBase = "Gross",
+    DateOnly? EffectiveFrom = null);
