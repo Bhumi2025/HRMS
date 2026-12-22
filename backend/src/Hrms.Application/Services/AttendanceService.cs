@@ -295,7 +295,12 @@ public sealed class AttendanceService : IAttendanceService
                 }
                 else if (inTime.HasValue && outTime.HasValue && workHours == 0)
                 {
-                    var durHours = (decimal)Math.Max(0, (outTime.Value.ToTimeSpan() - inTime.Value.ToTimeSpan()).TotalHours);
+                    var span = outTime.Value.ToTimeSpan() - inTime.Value.ToTimeSpan();
+                    if (span < TimeSpan.Zero)
+                    {
+                        span = span.Add(TimeSpan.FromHours(24));
+                    }
+                    var durHours = (decimal)Math.Max(0, span.TotalHours);
                     if (durHours >= 5.0m && breakMins == 0) breakMins = 60;
                     workHours = Math.Max(0, durHours - (breakMins / 60m));
 
@@ -322,21 +327,6 @@ public sealed class AttendanceService : IAttendanceService
                     dayPunches,
                     weekend || isWeekendRecord,
                     isWeekendRecord ? null : employeeShiftName,
-                    employeeLocationName));
-            }
-            else if (leaves.Any(l => l.FromDate <= date && l.ToDate >= date))
-            {
-                result.Add(new MonthlyMusterDayDto(
-                    date,
-                    date.ToString("MMM d"),
-                    null,
-                    null,
-                    0,
-                    AttendanceStatus.OnLeave.ToString(),
-                    0,
-                    null,
-                    weekend,
-                    null,
                     employeeLocationName));
             }
             else if (holidayByDate.TryGetValue(date, out var hol))
@@ -367,6 +357,21 @@ public sealed class AttendanceService : IAttendanceService
                     null,
                     true,
                     null,
+                    employeeLocationName));
+            }
+            else if (leaves.FirstOrDefault(l => l.FromDate <= date && l.ToDate >= date) is { } matchedLeave)
+            {
+                result.Add(new MonthlyMusterDayDto(
+                    date,
+                    date.ToString("MMM d"),
+                    null,
+                    null,
+                    matchedLeave.IsHalfDay ? targetDailyHours / 2m : 0m,
+                    matchedLeave.IsHalfDay ? AttendanceStatus.HalfDay.ToString() : AttendanceStatus.OnLeave.ToString(),
+                    0,
+                    null,
+                    weekend,
+                    matchedLeave.IsHalfDay ? employeeShiftName : null,
                     employeeLocationName));
             }
             else if (date >= today)
@@ -2429,6 +2434,12 @@ public sealed class AttendanceService : IAttendanceService
         if (emp?.Shift != null && !string.IsNullOrWhiteSpace(emp.Shift.WorkingDays))
         {
             var wd = emp.Shift.WorkingDays.Trim().ToLowerInvariant();
+            if (wd.Contains(','))
+            {
+                var dayToken = date.DayOfWeek.ToString()[..3].ToLowerInvariant();
+                var tokens = wd.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+                return !tokens.Any(t => t.StartsWith(dayToken, StringComparison.OrdinalIgnoreCase));
+            }
             if (wd.Contains("mon") && wd.Contains("sat"))
             {
                 return date.DayOfWeek == DayOfWeek.Sunday;
