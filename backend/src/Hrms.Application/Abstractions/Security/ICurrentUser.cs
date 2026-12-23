@@ -16,6 +16,8 @@ public interface ICurrentUser
     /// <summary>The company (tenant) the caller belongs to, from the validated token.</summary>
     Guid? CompanyId { get; }
 
+    string? ClientUserAgent => null;
+
     bool IsInRole(string role);
 }
 

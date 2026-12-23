@@ -822,6 +822,34 @@ public sealed class AttendanceService : IAttendanceService
 
     private bool IsHrOrAdminCaller() => _currentUser.IsHrOrAdmin();
 
+    private static bool IsMobileClient(string? device, string? userAgent)
+    {
+        if (!string.IsNullOrWhiteSpace(device) &&
+            (device.Contains("Mobile", StringComparison.OrdinalIgnoreCase) ||
+             device.Contains("Android", StringComparison.OrdinalIgnoreCase) ||
+             device.Contains("iOS", StringComparison.OrdinalIgnoreCase) ||
+             device.Contains("iPhone", StringComparison.OrdinalIgnoreCase) ||
+             device.Contains("iPad", StringComparison.OrdinalIgnoreCase) ||
+             device.Contains("App", StringComparison.OrdinalIgnoreCase) ||
+             device.Contains("Tablet", StringComparison.OrdinalIgnoreCase)))
+        {
+            return true;
+        }
+
+        if (!string.IsNullOrWhiteSpace(userAgent) &&
+            (userAgent.Contains("Mobi", StringComparison.OrdinalIgnoreCase) ||
+             userAgent.Contains("Android", StringComparison.OrdinalIgnoreCase) ||
+             userAgent.Contains("iPhone", StringComparison.OrdinalIgnoreCase) ||
+             userAgent.Contains("iPad", StringComparison.OrdinalIgnoreCase) ||
+             userAgent.Contains("iPod", StringComparison.OrdinalIgnoreCase) ||
+             userAgent.Contains("Windows Phone", StringComparison.OrdinalIgnoreCase)))
+        {
+            return true;
+        }
+
+        return false;
+    }
+
     private async Task EnsurePayrollMonthNotLockedAsync(DateOnly date, CancellationToken ct)
     {
         var lockedRun = await _uow.PayrollRuns.FirstOrDefaultAsync(
@@ -1093,16 +1121,9 @@ public sealed class AttendanceService : IAttendanceService
 
         var lastPunch = todayPunches.LastOrDefault();
 
-        bool isHrConsole = isHrOrAdmin ||
-                           string.Equals(request.Device, "HR Console", StringComparison.OrdinalIgnoreCase) ||
-                           (request.Note != null && request.Note.Contains("HR Console", StringComparison.OrdinalIgnoreCase));
+        bool isHrConsole = isHrOrAdmin;
 
-        if (!isHrConsole && !string.IsNullOrWhiteSpace(request.Device) &&
-            (request.Device.Contains("Mobile", StringComparison.OrdinalIgnoreCase) ||
-             request.Device.Contains("Android", StringComparison.OrdinalIgnoreCase) ||
-             request.Device.Contains("iOS", StringComparison.OrdinalIgnoreCase) ||
-             request.Device.Contains("App", StringComparison.OrdinalIgnoreCase)) &&
-            !employee.MobilePunchAllowed)
+        if (!isHrConsole && IsMobileClient(request.Device, _currentUser.ClientUserAgent) && !employee.MobilePunchAllowed)
         {
             throw new ForbiddenException("Mobile punch is not enabled for your account. Please request approval from HR.");
         }

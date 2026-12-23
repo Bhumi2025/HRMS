@@ -893,7 +893,7 @@ public sealed class AttendancePunchTests
         Assert.Equal(AttendanceStatus.Present, record.Status);
 
         // Check GetPunchStatusAsync returns IsCheckedIn = true
-        var status = await service.GetPunchStatusAsync(empId);
+        var status = await fixedService.GetPunchStatusAsync(empId);
         Assert.True(status.IsCheckedIn);
     }
 

@@ -413,6 +413,9 @@ public sealed class ReportService : IReportService
             .GroupBy(a => a.EmployeeId)
             .ToDictionary(g => g.Key, g => g.ToDictionary(x => x.Date));
 
+        var leaveTypes = await _uow.LeaveTypes.ListAsync(ct);
+        var leaveTypeMap = leaveTypes.ToDictionary(lt => lt.Id, lt => lt.IsPaid);
+
         var leaves = (await _uow.LeaveRequests.ToListAsync(
                 _uow.LeaveRequests.Query().Where(l => l.Status == LeaveStatus.Approved && l.FromDate <= last && l.ToDate >= first),
                 ct))
@@ -432,9 +435,13 @@ public sealed class ReportService : IReportService
                 first,
                 last);
 
-            int present = 0, late = 0, halfDay = 0, absent = 0, leave = 0, weekend = 0, holiday = 0;
+            int present = 0, late = 0, halfDay = 0, absent = 0, leave = 0, paidLeave = 0, weekend = 0, holiday = 0;
             decimal totalHours = 0m;
             var dailyStatuses = new List<string>(daysInMonth);
+
+            bool IsDateUnpaidLeave(LeaveRequest l) =>
+                (leaveTypeMap.TryGetValue(l.LeaveTypeId, out var isPaid) && !isPaid) ||
+                (l.Reason != null && l.Reason.Contains("unpaid", StringComparison.OrdinalIgnoreCase));
 
             for (var d = 1; d <= daysInMonth; d++)
             {
@@ -461,6 +468,11 @@ public sealed class ReportService : IReportService
                             break;
                         case AttendanceStatus.OnLeave:
                             leave++;
+                            var recLeave = empLeaves?.FirstOrDefault(l => l.FromDate <= date && l.ToDate >= date);
+                            if (recLeave == null || !IsDateUnpaidLeave(recLeave))
+                            {
+                                paidLeave++;
+                            }
                             code = "LV";
                             break;
                         case AttendanceStatus.Holiday:
@@ -477,9 +489,13 @@ public sealed class ReportService : IReportService
                             break;
                     }
                 }
-                else if (empLeaves != null && empLeaves.Any(l => l.FromDate <= date && l.ToDate >= date))
+                else if (empLeaves != null && empLeaves.FirstOrDefault(l => l.FromDate <= date && l.ToDate >= date) is { } matchingLeave)
                 {
                     leave++;
+                    if (!IsDateUnpaidLeave(matchingLeave))
+                    {
+                        paidLeave++;
+                    }
                     code = "LV";
                 }
                 else if (empHolidayDates.Contains(date))
@@ -500,7 +516,7 @@ public sealed class ReportService : IReportService
                 dailyStatuses.Add(code);
             }
 
-            var payableDays = present + late + (halfDay * 0.5m) + leave + holiday + weekend;
+            var payableDays = present + late + (halfDay * 0.5m) + paidLeave + holiday + weekend;
 
             return new MusterReportRowDto(
                 $"{emp.FirstName} {emp.LastName}".Trim(),

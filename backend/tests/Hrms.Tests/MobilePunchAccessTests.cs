@@ -48,6 +48,16 @@ public sealed class MobilePunchAccessTests
         await Assert.ThrowsAsync<ForbiddenException>(() =>
             attSvc.RecordPunchAsync(new CreatePunchRequest(emp.Id, "ClockIn", "On field", "Mobile App")));
 
+        // 1b. Spoofing Device = "Web" with a mobile User-Agent header is STILL blocked
+        var mobileUaUser = new StubUser(emp.Id, "kunal@test.local", "Employee", "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148");
+        var mobileUaAttSvc = new AttendanceService(uow, mobileUaUser);
+        await Assert.ThrowsAsync<ForbiddenException>(() =>
+            mobileUaAttSvc.RecordPunchAsync(new CreatePunchRequest(emp.Id, "ClockIn", "Spoofed device", "Web")));
+
+        // 1c. Spoofing Device/Note = "HR Console" as an Employee does NOT bypass self-service rules
+        await Assert.ThrowsAsync<ConflictException>(() =>
+            attSvc.RecordPunchAsync(new CreatePunchRequest(emp.Id, "ClockOut", "HR Console", "HR Console")));
+
         // 2. Non-HR cannot grant mobile punch access
         await Assert.ThrowsAsync<ForbiddenException>(() =>
             empSvcAsEmployee.SetMobilePunchAccessAsync(emp.Id, true, "Self-approve"));
@@ -66,11 +76,12 @@ public sealed class MobilePunchAccessTests
     private sealed class StubUser : ICurrentUser
     {
         private readonly string _role;
-        public StubUser(Guid? empId, string email, string role)
+        public StubUser(Guid? empId, string email, string role, string? userAgent = null)
         {
             EmployeeId = empId;
             Email = email;
             _role = role;
+            ClientUserAgent = userAgent;
             UserId = Guid.NewGuid();
         }
         public Guid? UserId { get; }
@@ -79,6 +90,7 @@ public sealed class MobilePunchAccessTests
         public string? Role => _role;
         public bool IsAuthenticated => true;
         public Guid? CompanyId => null;
+        public string? ClientUserAgent { get; }
         public bool IsInRole(string role) => string.Equals(_role, role, StringComparison.OrdinalIgnoreCase);
     }
 

@@ -31,5 +31,7 @@ public sealed class CurrentUser : ICurrentUser
     public Guid? CompanyId =>
         Guid.TryParse(Principal?.FindFirstValue("companyId"), out var id) ? id : null;
 
+    public string? ClientUserAgent => _accessor.HttpContext?.Request.Headers["User-Agent"].ToString();
+
     public bool IsInRole(string role) => Principal?.IsInRole(role) ?? false;
 }
