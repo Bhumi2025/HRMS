@@ -1,5 +1,7 @@
 using System.Security.Claims;
 using Hrms.Application.Abstractions.Persistence;
+using Hrms.Application.Common;
+using Hrms.Domain.Enums;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Controllers;
@@ -57,6 +59,18 @@ public sealed class PermissionAuthorizationFilter : IAsyncActionFilter
     public async Task OnActionExecutionAsync(ActionExecutingContext context, ActionExecutionDelegate next)
     {
         var endpoint = context.HttpContext.GetEndpoint();
+
+        // Every signed-in caller, whatever the role or endpoint, must still have a live account and current password.
+        if (endpoint?.Metadata.GetMetadata<IAllowAnonymous>() == null)
+        {
+            var rejection = await CheckSessionAsync(context.HttpContext);
+            if (rejection != null)
+            {
+                context.Result = rejection;
+                return;
+            }
+        }
+
         if (endpoint != null)
         {
             if (endpoint.Metadata.GetMetadata<IAllowAnonymous>() != null ||
@@ -99,86 +113,8 @@ public sealed class PermissionAuthorizationFilter : IAsyncActionFilter
         // Lockout protection: Company Admin ALWAYS retains full access to Settings, Roles, Permissions, Navigation
         bool isCompanyAdmin = roleName.Equals("Company Admin", StringComparison.OrdinalIgnoreCase) ||
                               roleName.Equals("CompanyAdmin", StringComparison.OrdinalIgnoreCase);
-        bool isHrManager = roleName.Equals("HR Manager", StringComparison.OrdinalIgnoreCase) ||
-                           roleName.Equals("HrManager", StringComparison.OrdinalIgnoreCase);
 
-        // Immediate offboarding & deactivation check for employee callers across all protected endpoints
-        if (!isCompanyAdmin && !isHrManager)
-        {
-            var uowCheck = context.HttpContext.RequestServices.GetService(typeof(IUnitOfWork)) as IUnitOfWork;
-            if (uowCheck != null)
-            {
-                var idClaim = user.FindFirstValue(ClaimTypes.NameIdentifier);
-                Guid? callerUserId = Guid.TryParse(idClaim, out var pUid) ? pUid : null;
-                var empClaimStr = user.FindFirstValue("employeeId");
-                Guid? callerEmpId = Guid.TryParse(empClaimStr, out var pEid) ? pEid : null;
-
-                bool isBlocked = false;
-
-                if (callerUserId.HasValue)
-                {
-                    var dbUser = await uowCheck.Users.GetByIdAsync(callerUserId.Value);
-                    if (dbUser != null)
-                    {
-                        if (!dbUser.IsActive)
-                        {
-                            isBlocked = true;
-                        }
-                        if (!callerEmpId.HasValue && dbUser.EmployeeId.HasValue)
-                        {
-                            callerEmpId = dbUser.EmployeeId.Value;
-                        }
-                        if (!callerEmpId.HasValue && !string.IsNullOrWhiteSpace(dbUser.Email))
-                        {
-                            var matchedEmp = await uowCheck.Employees.FirstOrDefaultAsync(
-                                uowCheck.Employees.Query().Where(e => e.Email.ToLower() == dbUser.Email.ToLower()));
-                            if (matchedEmp != null)
-                            {
-                                callerEmpId = matchedEmp.Id;
-                            }
-                        }
-                    }
-                }
-
-                if (!isBlocked && callerEmpId.HasValue)
-                {
-                    var emp = await uowCheck.Employees.GetByIdAsync(callerEmpId.Value);
-                    if (emp != null && (emp.Status is Domain.Enums.EmploymentStatus.Offboarding or Domain.Enums.EmploymentStatus.Terminated or Domain.Enums.EmploymentStatus.Resigned))
-                    {
-                        isBlocked = true;
-                    }
-                    else
-                    {
-                        try
-                        {
-                            var hasOffboardRecord = await uowCheck.OffboardingRecords.AnyAsync(
-                                uowCheck.OffboardingRecords.Query().Where(o => o.EmployeeId == callerEmpId.Value && (o.Status == Domain.Entities.OffboardingStatus.Completed || o.AccessRevoked)));
-                            if (hasOffboardRecord)
-                            {
-                                isBlocked = true;
-                            }
-                        }
-                        catch
-                        {
-                            // Soft-fail: if the table cannot be queried, do not block or crash the request
-                        }
-                    }
-                }
-
-                if (isBlocked)
-                {
-                    context.Result = new ObjectResult(new
-                    {
-                        message = "Your account has been deactivated. Please contact HR.",
-                        title = "Your account has been deactivated. Please contact HR."
-                    })
-                    {
-                        StatusCode = StatusCodes.Status403Forbidden
-                    };
-                    return;
-                }
-            }
-        }
+        var isEmployeeRole = roleName.Equals("Employee", StringComparison.OrdinalIgnoreCase);
 
         // 4. Employee self-service opt-outs (personal data operations and read-only lookups)
         var empClaim = user.FindFirstValue("employeeId");
@@ -201,7 +137,9 @@ public sealed class PermissionAuthorizationFilter : IAsyncActionFilter
 
         if (path.StartsWith("/api/employees/me", StringComparison.OrdinalIgnoreCase) ||
             isOwnEmployeePath ||
-            path.StartsWith("/api/documents", StringComparison.OrdinalIgnoreCase) ||
+            (isEmployeeRole && path.StartsWith("/api/documents", StringComparison.OrdinalIgnoreCase)) ||
+            // The service allows this for HR, or for the caller's own record.
+            (path.StartsWith("/api/attendance/employees/", StringComparison.OrdinalIgnoreCase) && path.EndsWith("/enroll-face", StringComparison.OrdinalIgnoreCase)) ||
             path.StartsWith("/api/files", StringComparison.OrdinalIgnoreCase) ||
             path.StartsWith("/api/attendance/today", StringComparison.OrdinalIgnoreCase) ||
             path.StartsWith("/api/attendance/punch", StringComparison.OrdinalIgnoreCase) ||
@@ -220,6 +158,7 @@ public sealed class PermissionAuthorizationFilter : IAsyncActionFilter
                 path.StartsWith("/api/organization/departments", StringComparison.OrdinalIgnoreCase) ||
                 path.StartsWith("/api/organization/designations", StringComparison.OrdinalIgnoreCase) ||
                 path.StartsWith("/api/organization/branches", StringComparison.OrdinalIgnoreCase) ||
+                path.Equals("/api/organization/holidays", StringComparison.OrdinalIgnoreCase) ||
                 path.StartsWith("/api/options/group", StringComparison.OrdinalIgnoreCase) ||
                 path.StartsWith("/api/options/groups", StringComparison.OrdinalIgnoreCase)
             )) ||
@@ -254,20 +193,6 @@ public sealed class PermissionAuthorizationFilter : IAsyncActionFilter
         if (isCompanyAdmin && moduleCode == "SETT")
         {
             await next();
-            return;
-        }
-
-        // Restrict Company Settings (Key Groups, Navigation, Roles) to Company Admin / Super Admin only
-        if (isHrManager && moduleCode == "SETT")
-        {
-            context.Result = new ObjectResult(new
-            {
-                errorCode = "PERMISSION_DENIED",
-                message = "Access denied: Settings and Key Group Management are restricted to Company Admin."
-            })
-            {
-                StatusCode = StatusCodes.Status403Forbidden
-            };
             return;
         }
 
@@ -358,4 +283,75 @@ public sealed class PermissionAuthorizationFilter : IAsyncActionFilter
 
         await next();
     }
+
+    private static async Task<IActionResult?> CheckSessionAsync(HttpContext http)
+    {
+        var user = http.User;
+        if (user?.Identity?.IsAuthenticated != true ||
+            http.RequestServices.GetService(typeof(IUnitOfWork)) is not IUnitOfWork uow ||
+            !Guid.TryParse(user.FindFirstValue(ClaimTypes.NameIdentifier), out var userId))
+        {
+            return null;
+        }
+
+        Guid? employeeId = Guid.TryParse(user.FindFirstValue("employeeId"), out var claimEmployeeId) ? claimEmployeeId : null;
+
+        // Not found is expected for a Super Admin who is viewing another company's database.
+        var dbUser = await uow.Users.GetByIdAsync(userId);
+        if (dbUser != null)
+        {
+            if (!dbUser.IsActive)
+            {
+                return Deactivated();
+            }
+
+            var stamp = user.FindFirstValue(CredentialStamp.ClaimType);
+            if (stamp != null && stamp != CredentialStamp.Compute(dbUser.PasswordHash))
+            {
+                return new ObjectResult(new
+                {
+                    errorCode = "SESSION_EXPIRED",
+                    title = "Your password was changed. Please sign in again.",
+                    message = "Your password was changed. Please sign in again."
+                })
+                {
+                    StatusCode = StatusCodes.Status401Unauthorized
+                };
+            }
+
+            employeeId ??= dbUser.EmployeeId;
+            if (!employeeId.HasValue && !string.IsNullOrWhiteSpace(dbUser.Email))
+            {
+                var email = dbUser.Email.ToLower();
+                employeeId = (await uow.Employees.FirstOrDefaultAsync(
+                    uow.Employees.Query().Where(e => e.Email.ToLower() == email)))?.Id;
+            }
+        }
+
+        if (!employeeId.HasValue)
+        {
+            return null;
+        }
+
+        var employee = await uow.Employees.GetByIdAsync(employeeId.Value);
+        if (employee is { Status: EmploymentStatus.Offboarding or EmploymentStatus.Terminated or EmploymentStatus.Resigned })
+        {
+            return Deactivated();
+        }
+
+        var accessRevoked = await uow.OffboardingRecords.AnyAsync(
+            uow.OffboardingRecords.Query().Where(o =>
+                o.EmployeeId == employeeId.Value && (o.Status == Domain.Entities.OffboardingStatus.Completed || o.AccessRevoked)));
+        return accessRevoked ? Deactivated() : null;
+    }
+
+    private static ObjectResult Deactivated() => new(new
+    {
+        errorCode = "ACCOUNT_DEACTIVATED",
+        message = "Your account has been deactivated. Please contact HR.",
+        title = "Your account has been deactivated. Please contact HR."
+    })
+    {
+        StatusCode = StatusCodes.Status403Forbidden
+    };
 }

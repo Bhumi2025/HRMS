@@ -26,28 +26,30 @@ public sealed record LeaveRequestDto(
     string LeaveType,
     DateOnly FromDate,
     DateOnly ToDate,
-    int Days,
+    decimal Days,
     string Reason,
     string Status,
     DateTime SubmittedAtUtc,
     string SubmittedLabel,
     string? DecisionNote = null,
-    DateTime? DecidedAtUtc = null);
+    DateTime? DecidedAtUtc = null,
+    bool IsHalfDay = false);
 
 public sealed record CreateLeaveRequest(
     Guid? EmployeeId,
     [Required] Guid LeaveTypeId,
     DateOnly FromDate,
     DateOnly ToDate,
-    [Required(ErrorMessage = "Enter the reason first"), MaxLength(500)] string Reason);
+    [Required(ErrorMessage = "Enter the reason first"), MaxLength(500)] string Reason,
+    bool IsHalfDay = false);
 
 public sealed record LeaveDecisionRequest(string? Note);
 
 public sealed record LeaveBalanceDto(
     string Type,
-    int Balance,
-    int Total,
-    int Used,
+    decimal Balance,
+    decimal Total,
+    decimal Used,
     string Color,
     int BaseQuota = 0,
     int Adjustments = 0,

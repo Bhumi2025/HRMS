@@ -4,6 +4,7 @@ import { DomSanitizer, SafeResourceUrl } from '@angular/platform-browser';
 import { ApiService } from '../../core/api/api.service';
 import { IconDirective } from '../../core/icons/icon.directive';
 import { ToastService } from '../../core/services/toast.service';
+import { ConfirmDialogService } from '../../core/services/confirm-dialog.service';
 import { UiService } from '../../core/services/ui.service';
 import { ACCEPT_DOC_TYPES, validateDocumentFile } from '../../core/utils/file-validator';
 import { SelectComponent, SelectOption } from '../../shared/select.component';
@@ -350,6 +351,7 @@ interface DocumentRow {
 export class DocumentsComponent implements OnInit {
   protected readonly ui = inject(UiService);
   protected readonly toast = inject(ToastService);
+  private readonly confirmDialog = inject(ConfirmDialogService);
   private readonly api = inject(ApiService);
   private readonly sanitizer = inject(DomSanitizer);
 
@@ -712,10 +714,16 @@ export class DocumentsComponent implements OnInit {
     this.toast.show(`Downloading ${fileName}...`, 'info');
   }
 
-  protected removeDocument(r?: DocumentRow | null): void {
+  protected async removeDocument(r?: DocumentRow | null): Promise<void> {
     if (!r) return;
     const docName = r.doc || 'this document';
-    if (!confirm(`Are you sure you want to remove "${docName}"? This action cannot be undone.`)) {
+    const ok = await this.confirmDialog.confirm({
+      title: 'Remove Document',
+      message: `Are you sure you want to remove "${docName}"? This action cannot be undone.`,
+      confirmText: 'Remove',
+      tone: 'danger',
+    });
+    if (!ok) {
       return;
     }
 

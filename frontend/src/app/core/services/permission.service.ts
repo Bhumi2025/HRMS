@@ -86,6 +86,12 @@ export class PermissionService {
     this.purgeLegacyStorage();
   }
 
+  isSyncedForCurrentRole(): boolean {
+    const roleKey = (this.session.activeRole() || '').toUpperCase().replace(/\s+/g, '');
+    const synced = this.syncedNavModules();
+    return !!synced && synced.roleKey === roleKey;
+  }
+
   /** Syncs allowed modules from DB-driven /navigation/user for custom roles */
   syncFromUserNavigation(items: NavigationItem[]): void {
     const roleKey = (this.session.activeRole() || '').toUpperCase().replace(/\s+/g, '');
@@ -145,13 +151,13 @@ export class PermissionService {
       if (empSaved) return new Map(empSaved.map((p) => [p.moduleName.toLowerCase(), p]));
     }
 
-    // Otherwise use role permissions (incorporating DB-synced navigation modules for custom roles)
+    // Otherwise use role permissions (incorporating DB-synced navigation modules)
     const rolePerms = this.getPermissionsForRole(role);
     const map = new Map(rolePerms.map((p) => [p.moduleName.toLowerCase(), p]));
     const synced = this.syncedNavModules();
     const roleNorm = (role || '').toUpperCase().replace(/\s+/g, '');
-    const isStandard = ['SUPERADMIN', 'ADMIN', 'COMPANYADMIN', 'MANAGER', 'HR', 'HRMANAGER', 'EMP', 'EMPLOYEE'].includes(roleNorm);
-    if (!isStandard && synced && synced.roleKey === roleNorm && synced.modules.size > 0) {
+    const isAdmin = ['SUPERADMIN', 'ADMIN', 'COMPANYADMIN'].includes(roleNorm);
+    if (!isAdmin && synced && synced.roleKey === roleNorm && synced.modules.size > 0) {
       for (const mod of synced.modules) {
         if (!map.has(mod) || !map.get(mod)!.canView) {
           map.set(mod, fullPerm(mod, mod));
@@ -184,8 +190,17 @@ export class PermissionService {
       return false;
     }
     if (role === 'Super Admin' || role === 'Company Admin') return true;
-    if (key === 'settings') return false;
-    if (role === 'HR Manager') return true;
+    if (key === 'settings') {
+      const perm = this.currentPermissions().get(key);
+      return perm ? perm.canView : false;
+    }
+    if (role === 'HR Manager') {
+      if (this.isSyncedForCurrentRole()) {
+        const perm = this.currentPermissions().get(key);
+        return perm ? perm.canView : false;
+      }
+      return true;
+    }
     const perm = this.currentPermissions().get(key);
     return perm ? perm.canView : false;
   }
@@ -194,7 +209,10 @@ export class PermissionService {
     const role = this.session.activeRole();
     const key = this.normKey(moduleName);
     if (role === 'Super Admin' || role === 'Company Admin') return true;
-    if (key === 'settings') return false;
+    if (key === 'settings') {
+      const perm = this.currentPermissions().get(key);
+      return perm ? perm.canCreate : false;
+    }
     if (role === 'HR Manager') return true;
     const perm = this.currentPermissions().get(key);
     return perm ? perm.canCreate : false;
@@ -204,7 +222,10 @@ export class PermissionService {
     const role = this.session.activeRole();
     const key = this.normKey(moduleName);
     if (role === 'Super Admin' || role === 'Company Admin') return true;
-    if (key === 'settings') return false;
+    if (key === 'settings') {
+      const perm = this.currentPermissions().get(key);
+      return perm ? perm.canEdit : false;
+    }
     if (role === 'HR Manager') return true;
     const perm = this.currentPermissions().get(key);
     return perm ? perm.canEdit : false;
@@ -214,7 +235,10 @@ export class PermissionService {
     const role = this.session.activeRole();
     const key = this.normKey(moduleName);
     if (role === 'Super Admin' || role === 'Company Admin') return true;
-    if (key === 'settings') return false;
+    if (key === 'settings') {
+      const perm = this.currentPermissions().get(key);
+      return perm ? perm.canDelete : false;
+    }
     if (role === 'HR Manager' && moduleName !== 'Company') return true;
     const perm = this.currentPermissions().get(key);
     return perm ? perm.canDelete : false;

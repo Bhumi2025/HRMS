@@ -36,11 +36,12 @@ public sealed record PayslipDto(
     string? AccountNumber = null,
     string? IfscCode = null,
     int WorkedDays = 0,
-    int PaidLeaveDays = 0,
-    int UnpaidDays = 0,
+    decimal PaidLeaveDays = 0,
+    decimal UnpaidDays = 0,
     int WeeklyOffDays = 0,
     string? Email = null,
-    decimal ReductionPercent = 0m);
+    decimal ReductionPercent = 0m,
+    decimal UnpaidDeduction = 0m);
 
 public sealed record RunPayrollEmployeeOverrideRequest(
     Guid EmployeeId,
@@ -55,7 +56,8 @@ public sealed record RunPayrollRequest(
     DateOnly? PayDate = null,
     PaymentMode PaymentMethod = PaymentMode.BankTransfer,
     [Range(0, 100)] decimal? ReductionPercent = 0,
-    IReadOnlyList<RunPayrollEmployeeOverrideRequest>? Overrides = null);
+    IReadOnlyList<RunPayrollEmployeeOverrideRequest>? Overrides = null,
+    bool DeductUnrecordedDays = false);
 
 public sealed record PayrollRunPreviewRowDto(
     Guid EmployeeId,
@@ -67,14 +69,23 @@ public sealed record PayrollRunPreviewRowDto(
     decimal BasicSalary,
     decimal ReductionPercent,
     int WorkingDays,
-    int PaidLeaveDays,
-    int UnpaidLeaveDays,
+    decimal PaidLeaveDays,
+    decimal UnpaidLeaveDays,
     decimal UnpaidDeduction,
     decimal GroupReductionAmount,
     decimal Bonus,
     decimal ExtraDeductions,
     decimal TotalDeductions,
-    decimal NetSalary);
+    decimal NetSalary,
+    decimal Allowances = 0m,
+    decimal MonthDays = 0m,
+    decimal EmployedDays = 0m,
+    decimal AbsentDays = 0m,
+    decimal NoRecordDays = 0m,
+    decimal LossOfPayDays = 0m,
+    string DeductionType = "Percentage",
+    decimal DeductionAmount = 0m,
+    string PercentageBase = "Gross");
 
 public sealed record PayrollRunPreviewDto(
     int Month,

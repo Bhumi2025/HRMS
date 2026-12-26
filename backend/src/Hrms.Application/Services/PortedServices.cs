@@ -405,11 +405,6 @@ public sealed class NavigationService : INavigationService
                               roleName.Equals("Admin", StringComparison.OrdinalIgnoreCase) ||
                               roleCode.Equals("Admin", StringComparison.OrdinalIgnoreCase);
 
-        bool isHrManager = roleName.Equals("HR Manager", StringComparison.OrdinalIgnoreCase) ||
-                           roleCode.Equals("HrManager", StringComparison.OrdinalIgnoreCase) ||
-                           roleName.Equals("HR", StringComparison.OrdinalIgnoreCase) ||
-                           roleCode.Equals("HR", StringComparison.OrdinalIgnoreCase);
-
         // Admins (Company Admin, Super Admin) ALWAYS retain full access to all navigation items
         if (isSuperOrAdmin)
         {
@@ -418,41 +413,13 @@ public sealed class NavigationService : INavigationService
                 allowedIds.Add(nav.Id);
             }
         }
-        else if (isHrManager)
+        else if (permissions.Count == 0)
         {
-            // HR Manager has access to all operational modules EXCEPT Settings
-            foreach (var nav in allItems.Where(n =>
-                         !n.Route.StartsWith("/settings", StringComparison.OrdinalIgnoreCase) &&
-                         !n.Code.Equals("SETT", StringComparison.OrdinalIgnoreCase) &&
-                         !n.Code.Equals("KEYG", StringComparison.OrdinalIgnoreCase) &&
-                         !n.Code.Equals("NAVM", StringComparison.OrdinalIgnoreCase) &&
-                         !n.Code.Equals("PERM", StringComparison.OrdinalIgnoreCase) &&
-                         !n.Code.Equals("ROLE", StringComparison.OrdinalIgnoreCase)))
-            {
-                allowedIds.Add(nav.Id);
-            }
-        }
-        else if (allowedIds.Count == 0)
-        {
-            // General fallback for unconfigured employee roles: allow operational non-settings items
+            // Fallback only when a role has no configured RoleNavigations rows yet: allow operational non-settings items
             foreach (var nav in allItems.Where(n => !n.Route.StartsWith("/settings", StringComparison.OrdinalIgnoreCase)))
             {
                 allowedIds.Add(nav.Id);
             }
-        }
-
-        if (isHrManager)
-        {
-            var settingsIds = allItems
-                .Where(n => n.Route.StartsWith("/settings", StringComparison.OrdinalIgnoreCase) ||
-                            n.Code.Equals("SETT", StringComparison.OrdinalIgnoreCase) ||
-                            n.Code.Equals("KEYG", StringComparison.OrdinalIgnoreCase) ||
-                            n.Code.Equals("NAVM", StringComparison.OrdinalIgnoreCase) ||
-                            n.Code.Equals("PERM", StringComparison.OrdinalIgnoreCase) ||
-                            n.Code.Equals("ROLE", StringComparison.OrdinalIgnoreCase))
-                .Select(n => n.Id)
-                .ToHashSet();
-            allowedIds.RemoveWhere(id => settingsIds.Contains(id));
         }
 
         // Filter items: item is allowed if itself is permitted or any of its children are permitted
@@ -766,9 +733,10 @@ public sealed class NavigationService : INavigationService
             ("PAYR", "Payroll", "/payroll", "payroll", 9),
             ("PAYS", "Payslips", "/payslips", "payslip", 10),
             ("ONBD", "Onboarding", "/onboarding", "onboarding", 11),
-            ("APPR", "Approvals", "/approvals", "approvals", 12),
-            ("REPT", "Reports", "/reports", "reports", 13),
-            ("SETT", "Settings", "/settings", "settings", 14)
+            ("OFFB", "Offboarding", "/offboarding", "employees", 12),
+            ("APPR", "Approvals", "/approvals", "approvals", 13),
+            ("REPT", "Reports", "/reports", "reports", 14),
+            ("SETT", "Settings", "/settings", "settings", 15)
         };
 
         var createdNavs = new List<NavigationItem>();
@@ -1690,7 +1658,12 @@ public sealed class SupportService : ISupportService
     public async Task<IReadOnlyList<SupportRequestDto>> ListSupportRequestsAsync(Guid? employeeId, CancellationToken ct = default)
     {
         var query = _uow.SupportRequests.Query();
-        if (employeeId.HasValue && employeeId.Value != Guid.Empty)
+        if (_currentUser.SelfServiceScope() is { } ownId)
+        {
+            if (employeeId is { } requested && requested != Guid.Empty) _currentUser.EnsureCanAccessEmployee(requested);
+            query = query.Where(s => s.EmployeeId == ownId);
+        }
+        else if (employeeId.HasValue && employeeId.Value != Guid.Empty)
         {
             query = query.Where(s => s.EmployeeId == employeeId.Value);
         }
@@ -1719,6 +1692,7 @@ public sealed class SupportService : ISupportService
 
     public async Task<SupportRequestDto> CreateSupportRequestAsync(CreateSupportRequest request, CancellationToken ct = default)
     {
+        _currentUser.EnsureCanAccessEmployee(request.EmployeeId ?? _currentUser.EmployeeId ?? Guid.Empty);
         var empId = request.EmployeeId ?? _currentUser.EmployeeId
                     ?? await _uow.Employees.FirstOrDefaultAsync(
                         _uow.Employees.Query().OrderBy(e => e.EmployeeCode).Select(e => (Guid?)e.Id), ct)

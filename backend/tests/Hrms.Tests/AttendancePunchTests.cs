@@ -995,6 +995,13 @@ public sealed class AttendancePunchTests
         var currentUser = new FakeCurrentUser { UserId = userId, EmployeeId = empId };
         var service = new AttendanceService(uow, currentUser);
 
+        foreach (var settings in db.CompanySettings)
+        {
+            settings.OfficeLatitude = 21.2385574;
+            settings.OfficeLongitude = 72.8901346;
+        }
+        await db.SaveChangesAsync();
+
         // Far location (~1.6 km away)
         var req = new CentralizedPunchRequest(
             EmployeeId: empId,
@@ -1026,7 +1033,8 @@ public sealed class AttendancePunchTests
         });
         await db.SaveChangesAsync();
 
-        var service = new AttendanceService(uow, new FakeCurrentUser { UserId = userId, EmployeeId = emp1Id });
+        // Only HR may enroll someone else's face.
+        var service = new AttendanceService(uow, new FakeCurrentUser { UserId = userId, EmployeeId = emp1Id, Role = "HR Manager" });
         var vector = "[" + string.Join(",", Enumerable.Range(0, 128).Select(i => ((i % 2 == 0 ? 0.09f : -0.09f)).ToString(System.Globalization.CultureInfo.InvariantCulture))) + "]";
 
         await service.EnrollFaceAsync(emp1Id, new EnrollFaceRequest(vector, "data:image/jpeg;base64,img1"));

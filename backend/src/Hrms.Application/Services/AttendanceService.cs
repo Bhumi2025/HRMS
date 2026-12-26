@@ -37,7 +37,8 @@ public sealed class AttendanceService : IAttendanceService
 
     public async Task<AttendanceSummaryDto> GetSummaryAsync(CancellationToken ct = default)
     {
-        var records = await LoadLatestDayAsync(ct);
+        var scope = _currentUser.SelfServiceScope();
+        var records = (await LoadLatestDayAsync(ct)).Where(r => scope is null || r.EmployeeId == scope).ToList();
         return new AttendanceSummaryDto(
             records.Count(r => r.Status == AttendanceStatus.Present || r.Status == AttendanceStatus.HalfDay),
             records.Count(r => r.Status == AttendanceStatus.Absent),
@@ -51,14 +52,16 @@ public sealed class AttendanceService : IAttendanceService
         int month,
         CancellationToken ct = default)
     {
+        _currentUser.EnsureCanAccessEmployee(employeeId);
         var records = await _uow.Attendance.ListForEmployeeMonthAsync(employeeId, year, month, ct);
         return records.Select(ToDto).ToList();
     }
 
     public async Task<IReadOnlyList<AttendanceRecordDto>> GetTodayAsync(CancellationToken ct = default)
     {
+        var scope = _currentUser.SelfServiceScope();
         var records = await LoadLatestDayAsync(ct);
-        return records.Select(ToDto).ToList();
+        return records.Where(r => scope is null || r.EmployeeId == scope).Select(ToDto).ToList();
     }
 
     public async Task<IReadOnlyList<MonthlyMusterDayDto>> GetMusterAsync(
@@ -67,6 +70,7 @@ public sealed class AttendanceService : IAttendanceService
         int month,
         CancellationToken ct = default)
     {
+        _currentUser.EnsureCanAccessEmployee(employeeId);
         var (tz, _, maxPunchDurationHours) = await GetCompanyTimeZoneAsync(ct);
         var settings = await _uow.CompanySettings.FirstOrDefaultAsync(
             _uow.CompanySettings.Query().OrderBy(c => c.CreatedAtUtc), ct);
@@ -75,7 +79,7 @@ public sealed class AttendanceService : IAttendanceService
         var daysInMonth = DateTime.DaysInMonth(year, month);
         var lastDay = new DateOnly(year, month, daysInMonth);
         var records = await _uow.Attendance.ListForEmployeeMonthAsync(employeeId, year, month, ct);
-        var byDate = records.ToDictionary(r => r.Date);
+        var byDate = records.GroupBy(r => r.Date).ToDictionary(g => g.Key, g => g.First());
         var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(UtcNow, tz));
 
         var leaves = await _uow.LeaveRequests.ToListAsync(
@@ -379,7 +383,7 @@ public sealed class AttendanceService : IAttendanceService
                     matchedLeave.IsHalfDay ? employeeShiftName : null,
                     employeeLocationName));
             }
-            else if (date >= today)
+            else if (date >= today || (emp is not null && date < emp.JoinDate))
             {
                 result.Add(new MonthlyMusterDayDto(
                     date,
@@ -416,8 +420,9 @@ public sealed class AttendanceService : IAttendanceService
 
     public async Task<IReadOnlyList<RegularizationDto>> GetRegularizationsAsync(CancellationToken ct = default)
     {
+        var scope = _currentUser.SelfServiceScope();
         var items = await _uow.Regularizations.ListWithEmployeeAsync(ct);
-        return items.Select(ToRegularizationDto).ToList();
+        return items.Where(r => scope is null || r.EmployeeId == scope).Select(ToRegularizationDto).ToList();
     }
 
     private static string? NormalizeDayType(string? raw)
@@ -428,6 +433,8 @@ public sealed class AttendanceService : IAttendanceService
         {
             "fullday" => "FullDay",
             "halfday" => "HalfDay",
+            "present" => "Present",
+            "absent" => "Absent",
             "weekend" => "Weekend",
             _ => null
         };
@@ -439,8 +446,10 @@ public sealed class AttendanceService : IAttendanceService
     {
         var dayType = NormalizeDayType(request.DayType);
         var isWeekendType = string.Equals(dayType, "Weekend", StringComparison.OrdinalIgnoreCase);
+        var isAbsentType = string.Equals(dayType, "Absent", StringComparison.OrdinalIgnoreCase);
+        var isNoTimingType = isWeekendType || isAbsentType;
 
-        if (!isWeekendType && request.OutTime == request.InTime)
+        if (!isNoTimingType && request.OutTime == request.InTime)
         {
             throw new ValidationException("The out time cannot be identical to the in time.");
         }
@@ -450,14 +459,31 @@ public sealed class AttendanceService : IAttendanceService
                   ?? await _uow.Employees.GetByIdAsync(employeeId, ct);
         var empName = emp != null ? $"{emp.FirstName} {emp.LastName}".Trim() : "Employee";
 
+        var (tz, _, _) = await GetCompanyTimeZoneAsync(ct);
+        if (request.Date > DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(UtcNow, tz)))
+        {
+            throw new ValidationException("Attendance cannot be corrected for a future date.");
+        }
+        if (emp is not null && request.Date < emp.JoinDate)
+        {
+            throw new ValidationException($"{empName} joined on {emp.JoinDate:MMM d, yyyy}. Choose a date on or after that.");
+        }
+        if (!isNoTimingType && request.OutTime < request.InTime && !GetShiftParameters(emp?.Shift).IsOvernight
+            && (TimeSpan.FromHours(24) - (request.InTime - request.OutTime)).TotalHours > 12)
+        {
+            // Finishing after midnight is fine (22:00 to 07:00); 18:00 to 09:00 is almost certainly swapped.
+            throw new ValidationException("The out time must be after the in time.");
+        }
+        await EnsurePayrollMonthNotLockedAsync(request.Date, ct);
+
         var isHrDirect = _currentUser.IsHrOrAdmin();
 
         var entity = new RegularizationRequest
         {
             EmployeeId = employeeId,
             Date = request.Date,
-            InTime = isWeekendType ? TimeOnly.MinValue : request.InTime,
-            OutTime = isWeekendType ? TimeOnly.MinValue : request.OutTime,
+            InTime = isNoTimingType ? TimeOnly.MinValue : request.InTime,
+            OutTime = isNoTimingType ? TimeOnly.MinValue : request.OutTime,
             DayType = dayType,
             Reason = request.Reason.Trim(),
             Status = isHrDirect ? ApprovalStatus.Approved : ApprovalStatus.Pending,
@@ -485,7 +511,9 @@ public sealed class AttendanceService : IAttendanceService
                 Title = "Attendance Updated",
                 Message = isWeekendType
                     ? $"HR marked attendance for {empName} on {request.Date:MMM d, yyyy} as Weekend (Day Off)."
-                    : $"HR directly updated attendance for {empName} on {request.Date:MMM d, yyyy} ({request.InTime:hh:mm tt} - {request.OutTime:hh:mm tt}).",
+                    : isAbsentType
+                        ? $"HR marked attendance for {empName} on {request.Date:MMM d, yyyy} as Absent."
+                        : $"HR directly updated attendance for {empName} on {request.Date:MMM d, yyyy} ({request.InTime:hh:mm tt} - {request.OutTime:hh:mm tt}).",
                 TimeLabel = "Just now",
                 IsRead = false,
                 CreatedAtUtc = DateTime.UtcNow,
@@ -499,7 +527,9 @@ public sealed class AttendanceService : IAttendanceService
                 Title = "Attendance Regularization",
                 Message = isWeekendType
                     ? $"{empName} requested Weekend status for {request.Date:MMM d, yyyy}: {request.Reason}"
-                    : $"{empName} submitted a regularization request for {request.Date:MMM d, yyyy}: {request.Reason}",
+                    : isAbsentType
+                        ? $"{empName} requested Absent status for {request.Date:MMM d, yyyy}: {request.Reason}"
+                        : $"{empName} submitted a regularization request for {request.Date:MMM d, yyyy}: {request.Reason}",
                 TimeLabel = "Just now",
                 IsRead = false,
                 CreatedAtUtc = DateTime.UtcNow,
@@ -533,9 +563,12 @@ public sealed class AttendanceService : IAttendanceService
 
         var record = await _uow.Attendance.GetForEmployeeDateAsync(entity.EmployeeId, entity.Date, ct);
         var isWeekendDay = string.Equals(entity.DayType, "Weekend", StringComparison.OrdinalIgnoreCase);
+        var isAbsentDay = string.Equals(entity.DayType, "Absent", StringComparison.OrdinalIgnoreCase);
 
-        if (isWeekendDay)
+        if (isWeekendDay || isAbsentDay)
         {
+            var targetStatus = isAbsentDay ? AttendanceStatus.Absent : AttendanceStatus.Weekend;
+            var statusPrefix = isAbsentDay ? "Absent" : "Weekend";
             if (record == null)
             {
                 record = new AttendanceRecord
@@ -546,8 +579,8 @@ public sealed class AttendanceService : IAttendanceService
                     CheckOut = null,
                     BreakMinutes = 0,
                     WorkHours = 0m,
-                    Status = AttendanceStatus.Weekend,
-                    Notes = $"Weekend: {entity.Reason}",
+                    Status = targetStatus,
+                    Notes = $"{statusPrefix}: {entity.Reason}",
                 };
                 await _uow.Attendance.AddAsync(record, ct);
             }
@@ -557,8 +590,8 @@ public sealed class AttendanceService : IAttendanceService
                 record.CheckOut = null;
                 record.BreakMinutes = 0;
                 record.WorkHours = 0m;
-                record.Status = AttendanceStatus.Weekend;
-                record.Notes = $"Weekend: {entity.Reason}";
+                record.Status = targetStatus;
+                record.Notes = $"{statusPrefix}: {entity.Reason}";
                 _uow.Attendance.Update(record);
             }
             return;
@@ -577,6 +610,10 @@ public sealed class AttendanceService : IAttendanceService
         if (string.Equals(entity.DayType, "HalfDay", StringComparison.OrdinalIgnoreCase))
         {
             status = AttendanceStatus.HalfDay;
+        }
+        else if (string.Equals(entity.DayType, "Present", StringComparison.OrdinalIgnoreCase))
+        {
+            status = AttendanceStatus.Present;
         }
         else if (string.Equals(entity.DayType, "FullDay", StringComparison.OrdinalIgnoreCase))
         {
@@ -657,6 +694,11 @@ public sealed class AttendanceService : IAttendanceService
             throw new ConflictException("This regularization request has already been decided.");
         }
 
+        if (approved)
+        {
+            await EnsurePayrollMonthNotLockedAsync(entity.Date, ct);
+        }
+
         entity.Status = approved ? ApprovalStatus.Approved : ApprovalStatus.Rejected;
         entity.DecidedAtUtc = DateTime.UtcNow;
         entity.DecidedByUserId = _currentUser.UserId;
@@ -665,7 +707,6 @@ public sealed class AttendanceService : IAttendanceService
 
         if (approved)
         {
-            await EnsurePayrollMonthNotLockedAsync(entity.Date, ct);
             await ApplyRegularizationToAttendanceAsync(entity, entity.Employee, ct);
         }
 
@@ -784,10 +825,16 @@ public sealed class AttendanceService : IAttendanceService
         throw new BadRequestException($"Company timezone '{timeZoneId}' is not recognized by the server.");
     }
 
+    public static bool IsLateArrival(Shift? shift, TimeOnly checkIn)
+    {
+        var (_, _, lateGraceMinutes, shiftStart, _) = GetShiftParameters(shift);
+        return checkIn > shiftStart.AddMinutes(lateGraceMinutes);
+    }
+
     private static (double MaxAllowedHours, decimal TargetDailyHours, int LateGraceMinutes, TimeOnly ShiftStart, bool IsOvernight) GetShiftParameters(Shift? shift, int maxPunchDurationHours = 16)
     {
         var targetHours = shift?.DailyHours > 0 ? (decimal)shift.DailyHours : 8.0m;
-        var lateGrace = shift?.LateGraceMinutes > 0 ? shift.LateGraceMinutes : 15;
+        var lateGrace = shift is not null && shift.LateGraceMinutes >= 0 ? shift.LateGraceMinutes : 15;
         var shiftStart = shift?.StartTime ?? new TimeOnly(9, 0);
 
         if (shift == null)
@@ -807,7 +854,11 @@ public sealed class AttendanceService : IAttendanceService
 
     private async Task<Guid?> ResolveSelfOrExplicitEmployeeIdOrNullAsync(Guid? explicitId, CancellationToken ct)
     {
-        if (explicitId is { } id && id != Guid.Empty) return id;
+        if (explicitId is { } id && id != Guid.Empty)
+        {
+            _currentUser.EnsureCanAccessEmployee(id);
+            return id;
+        }
         if (_currentUser.EmployeeId is { } own && own != Guid.Empty) return own;
         return null;
     }
@@ -888,6 +939,10 @@ public sealed class AttendanceService : IAttendanceService
         var employee = await _uow.Employees.GetWithDetailsAsync(request.EmployeeId, ct)
                        ?? await _uow.Employees.GetByIdAsync(request.EmployeeId, ct)
                        ?? throw NotFoundException.For("Employee", request.EmployeeId);
+        if (request.Date < employee.JoinDate)
+        {
+            throw new ValidationException($"{employee.FullName} joined on {employee.JoinDate:MMM d, yyyy}. Attendance cannot be added before that.");
+        }
 
         if (!Enum.TryParse<AttendanceStatus>(request.Status, true, out var status) ||
             (status != AttendanceStatus.Present &&
@@ -1714,12 +1769,12 @@ public sealed class AttendanceService : IAttendanceService
                 .Where(a => a.Date == target)
                 .Select(a => new { a.EmployeeId, a.CheckIn, a.CheckOut, a.WorkHours, a.Status, a.Notes }),
             ct);
-        var recordByEmp = dateRecords.ToDictionary(r => r.EmployeeId);
+        var recordByEmp = dateRecords.GroupBy(r => r.EmployeeId).ToDictionary(g => g.Key, g => g.First());
 
         var dateLeaves = await _uow.LeaveRequests.ToListAsync(
             _uow.LeaveRequests.Query().Where(l => l.Status == LeaveStatus.Approved && l.FromDate <= target && l.ToDate >= target),
             ct);
-        var leaveByEmp = dateLeaves.ToDictionary(l => l.EmployeeId);
+        var leaveByEmp = dateLeaves.GroupBy(l => l.EmployeeId).ToDictionary(g => g.Key, g => g.First());
 
         // Fetch day's punches to capture any real-time punches
         var targetStartUtc = TimeZoneInfo.ConvertTimeToUtc(target.ToDateTime(TimeOnly.MinValue), tz);
@@ -1735,7 +1790,6 @@ public sealed class AttendanceService : IAttendanceService
         var holidays = await _uow.Holidays.ToListAsync(
             _uow.Holidays.Query().Where(h => h.Date <= target && (h.EndDate ?? h.Date) >= target),
             ct);
-        var isHoliday = holidays.Any();
 
         var presentList = new List<AttendancePersonDto>();
         var absentList = new List<AttendancePersonDto>();
@@ -1827,9 +1881,11 @@ public sealed class AttendanceService : IAttendanceService
                     0,
                     "OnLeave"));
             }
-            else if (isHoliday || IsEmployeeWeekOff(emp, target, workingDaysPerWeek))
+            else if (emp.JoinDate > target
+                     || holidays.Any(h => OrganizationService.HolidayAppliesToEmployee(h, emp))
+                     || IsEmployeeWeekOff(emp, target, workingDaysPerWeek))
             {
-                // Public Holiday or Scheduled Rest Day / Weekend: do not mark absent
+                // Not joined yet, public holiday or weekly off: do not mark absent
             }
             else
             {
@@ -1847,7 +1903,7 @@ public sealed class AttendanceService : IAttendanceService
             }
         }
 
-        var totalActiveTracked = presentList.Count + absentList.Count + onLeaveList.Count;
+        var totalActiveTracked = employees.Count(e => (e.Status == EmploymentStatus.Active || e.Status == EmploymentStatus.OnLeave) && e.JoinDate <= target);
         var totalPresentCount = presentList.Count;
         var totalAbsentCount = absentList.Count;
         var totalOnLeaveCount = onLeaveList.Count;
@@ -1906,8 +1962,13 @@ public sealed class AttendanceService : IAttendanceService
 
     private async Task<Guid> ResolveEmployeeIdAsync(Guid? explicitId, CancellationToken ct)
     {
-        if (explicitId is { } id && id != Guid.Empty) return id;
+        if (explicitId is { } id && id != Guid.Empty)
+        {
+            _currentUser.EnsureCanAccessEmployee(id);
+            return id;
+        }
         if (_currentUser.EmployeeId is { } own) return own;
+        _currentUser.EnsureCanAccessEmployee(Guid.Empty);
 
         var first = await _uow.Employees.FirstOrDefaultAsync(
             _uow.Employees.Query().OrderBy(e => e.EmployeeCode).Select(e => (Guid?)e.Id),
@@ -2193,8 +2254,11 @@ public sealed class AttendanceService : IAttendanceService
 
     public async Task<IReadOnlyList<EnrolledFaceDto>> GetEnrolledFacesAsync(CancellationToken ct = default)
     {
+        // Biometric templates are only listed for HR terminals; everyone else sees just their own.
+        var scope = _currentUser.SelfServiceScope();
         var employees = await _uow.Employees.ToListAsync(
             _uow.Employees.Query().Where(e =>
+                (scope == null || e.Id == scope) &&
                 !string.IsNullOrEmpty(e.FaceDescriptor) &&
                 e.Status != EmploymentStatus.Offboarding &&
                 e.Status != EmploymentStatus.Terminated &&
@@ -2252,6 +2316,7 @@ public sealed class AttendanceService : IAttendanceService
 
     public async Task<bool> EnrollFaceAsync(Guid employeeId, EnrollFaceRequest request, CancellationToken ct = default)
     {
+        _currentUser.EnsureCanAccessEmployee(employeeId);
         var employee = await _uow.Employees.GetByIdAsync(employeeId, ct)
             ?? throw NotFoundException.For("Employee", employeeId);
 
@@ -2308,6 +2373,7 @@ public sealed class AttendanceService : IAttendanceService
 
     public async Task<bool> RemoveFaceAsync(Guid employeeId, CancellationToken ct = default)
     {
+        _currentUser.EnsureCanAccessEmployee(employeeId);
         var employee = await _uow.Employees.GetByIdAsync(employeeId, ct)
             ?? throw NotFoundException.For("Employee", employeeId);
 
@@ -2346,9 +2412,8 @@ public sealed class AttendanceService : IAttendanceService
             );
         }
 
-        const double OfficeLatitude = 21.2385574033792;
-        const double OfficeLongitude = 72.89013466219234;
-        const double AllowedRadiusMeters = 100.0;
+        var office = await GetOfficeLocationAsync(100, ct);
+        var AllowedRadiusMeters = office?.RadiusMeters ?? 0;
 
         double? validatedLat = request.Latitude;
         double? validatedLon = request.Longitude;
@@ -2357,9 +2422,13 @@ public sealed class AttendanceService : IAttendanceService
 
         var isQrTerminal = string.Equals(request.Device, "QR Attendance Terminal", StringComparison.OrdinalIgnoreCase);
 
-        if (validatedLat.HasValue && validatedLon.HasValue)
+        if (office is null)
         {
-            var dist = CalculateHaversineDistance(validatedLat.Value, validatedLon.Value, OfficeLatitude, OfficeLongitude);
+            verificationStatus = "Face Verified (office location not set)";
+        }
+        else if (validatedLat.HasValue && validatedLon.HasValue)
+        {
+            var dist = CalculateHaversineDistance(validatedLat.Value, validatedLon.Value, office.Value.Latitude, office.Value.Longitude);
             if (dist > AllowedRadiusMeters)
             {
                 return new FacePunchResultDto(
@@ -2374,7 +2443,7 @@ public sealed class AttendanceService : IAttendanceService
                 );
             }
             validatedDistance = Math.Round(dist, 1);
-            verificationStatus = "Face & Geofence (100m) Verified";
+            verificationStatus = $"Face & Geofence ({AllowedRadiusMeters:F0}m) Verified";
         }
         else if (isQrTerminal)
         {
@@ -2501,7 +2570,7 @@ public sealed class AttendanceService : IAttendanceService
         var approvedLeaves = await _uow.LeaveRequests.ToListAsync(
             _uow.LeaveRequests.Query().Where(l => l.Status == LeaveStatus.Approved && l.FromDate <= effectiveTargetDate && l.ToDate >= effectiveTargetDate),
             ct);
-        var leavesByEmp = approvedLeaves.ToDictionary(l => l.EmployeeId);
+        var leavesByEmp = approvedLeaves.GroupBy(l => l.EmployeeId).ToDictionary(g => g.Key, g => g.OrderBy(l => l.IsHalfDay).First());
 
         // 4. Pre-fetch holidays covering effectiveTargetDate.
         var holidays = await _uow.Holidays.ToListAsync(
@@ -2521,7 +2590,7 @@ public sealed class AttendanceService : IAttendanceService
 
         // 6. Fetch all existing attendance records for effectiveTargetDate (Idempotency guarantee)
         var existingAttendance = await _uow.Attendance.ListByDateAsync(effectiveTargetDate, ct);
-        var attendanceByEmp = existingAttendance.ToDictionary(a => a.EmployeeId);
+        var attendanceByEmp = existingAttendance.GroupBy(a => a.EmployeeId).ToDictionary(g => g.Key, g => g.First());
 
         var markedAbsentCount = 0;
         var finalizedCount = 0;
@@ -2725,12 +2794,12 @@ public sealed class AttendanceService : IAttendanceService
         CentralizedPunchRequest request,
         CancellationToken ct = default)
     {
-        // 1. Geofencing Validation (Company registered location: 21.2385574033792, 72.89013466219234, 500m campus radius)
-        const double OfficeLatitude = 21.2385574033792;
-        const double OfficeLongitude = 72.89013466219234;
-        const double AllowedRadiusMeters = 500.0;
-
-        var distance = CalculateHaversineDistance(request.Latitude, request.Longitude, OfficeLatitude, OfficeLongitude);
+        // 1. Geofencing against the company's own office location (Settings), when one is set
+        var office = await GetOfficeLocationAsync(500, ct);
+        var AllowedRadiusMeters = office?.RadiusMeters ?? 0;
+        var distance = office is null
+            ? 0
+            : CalculateHaversineDistance(request.Latitude, request.Longitude, office.Value.Latitude, office.Value.Longitude);
         if (request.Latitude != 0 && request.Longitude != 0 && distance > AllowedRadiusMeters)
         {
             throw new ValidationException(
@@ -2871,7 +2940,7 @@ public sealed class AttendanceService : IAttendanceService
             Latitude = request.Latitude,
             Longitude = request.Longitude,
             DistanceMeters = Math.Round(distance, 1),
-            VerificationStatus = "Face & Geofence Verified"
+            VerificationStatus = office is null ? "Face Verified (office location not set)" : "Face & Geofence Verified"
         };
         await _uow.Punches.AddAsync(punch, ct);
 
@@ -3065,6 +3134,16 @@ public sealed class AttendanceService : IAttendanceService
             FaceVerified: true,
             Status: punchType == PunchType.ClockIn ? "ClockedIn" : "ClockedOut"
         );
+    }
+
+    private async Task<(double Latitude, double Longitude, double RadiusMeters)?> GetOfficeLocationAsync(
+        int defaultRadiusMeters, CancellationToken ct)
+    {
+        var settings = await _uow.CompanySettings.FirstOrDefaultAsync(
+            _uow.CompanySettings.Query().OrderBy(c => c.CreatedAtUtc), ct);
+        return settings is { OfficeLatitude: { } latitude, OfficeLongitude: { } longitude }
+            ? (latitude, longitude, settings.OfficeRadiusMeters ?? defaultRadiusMeters)
+            : null;
     }
 
     private static double CalculateHaversineDistance(double lat1, double lon1, double lat2, double lon2)

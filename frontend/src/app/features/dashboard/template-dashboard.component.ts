@@ -372,13 +372,12 @@ export class TemplateDashboardComponent implements OnInit, OnDestroy {
     return this.celebrations().filter((c) => c.type === tab);
   });
 
-  protected readonly totalHeadcount = computed(() => {
-    return this.presentToday().length + this.absentToday().length + this.onLeaveToday().length;
-  });
+  protected readonly totalHeadcount = signal(0);
 
   protected readonly attendanceRate = computed(() => {
-    const total = this.totalHeadcount();
-    if (total === 0) return 0;
+    // Only people expected today count; on a weekly off or holiday there may be none.
+    const total = this.presentToday().length + this.absentToday().length + this.onLeaveToday().length;
+    if (total === 0) return null;
     return Math.round((this.presentToday().length / total) * 100);
   });
 
@@ -416,6 +415,7 @@ export class TemplateDashboardComponent implements OnInit, OnDestroy {
     this.api.dashboardTemplateData().subscribe({
       next: (data: DashboardTemplateData) => {
         this.notices.set(data.notices || []);
+        this.totalHeadcount.set(data.todayAttendance?.totalEmployees ?? 0);
         this.presentToday.set(data.todayAttendance?.present || []);
         this.absentToday.set(data.todayAttendance?.absent || []);
         this.onLeaveToday.set(data.todayAttendance?.onLeave || []);

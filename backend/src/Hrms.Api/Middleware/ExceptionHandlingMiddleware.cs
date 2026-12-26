@@ -1,5 +1,7 @@
 using Hrms.Application.Common;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+using Microsoft.EntityFrameworkCore;
 
 namespace Hrms.Api.Middleware;
 
@@ -48,6 +50,10 @@ public sealed class ExceptionHandlingMiddleware
             UnauthorizedException unauthorized => (StatusCodes.Status401Unauthorized, unauthorized.Message, null),
             ForbiddenException forbidden => (StatusCodes.Status403Forbidden, forbidden.Message, null),
             ConflictException conflict => (StatusCodes.Status409Conflict, conflict.Message, null),
+            // Two people saved the same thing at the same moment and the database refused the second one.
+            DbUpdateConcurrencyException => (StatusCodes.Status409Conflict, "This record was changed by someone else. Refresh and try again.", null),
+            DbUpdateException { InnerException: SqlException { Number: 2601 or 2627 } } =>
+                (StatusCodes.Status409Conflict, "This record already exists. Refresh and check before trying again.", null),
             _ => (StatusCodes.Status500InternalServerError, "An unexpected error occurred.", null),
         };
 

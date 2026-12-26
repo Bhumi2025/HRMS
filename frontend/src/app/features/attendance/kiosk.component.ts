@@ -299,7 +299,7 @@ interface RecentKioskPunch {
           <div class="pin-modal" (click)="$event.stopPropagation()">
             <div class="pin-header">
               <h3>Manual Punch by Employee Code</h3>
-              <button class="close-btn" (click)="pinModalOpen.set(false)">✕</button>
+              <button aria-label="Close" class="close-btn" (click)="pinModalOpen.set(false)">✕</button>
             </div>
             <div class="pin-body">
               <label class="pin-label">Enter Employee Code (e.g. EMP-1002)</label>
@@ -326,7 +326,7 @@ interface RecentKioskPunch {
           <div class="pin-modal" style="max-width: 480px;" (click)="$event.stopPropagation()">
             <div class="pin-header">
               <h3>Register Employee Face ID</h3>
-              <button class="close-btn" (click)="enrollModalOpen.set(false)">✕</button>
+              <button aria-label="Close" class="close-btn" (click)="enrollModalOpen.set(false)">✕</button>
             </div>
             <div class="pin-body">
               <div style="margin-bottom: 14px;">

@@ -491,7 +491,7 @@ function formatIsoDate(d: Date): string {
 function formatHumanDate(iso: string): string {
   const d = parseIsoDate(iso);
   if (!d) return iso;
-  return d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+  return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
 }
 
 function countRangeDays(fromIso: string, toIso: string): number {

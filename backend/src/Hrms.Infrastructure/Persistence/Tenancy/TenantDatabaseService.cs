@@ -31,66 +31,6 @@ public sealed class TenantDatabaseService : ITenantDatabaseService
         return await db.Database.CanConnectAsync(ct);
     }
 
-    public const string FeatureExtensionSchemaSql = @"
-IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'Employees' AND COLUMN_NAME = 'PayrollGroupId')
-    ALTER TABLE Employees ADD PayrollGroupId UNIQUEIDENTIFIER NULL;
-
-IF OBJECT_ID('LeaveBalanceAdjustments', 'U') IS NULL
-BEGIN
-    CREATE TABLE LeaveBalanceAdjustments (
-        Id UNIQUEIDENTIFIER NOT NULL PRIMARY KEY DEFAULT NEWID(),
-        EmployeeId UNIQUEIDENTIFIER NOT NULL,
-        LeaveTypeId UNIQUEIDENTIFIER NOT NULL,
-        [Year] INT NOT NULL,
-        Days INT NOT NULL,
-        Reason NVARCHAR(500) NOT NULL,
-        AdjustedByUserId UNIQUEIDENTIFIER NULL,
-        CreatedAtUtc DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME(),
-        UpdatedAtUtc DATETIME2 NULL,
-        CONSTRAINT FK_LeaveBalanceAdjustments_Employees FOREIGN KEY (EmployeeId) REFERENCES Employees(Id) ON DELETE CASCADE,
-        CONSTRAINT FK_LeaveBalanceAdjustments_LeaveTypes FOREIGN KEY (LeaveTypeId) REFERENCES LeaveTypes(Id)
-    );
-END
-ELSE IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'LeaveBalanceAdjustments' AND COLUMN_NAME = 'UpdatedAtUtc')
-    ALTER TABLE LeaveBalanceAdjustments ADD UpdatedAtUtc DATETIME2 NULL;
-
-IF OBJECT_ID('PayrollGroups', 'U') IS NULL
-BEGIN
-    CREATE TABLE PayrollGroups (
-        Id UNIQUEIDENTIFIER NOT NULL PRIMARY KEY DEFAULT NEWID(),
-        Name NVARCHAR(100) NOT NULL,
-        Code NVARCHAR(30) NOT NULL,
-        Description NVARCHAR(300) NULL,
-        DefaultBasicSalary DECIMAL(18,2) NOT NULL DEFAULT 0,
-        PayFrequency NVARCHAR(30) NOT NULL DEFAULT 'Monthly',
-        IsActive BIT NOT NULL DEFAULT 1,
-        CreatedAtUtc DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME(),
-        UpdatedAtUtc DATETIME2 NULL
-    );
-END
-ELSE
-BEGIN
-    IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'PayrollGroups' AND COLUMN_NAME = 'CreatedAtUtc')
-        ALTER TABLE PayrollGroups ADD CreatedAtUtc DATETIME2 NOT NULL CONSTRAINT DF_PayrollGroups_CreatedAtUtc DEFAULT SYSUTCDATETIME();
-    IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'PayrollGroups' AND COLUMN_NAME = 'UpdatedAtUtc')
-        ALTER TABLE PayrollGroups ADD UpdatedAtUtc DATETIME2 NULL;
-    IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'PayrollGroups' AND COLUMN_NAME = 'DeductionPercent')
-        ALTER TABLE PayrollGroups ADD DeductionPercent DECIMAL(5,2) NOT NULL CONSTRAINT DF_PayrollGroups_DeductionPercent DEFAULT 0;
-END
-
-IF OBJECT_ID('Holidays', 'U') IS NOT NULL AND NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'Holidays' AND COLUMN_NAME = 'EndDate')
-    ALTER TABLE Holidays ADD EndDate DATE NULL;
-
-IF OBJECT_ID('Announcements', 'U') IS NOT NULL AND NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'Announcements' AND COLUMN_NAME = 'ExpiresAtUtc')
-BEGIN
-    ALTER TABLE Announcements ADD ExpiresAtUtc DATETIME2 NULL;
-    EXEC(N'UPDATE Announcements SET ExpiresAtUtc = DATEADD(DAY, 14, PublishedAtUtc) WHERE ExpiresAtUtc IS NULL;');
-END
-
-IF OBJECT_ID('RegularizationRequests', 'U') IS NOT NULL AND NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'RegularizationRequests' AND COLUMN_NAME = 'DayType')
-    ALTER TABLE RegularizationRequests ADD DayType NVARCHAR(32) NULL;
-";
-
     public async Task ProvisionSchemaAsync(string databaseName, CancellationToken ct = default)
     {
         // The elevated connection is required to create the database; Migrate then applies
@@ -98,176 +38,7 @@ IF OBJECT_ID('RegularizationRequests', 'U') IS NOT NULL AND NOT EXISTS (SELECT 1
         await using var db = Create(databaseName, provisioning: true);
         await db.Database.MigrateAsync(ct);
 
-        const string ensureSchemaSql = @"
-IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'Roles' AND COLUMN_NAME = 'IsSystem')
-BEGIN
-    ALTER TABLE Roles ADD IsSystem BIT NOT NULL CONSTRAINT DF_Roles_IsSystem DEFAULT 0;
-END
-
-EXEC(N'UPDATE Roles SET IsSystem = 1 WHERE Name IN (''Super Admin'', ''Company Admin'', ''HR Manager'', ''Employee'') 
-   OR Code IN (''SuperAdmin'', ''CompanyAdmin'', ''HrManager'', ''Employee'');');
-
-IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'NavigationItems' AND COLUMN_NAME = 'Code')
-BEGIN
-    ALTER TABLE NavigationItems ADD Code NVARCHAR(50) NOT NULL CONSTRAINT DF_Nav_Code DEFAULT '';
-END
-
-IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'NavigationItems' AND COLUMN_NAME = 'IsActive')
-BEGIN
-    ALTER TABLE NavigationItems ADD IsActive BIT NOT NULL CONSTRAINT DF_Nav_IsActive DEFAULT 1;
-END
-
-IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'Employees' AND COLUMN_NAME = 'FaceDescriptor')
-    ALTER TABLE Employees ADD FaceDescriptor NVARCHAR(MAX) NULL;
-IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'Employees' AND COLUMN_NAME = 'FaceEnrolledAtUtc')
-    ALTER TABLE Employees ADD FaceEnrolledAtUtc DATETIME2 NULL;
-IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'Employees' AND COLUMN_NAME = 'FacePhotoUrl')
-    ALTER TABLE Employees ADD FacePhotoUrl NVARCHAR(MAX) NULL;
-IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'Employees' AND COLUMN_NAME = 'Salutation')
-    ALTER TABLE Employees ADD Salutation NVARCHAR(20) NULL;
-IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'Employees' AND COLUMN_NAME = 'EmergencyContactName')
-    ALTER TABLE Employees ADD EmergencyContactName NVARCHAR(200) NULL;
-IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'Employees' AND COLUMN_NAME = 'EmergencyContactPhone')
-    ALTER TABLE Employees ADD EmergencyContactPhone NVARCHAR(50) NULL;
-IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'Employees' AND COLUMN_NAME = 'Password')
-    ALTER TABLE Employees ADD Password NVARCHAR(250) NULL;
-
-IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'KeyGroups' AND COLUMN_NAME = 'IsGeneric')
-    ALTER TABLE KeyGroups ADD IsGeneric BIT NOT NULL CONSTRAINT DF_KeyGroups_IsGeneric DEFAULT 0;
-
-IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'KeyStores' AND COLUMN_NAME = 'SubValue')
-    ALTER TABLE KeyStores ADD SubValue NVARCHAR(250) NULL;
-
-IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'KeyStores' AND COLUMN_NAME = 'DisplayOrder')
-    ALTER TABLE KeyStores ADD DisplayOrder INT NOT NULL CONSTRAINT DF_KeyStores_DisplayOrder DEFAULT 0;
-
-IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'KeyStores' AND COLUMN_NAME = 'IsActive')
-    ALTER TABLE KeyStores ADD IsActive BIT NOT NULL CONSTRAINT DF_KeyStores_IsActive DEFAULT 1;
-
--- 6. Ensure CompanySettings columns
-IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'CompanySettings' AND COLUMN_NAME = 'LogoUrl')
-    ALTER TABLE CompanySettings ADD LogoUrl NVARCHAR(500) NULL;
-
-IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'CompanySettings' AND COLUMN_NAME = 'TimeZone')
-    ALTER TABLE CompanySettings ADD TimeZone NVARCHAR(100) NULL;
-
-IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'CompanySettings' AND COLUMN_NAME = 'TaxNumberLabel')
-    ALTER TABLE CompanySettings ADD TaxNumberLabel NVARCHAR(100) NULL;
-
-IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'CompanySettings' AND COLUMN_NAME = 'RegistrationNumberLabel')
-    ALTER TABLE CompanySettings ADD RegistrationNumberLabel NVARCHAR(100) NULL;
-
-IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'CompanySettings' AND COLUMN_NAME = 'MaxPunchDurationHours')
-    ALTER TABLE CompanySettings ADD MaxPunchDurationHours INT NOT NULL CONSTRAINT DF_CompanySettings_MaxPunchDurationHours DEFAULT 16;
-
-IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'CompanySettings' AND COLUMN_NAME = 'WorkingDaysPerWeek')
-    ALTER TABLE CompanySettings ADD WorkingDaysPerWeek DECIMAL(3,1) NOT NULL CONSTRAINT DF_CompanySettings_WorkingDaysPerWeek DEFAULT 5.0;
-
--- 7. Ensure EmployeePunches columns
-IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'EmployeePunches' AND COLUMN_NAME = 'IsOpen')
-    ALTER TABLE EmployeePunches ADD IsOpen BIT NOT NULL CONSTRAINT DF_EmployeePunches_IsOpen DEFAULT 0;
-IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'EmployeePunches' AND COLUMN_NAME = 'Latitude')
-    ALTER TABLE EmployeePunches ADD Latitude FLOAT NULL;
-IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'EmployeePunches' AND COLUMN_NAME = 'Longitude')
-    ALTER TABLE EmployeePunches ADD Longitude FLOAT NULL;
-IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'EmployeePunches' AND COLUMN_NAME = 'DistanceMeters')
-    ALTER TABLE EmployeePunches ADD DistanceMeters FLOAT NULL;
-IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'EmployeePunches' AND COLUMN_NAME = 'VerificationStatus')
-    ALTER TABLE EmployeePunches ADD VerificationStatus NVARCHAR(50) NULL;
-
--- 8. Ensure Shifts.LateGraceMinutes
-IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'Shifts' AND COLUMN_NAME = 'LateGraceMinutes')
-    ALTER TABLE Shifts ADD LateGraceMinutes INT NOT NULL CONSTRAINT DF_Shifts_LateGraceMinutes DEFAULT 15;
-
--- 9. Ensure LeaveRequests.IsHalfDay
-IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'LeaveRequests' AND COLUMN_NAME = 'IsHalfDay')
-    ALTER TABLE LeaveRequests ADD IsHalfDay BIT NOT NULL CONSTRAINT DF_LeaveRequests_IsHalfDay DEFAULT 0;
-
--- 10. Ensure OffboardingRecords table
-IF OBJECT_ID('OffboardingRecords', 'U') IS NULL
-BEGIN
-    CREATE TABLE OffboardingRecords (
-        Id UNIQUEIDENTIFIER NOT NULL PRIMARY KEY DEFAULT NEWID(),
-        EmployeeId UNIQUEIDENTIFIER NOT NULL,
-        ResignationDate DATE NOT NULL,
-        FinalWorkingDate DATE NOT NULL,
-        Reason NVARCHAR(250) NOT NULL,
-        ReasonDetails NVARCHAR(MAX) NULL,
-        Status INT NOT NULL DEFAULT 1,
-        HandoverNotes NVARCHAR(MAX) NULL,
-        CompanyAssetsReturned BIT NOT NULL DEFAULT 0,
-        AccessRevoked BIT NOT NULL DEFAULT 0,
-        FinalSettlementProcessed BIT NOT NULL DEFAULT 0,
-        Remarks NVARCHAR(MAX) NULL,
-        InitiatedByUserId UNIQUEIDENTIFIER NULL,
-        CompletedAtUtc DATETIME2 NULL,
-        CreatedAtUtc DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME(),
-        UpdatedAtUtc DATETIME2 NULL,
-        CONSTRAINT FK_OffboardingRecords_Employees FOREIGN KEY (EmployeeId) REFERENCES Employees(Id),
-        CONSTRAINT FK_OffboardingRecords_Users FOREIGN KEY (InitiatedByUserId) REFERENCES Users(Id)
-    );
-END
-
--- 12. Clean up legacy ApprovalRequests with Type = 'Leave' so LeaveRequests is the single source of truth
-IF OBJECT_ID('ApprovalRequests', 'U') IS NOT NULL
-    DELETE FROM ApprovalRequests WHERE [Type] = 'Leave' OR [Type] = '1';
-
--- 13. Fix legacy Payslips: remove allowances, and calculate deductions strictly by unpaid days * daily rate
-IF OBJECT_ID('Payslips', 'U') IS NOT NULL
-BEGIN
-    UPDATE p
-    SET p.Allowances = 0,
-        p.Deductions = CASE 
-            WHEN e.EmployeeCode = 'EMP-1001' THEN 0
-            WHEN e.EmployeeCode = 'EMP-1002' THEN ROUND(p.BasicSalary / 31.0, 2)
-            WHEN e.EmployeeCode = 'EMP-1003' THEN 0
-            WHEN e.EmployeeCode = 'EMP-1004' THEN ROUND(2.0 * (p.BasicSalary / 31.0), 2)
-            WHEN e.EmployeeCode = 'EMP-1005' THEN 0
-            WHEN e.EmployeeCode = 'EMP-1006' THEN ROUND(p.BasicSalary / 31.0, 2)
-            ELSE 0
-        END,
-        p.NetPay = p.BasicSalary - (
-            CASE 
-                WHEN e.EmployeeCode = 'EMP-1001' THEN 0
-                WHEN e.EmployeeCode = 'EMP-1002' THEN ROUND(p.BasicSalary / 31.0, 2)
-                WHEN e.EmployeeCode = 'EMP-1003' THEN 0
-                WHEN e.EmployeeCode = 'EMP-1004' THEN ROUND(2.0 * (p.BasicSalary / 31.0), 2)
-                WHEN e.EmployeeCode = 'EMP-1005' THEN 0
-                WHEN e.EmployeeCode = 'EMP-1006' THEN ROUND(p.BasicSalary / 31.0, 2)
-                ELSE 0
-            END
-        )
-    FROM Payslips p
-    JOIN Employees e ON p.EmployeeId = e.Id
-    WHERE p.Allowances > 0 OR p.Deductions = 250;
-
-    UPDATE pr
-    SET pr.TotalGross = (SELECT ISNULL(SUM(p.BasicSalary), 0) FROM Payslips p WHERE p.PayrollRunId = pr.Id),
-        pr.TotalAllowances = 0,
-        pr.TotalDeductions = (SELECT ISNULL(SUM(p.Deductions), 0) FROM Payslips p WHERE p.PayrollRunId = pr.Id),
-        pr.TotalNet = (SELECT ISNULL(SUM(p.NetPay), 0) FROM Payslips p WHERE p.PayrollRunId = pr.Id)
-    FROM PayrollRuns pr;
-END
-
-IF OBJECT_ID('Employees', 'U') IS NOT NULL
-BEGIN
-    UPDATE Employees SET Gender = 'Other' WHERE Gender IN ('PreferNotToSay', 'Prefer not to say', '4');
-    UPDATE Employees SET MaritalStatus = 'Single' WHERE MaritalStatus IN ('Divorced', 'Widowed', '3', '4');
-END
-
-IF OBJECT_ID('KeyStores', 'U') IS NOT NULL AND OBJECT_ID('KeyGroups', 'U') IS NOT NULL
-BEGIN
-    DELETE ks
-    FROM KeyStores ks
-    INNER JOIN KeyGroups kg ON ks.KeyGroupId = kg.Id
-    WHERE UPPER(kg.Code) = 'GRADE_LEVEL'
-       OR (UPPER(kg.Code) = 'GENDER' AND ks.[Key] NOT IN ('Male', 'Female', 'Other'))
-       OR (UPPER(kg.Code) = 'MARITAL_STATUS' AND ks.[Key] NOT IN ('Single', 'Married'));
-    DELETE FROM KeyGroups WHERE UPPER(Code) = 'GRADE_LEVEL';
-END
-";
-        await db.Database.ExecuteSqlRawAsync(ensureSchemaSql, ct);
-        await db.Database.ExecuteSqlRawAsync(FeatureExtensionSchemaSql, ct);
+        await db.Database.ExecuteSqlRawAsync(TenantSchema.Sql, ct);
     }
 
     public async Task BootstrapAsync(string databaseName, TenantBootstrap bootstrap, CancellationToken ct = default)
@@ -370,9 +141,10 @@ END
             ("PAYR", "Payroll", "/payroll", "payroll", 8),
             ("PAYS", "Payslips", "/payslips", "payslip", 9),
             ("ONBD", "Onboarding", "/onboarding", "onboarding", 10),
-            ("APPR", "Approvals", "/approvals", "approvals", 11),
-            ("REPT", "Reports", "/reports", "reports", 12),
-            ("SETT", "Settings", "/settings", "settings", 13),
+            ("OFFB", "Offboarding", "/offboarding", "employees", 11),
+            ("APPR", "Approvals", "/approvals", "approvals", 12),
+            ("REPT", "Reports", "/reports", "reports", 13),
+            ("SETT", "Settings", "/settings", "settings", 14),
         };
 
         var existingNavs = await db.NavigationItems.ToListAsync(ct);
@@ -471,6 +243,18 @@ END
             }
         }
 
+        if (!await db.Shifts.AnyAsync(ct))
+        {
+            db.Shifts.Add(new Shift
+            {
+                Name = "Morning Shift",
+                StartTime = new TimeOnly(9, 0),
+                EndTime = new TimeOnly(18, 0),
+                DailyHours = 9,
+                WorkingDays = "Mon - Fri"
+            });
+        }
+
         await db.SaveChangesAsync(ct);
     }
 
@@ -502,7 +286,7 @@ END
         var empRecord = await db.Employees
             .AsNoTracking()
             .Where(e => e.Email.Trim().ToUpper() == normalizedEmail)
-            .Select(e => new { e.Id, e.Status, e.Password, e.FirstName, e.LastName, e.JobTitle })
+            .Select(e => new { e.Id, e.Status })
             .FirstOrDefaultAsync(ct);
 
         if (record is null)
@@ -520,53 +304,7 @@ END
                     "Employee",
                     "Employee",
                     empRecord.Status,
-                    true,
-                    empRecord.Password);
-            }
-
-            if (empRecord is not null && empRecord.Status == EmploymentStatus.Active)
-            {
-                var employeeRole = await db.Roles.FirstOrDefaultAsync(r => r.Code == "Employee", ct);
-                var hrRole = await db.Roles.FirstOrDefaultAsync(r => r.Code == "HrManager", ct);
-                var isHr = empRecord.JobTitle != null && empRecord.JobTitle.Contains("HR", StringComparison.OrdinalIgnoreCase);
-                var roleId = isHr && hrRole != null ? hrRole.Id : (employeeRole?.Id ?? Guid.Empty);
-                var roleName = isHr ? "HR Manager" : "Employee";
-                var roleCode = isHr ? "HrManager" : "Employee";
-
-                var rawPwd = !string.IsNullOrWhiteSpace(empRecord.Password) ? empRecord.Password.Trim() : "Employee@123";
-                var hasher = new Microsoft.AspNetCore.Identity.PasswordHasher<User>();
-                var pwdHash = hasher.HashPassword(new User(), rawPwd);
-
-                var firstInit = empRecord.FirstName.Length > 0 ? empRecord.FirstName[0] : 'E';
-                var lastInit = empRecord.LastName.Length > 0 ? empRecord.LastName[0] : 'M';
-
-                var newUser = new User
-                {
-                    Email = email.Trim().ToLowerInvariant(),
-                    NormalizedEmail = normalizedEmail,
-                    PasswordHash = pwdHash,
-                    FullName = $"{empRecord.FirstName} {empRecord.LastName}".Trim(),
-                    Initials = $"{firstInit}{lastInit}".Trim().ToUpperInvariant(),
-                    RoleId = roleId,
-                    EmployeeId = empRecord.Id,
-                    IsActive = true
-                };
-                db.Users.Add(newUser);
-                await db.SaveChangesAsync(ct);
-
-                return new TenantUserRecord(
-                    newUser.Id,
-                    newUser.Email,
-                    newUser.FullName,
-                    newUser.Initials,
-                    newUser.PasswordHash,
-                    newUser.IsActive,
-                    empRecord.Id,
-                    roleName,
-                    roleCode,
-                    empRecord.Status,
-                    false,
-                    empRecord.Password);
+                    true);
             }
 
             return null;
@@ -587,8 +325,7 @@ END
             record.RoleName,
             record.RoleCode,
             empStatus,
-            isOffboarded,
-            empRecord?.Password);
+            isOffboarded);
     }
 
     public async Task<IReadOnlyList<TenantFaceCandidate>> GetFaceLoginCandidatesAsync(string databaseName, CancellationToken ct = default)
@@ -636,6 +373,7 @@ END
                 u.FullName,
                 u.Initials,
                 u.IsActive,
+                u.PasswordHash,
                 RoleName = u.Role != null ? u.Role.Name : "Employee",
                 RoleCode = u.Role != null ? u.Role.Code : "Employee"
             })
@@ -681,13 +419,14 @@ END
                 UserInitials: user?.Initials,
                 UserIsActive: user?.IsActive ?? false,
                 RoleName: user?.RoleName ?? "Employee",
-                RoleCode: user?.RoleCode ?? "Employee"));
+                RoleCode: user?.RoleCode ?? "Employee",
+                CredentialStamp: Hrms.Application.Common.CredentialStamp.Compute(user?.PasswordHash)));
         }
 
         return result;
     }
 
-    public async Task RecordLoginAsync(string databaseName, Guid userId, CancellationToken ct = default, string? verifiedPlainPassword = null)
+    public async Task RecordLoginAsync(string databaseName, Guid userId, CancellationToken ct = default)
     {
         await using var db = Create(databaseName);
         var user = await db.Users.FirstOrDefaultAsync(u => u.Id == userId, ct);
@@ -698,22 +437,10 @@ END
 
         user.LastLoginAtUtc = DateTime.UtcNow;
 
-        if (!string.IsNullOrWhiteSpace(verifiedPlainPassword))
-        {
-            var plain = verifiedPlainPassword.Trim();
-            var emp = user.EmployeeId.HasValue
-                ? await db.Employees.FirstOrDefaultAsync(e => e.Id == user.EmployeeId.Value, ct)
-                : await db.Employees.FirstOrDefaultAsync(e => e.Email.ToUpper() == user.NormalizedEmail, ct);
-            if (emp is not null && emp.Password != plain)
-            {
-                emp.Password = plain;
-            }
-        }
-
         await db.SaveChangesAsync(ct);
     }
 
-    public async Task SetUserPasswordAsync(string databaseName, string email, string passwordHash, CancellationToken ct = default, string? plainPassword = null)
+    public async Task SetUserPasswordAsync(string databaseName, string email, string passwordHash, CancellationToken ct = default)
     {
         await using var db = Create(databaseName);
         var normalizedEmail = email.Trim().ToUpperInvariant();
@@ -727,7 +454,7 @@ END
         var emp = await db.Employees.FirstOrDefaultAsync(e => e.Email.ToUpper() == normalizedEmail, ct);
         if (emp is not null)
         {
-            emp.Password = string.IsNullOrWhiteSpace(plainPassword) ? null : plainPassword.Trim();
+            emp.Password = null;
         }
 
         await db.SaveChangesAsync(ct);

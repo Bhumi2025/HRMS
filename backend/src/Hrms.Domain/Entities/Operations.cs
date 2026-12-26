@@ -34,6 +34,11 @@ public class CompanySettings : BaseEntity
     public string RegistrationNumberLabel { get; set; } = "Trade License / Reg No";
     public int MaxPunchDurationHours { get; set; } = 16;
     public decimal WorkingDaysPerWeek { get; set; } = 5.0m;
+
+    /// <summary>Where staff must be to punch with face or QR. No location set means no distance check.</summary>
+    public double? OfficeLatitude { get; set; }
+    public double? OfficeLongitude { get; set; }
+    public int? OfficeRadiusMeters { get; set; }
 }
 
 /// <summary>A task assigned to an employee (My Tasks).</summary>

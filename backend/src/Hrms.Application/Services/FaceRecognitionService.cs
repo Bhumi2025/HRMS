@@ -405,7 +405,8 @@ public sealed class FaceRecognitionService : IFaceRecognitionService
             candidate.RoleName,
             candidate.EmployeeId,
             tenant.CompanyId,
-            tenant.Code));
+            tenant.Code,
+            candidate.CredentialStamp));
 
         var userDto = new UserDto(
             userId,

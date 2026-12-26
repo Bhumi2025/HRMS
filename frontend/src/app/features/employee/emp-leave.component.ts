@@ -1,5 +1,6 @@
 import { CommonModule } from '@angular/common';
 import { Component, OnInit, computed, inject, signal } from '@angular/core';
+import { localIsoDate } from '../../core/utils/date.util';
 import { ApiService } from '../../core/api/api.service';
 import { EmployeeDashboard, HolidayDto, LeaveRequest, LeaveType } from '../../core/api/api.models';
 import { IconDirective } from '../../core/icons/icon.directive';
@@ -188,15 +189,20 @@ interface LeaveHistory {
                   class="form-control" 
                   type="date" 
                   [value]="from()" 
-                  [min]="todayIso"
+                  [min]="earliestIso"
                   (input)="onFromDateChange($any($event.target).value)" 
                 />
               </div>
               <div class="form-group">
                 <label class="form-label">To Date</label>
-                <input class="form-control" type="date" [value]="to()" [min]="from() || todayIso" (input)="to.set($any($event.target).value)" />
+                <input class="form-control" type="date" [value]="to()" [min]="from() || earliestIso" (input)="to.set($any($event.target).value)" />
               </div>
             </div>
+            @if (from() === to() && holidaySummary().leaveDays > 0) {
+              <label style="display: flex; align-items: center; gap: 8px; margin-bottom: 12px; font-size: 13px; cursor: pointer;">
+                <input type="checkbox" [checked]="halfDay()" (change)="halfDay.set($any($event.target).checked)" /> Half day only
+              </label>
+            }
             @if (holidaySummary().allHolidays) {
               <div style="background: rgba(239,68,68,0.08); border: 1px solid rgba(239,68,68,0.35); border-radius: 8px; padding: 10px 12px; margin-bottom: 12px; font-size: 12px; color: var(--danger-text, #b91c1c); font-weight: 600;">
                 Cannot apply: All selected dates are already company holiday(s) ({{ holidaySummary().overlappingHolidayLabels.join(', ') }}).
@@ -204,7 +210,10 @@ interface LeaveHistory {
             } @else if (holidaySummary().leaveDays > 0) {
               <div style="font-size: 12px; color: var(--p); font-weight: 600; margin-bottom: 12px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
                 <span [appIcon]="'clock'"></span>
-                <span>Duration: {{ holidaySummary().leaveDays }} day(s)</span>
+                <span>Duration: {{ requestDays() }} working day(s)</span>
+                @if (holidaySummary().weekOffDays > 0) {
+                  <span style="color: var(--muted); font-weight: 500;">({{ holidaySummary().weekOffDays }} weekly off(s) not counted)</span>
+                }
                 @if (holidaySummary().holidayDays > 0) {
                   <span style="color: var(--muted); font-weight: 500;">({{ holidaySummary().holidayDays }} holiday day(s) excluded: {{ holidaySummary().overlappingHolidayLabels.join(', ') }})</span>
                 }
@@ -238,8 +247,12 @@ export class EmpLeaveComponent implements OnInit {
   protected readonly requests = signal<LeaveRequest[]>([]);
   protected readonly holidays = signal<HolidayDto[]>([]);
   protected readonly holidaySummary = computed(() =>
-    summarizeLeaveHolidays(this.from(), this.to(), this.holidays().length > 0 ? this.holidays() : (this.dashboard()?.upcomingHolidays ?? [])),
+    summarizeLeaveHolidays(this.from(), this.to(), this.holidays().length > 0 ? this.holidays() : (this.dashboard()?.upcomingHolidays ?? []), this.workingDaysPerWeek()),
   );
+  protected readonly workingDaysPerWeek = signal(5);
+  protected readonly halfDay = signal(false);
+  protected readonly isHalfDay = computed(() => this.halfDay() && this.from() === this.to());
+  protected readonly requestDays = computed(() => (this.isHalfDay() ? 0.5 : this.holidaySummary().leaveDays));
 
   protected readonly balances = computed<LeaveBalance[]>(() =>
     (this.dashboard()?.leaveBalances ?? []).map((b) => {
@@ -340,7 +353,9 @@ export class EmpLeaveComponent implements OnInit {
     })),
   );
 
-  protected readonly todayIso = new Date().toISOString().split('T')[0];
+  protected readonly todayIso = localIsoDate();
+  /** The server accepts leave that started up to 30 days ago, e.g. sick leave applied for afterwards. */
+  protected readonly earliestIso = localIsoDate(-30);
   protected readonly type = signal('');
   protected readonly from = signal(this.todayIso);
   protected readonly to = signal(this.todayIso);
@@ -369,6 +384,7 @@ export class EmpLeaveComponent implements OnInit {
       },
     });
 
+    this.api.company().subscribe({ next: (c) => this.workingDaysPerWeek.set(c.workingDaysPerWeek ?? 5), error: () => {} });
     this.loadHolidays();
     this.reload();
   }
@@ -452,7 +468,7 @@ export class EmpLeaveComponent implements OnInit {
     }
 
     const chosenType = this.types().find((t) => t.id === this.type());
-    const days = summary.leaveDays;
+    const days = this.requestDays();
     const matchedBal = this.balances().find((b) => chosenType && b.fullName.toLowerCase() === chosenType.name.toLowerCase());
     if (matchedBal && !matchedBal.isUnlimited && days > matchedBal.bal) {
       await this.confirmDialog.alert({
@@ -469,6 +485,7 @@ export class EmpLeaveComponent implements OnInit {
         leaveTypeId: this.type(),
         fromDate: this.from(),
         toDate: this.to(),
+        isHalfDay: this.isHalfDay(),
         reason: this.reason().trim(),
       })
       .subscribe({
@@ -476,6 +493,7 @@ export class EmpLeaveComponent implements OnInit {
           this.ui.close('applyModal');
           this.toast.show('Leave submitted!');
           this.reason.set('');
+          this.halfDay.set(false);
           this.reload();
         },
         error: async (error) => {

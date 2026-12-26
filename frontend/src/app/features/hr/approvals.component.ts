@@ -1,11 +1,14 @@
 import { CommonModule } from '@angular/common';
 import { Component, OnInit, computed, inject, signal } from '@angular/core';
+import { formatDisplayDate } from '../../core/utils/date.util';
 import { FormsModule } from '@angular/forms';
-import { forkJoin } from 'rxjs';
+import { catchError, forkJoin, map, of } from 'rxjs';
 import { ApiService } from '../../core/api/api.service';
 import { IconDirective } from '../../core/icons/icon.directive';
 import { SessionService } from '../../core/services/session.service';
 import { ToastService } from '../../core/services/toast.service';
+import { ConfirmDialogService } from '../../core/services/confirm-dialog.service';
+import { extractApiError } from '../../core/utils/validation.util';
 import { UiService } from '../../core/services/ui.service';
 import { NotificationStateService } from '../../core/services/notification-state.service';
 import { TablePaginationComponent, paginateSlice } from '../../shared/table-pagination.component';
@@ -97,7 +100,7 @@ interface Approval {
                           <span style="font-weight: 600">{{ r.n }}</span>
                         </div>
                       </td>
-                      <td style="font-size: 13px">{{ r.date }}</td>
+                      <td style="font-size: 13px">{{ showDate(r.date) }}</td>
                       <td style="font-size: 13px; font-weight: 600">{{ r.inTime }}</td>
                       <td style="font-size: 13px; font-weight: 600">{{ r.outTime }}</td>
                       <td style="font-size: 13px; color: var(--muted)">{{ r.reason }}</td>
@@ -386,6 +389,9 @@ export class ApprovalsComponent implements OnInit {
   protected readonly paginatedRegData = computed(() => paginateSlice(this.regData(), this.regPage()));
   protected readonly paginatedCurrentRows = computed(() => paginateSlice(this.currentRows(), this.page()));
 
+  protected readonly showDate = formatDisplayDate;
+  private readonly confirmDialog = inject(ConfirmDialogService);
+
   protected readonly leaveData = computed(() => this.allData().filter((r) => r.type === 'leave'));
 
   protected readonly overtimeData = computed(() => this.allData().filter((r) => r.type === 'overtime'));
@@ -435,7 +441,7 @@ export class ApprovalsComponent implements OnInit {
           })),
         ),
       error: () => {
-        /* API offline — keep the demo approvals. */
+        this.toast.show('Could not load the approval requests.', 'danger');
       },
     });
   }
@@ -451,7 +457,7 @@ export class ApprovalsComponent implements OnInit {
               n: r.employeeName,
               t: 'Regularization',
               type: 'reg' as const,
-              d: [r.date, r.inTime && r.outTime ? `${r.inTime} – ${r.outTime}` : '', r.reason]
+              d: [formatDisplayDate(r.date), r.inTime && r.outTime ? `${r.inTime} – ${r.outTime}` : '', r.reason]
                 .filter((part) => !!part)
                 .join(' · '),
               sub: r.submittedLabel,
@@ -463,7 +469,7 @@ export class ApprovalsComponent implements OnInit {
             })),
         ),
       error: () => {
-        /* API offline — keep the demo regularizations. */
+        this.toast.show('Could not load the attendance corrections.', 'danger');
       },
     });
   }
@@ -645,25 +651,46 @@ export class ApprovalsComponent implements OnInit {
     if (r) this.decide(r, approved);
   }
 
-  protected approveAll(): void {
-    const regCalls = this.canReg()
-      ? this.regData()
-          .filter((r) => !!r.apiId)
-          .map((r) => this.api.approveRegularization(r.apiId!))
-      : [];
+  protected async approveAll(): Promise<void> {
+    const corrections = this.canReg() ? this.regData().filter((r) => !!r.apiId) : [];
+    const total = this.allData().filter((r) => r.type !== 'reg').length + corrections.length;
+    if (total === 0) {
+      this.toast.show('There is nothing waiting for approval.', 'info');
+      return;
+    }
 
-    forkJoin([this.api.approveAllApprovals(), ...regCalls]).subscribe({
-      next: () => {
-        this.allData.set([]);
-        this.regData.set([]);
-        this.notifState.refresh();
-        this.toast.show('All approved!');
+    const ok = await this.confirmDialog.confirm({
+      title: 'Approve everything?',
+      message: `This approves all ${total} pending request(s): leave, overtime and attendance corrections. Leave balances and attendance change straight away.`,
+      confirmText: `Approve ${total}`,
+      tone: 'warning',
+    });
+    if (!ok) return;
+
+    // One failure must not hide what was approved, so each correction reports for itself.
+    forkJoin([
+      this.api.approveAllApprovals().pipe(map((r) => r.approved)),
+      ...corrections.map((r) => this.api.approveRegularization(r.apiId!).pipe(map(() => 1), catchError(() => of(0)))),
+    ]).subscribe({
+      next: (counts) => {
+        const approved = counts.reduce((sum, n) => sum + n, 0);
+        const left = Math.max(0, total - approved);
+        this.toast.show(
+          left > 0 ? `${approved} approved. ${left} could not be approved and are still pending.` : `${approved} request(s) approved.`,
+          left > 0 ? 'warning' : 'success',
+        );
+        this.refreshAll();
       },
       error: (error) => {
-        this.toast.show(error?.error?.title ?? 'Could not approve all requests.', 'danger');
-        this.loadApprovals();
-        this.loadRegularizations();
+        this.toast.show(extractApiError(error, 'Could not approve all requests.'), 'danger');
+        this.refreshAll();
       },
     });
+  }
+
+  private refreshAll(): void {
+    this.notifState.refresh();
+    this.loadApprovals();
+    this.loadRegularizations();
   }
 }

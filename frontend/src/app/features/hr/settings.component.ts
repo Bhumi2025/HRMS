@@ -13,6 +13,7 @@ import {
 } from '../../core/api/api.models';
 import { IconDirective } from '../../core/icons/icon.directive';
 import { ToastService } from '../../core/services/toast.service';
+import { ConfirmDialogService } from '../../core/services/confirm-dialog.service';
 import { KeyGroupCacheService } from '../../core/services/key-group-cache.service';
 import { UiService } from '../../core/services/ui.service';
 import { SessionService } from '../../core/services/session.service';
@@ -52,13 +53,13 @@ export interface FlatNavigationItem {
     <div class="settings-page">
       <!-- Settings Top Tabs Navigation -->
       <div class="card p-0 settings-tabs-card" style="margin-bottom: 14px; border-radius: 10px; overflow: hidden; flex-shrink: 0;">
-        <div style="display: flex; gap: 4px; border-bottom: 1px solid var(--border); background: var(--surface); padding: 4px 12px 0 12px;">
+        <div style="display: flex; gap: 4px; border-bottom: 1px solid var(--border); background: var(--surface); padding: 4px 12px 0 12px; overflow-x: auto;">
           @for (t of tabs(); track t.id) {
             <button
               class="settings-tab-btn"
               [class.active]="activeTab() === t.id"
               (click)="selectTab(t.id)"
-              style="padding: 12px 20px; font-weight: 700; font-size: 13px; border: none; background: transparent; cursor: pointer; border-bottom: 2.5px solid transparent; transition: all .15s;"
+              style="padding: 12px 20px; font-weight: 700; font-size: 13px; border: none; background: transparent; cursor: pointer; border-bottom: 2.5px solid transparent; transition: all .15s; white-space: nowrap; flex-shrink: 0;"
               [style.border-bottom-color]="activeTab() === t.id ? 'var(--p)' : 'transparent'"
               [style.color]="activeTab() === t.id ? 'var(--p)' : 'var(--muted)'"
             >
@@ -458,7 +459,88 @@ export interface FlatNavigationItem {
               </tbody>
             </table>
           </div>
-          <app-table-pagination [total]="filteredNavigations().length" [page]="navPage()" (pageChange)="navPage.set($event)" />
+          <app-table-pagination [total]="filteredNavigations().length" [page]="navPage()" [pageSize]="navPageSize" (pageChange)="navPage.set($event)" />
+        </div>
+      }
+
+      <!-- TAB 3: PERMISSIONS MATRIX -->
+      @if (activeTab() === 'permissions') {
+        <div class="card p-0 settings-widget">
+          <div class="card-header" style="flex-shrink: 0; display: flex; justify-content: space-between; align-items: center; padding: 14px 18px; border-bottom: 1px solid var(--border); flex-wrap: wrap; gap: 10px;">
+            <div>
+              <h5 class="mb-0" style="font-weight: 700; font-size: 15px;">Role Permissions</h5>
+              <div style="font-size: 12px; color: var(--muted);">Configure module access (Full, View, Create, Edit, Delete) per role</div>
+            </div>
+            <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap;">
+              <select
+                class="form-control"
+                style="width: auto; min-width: 190px;"
+                [ngModel]="selectedPermRoleId()"
+                (ngModelChange)="onPermissionRoleChange($event)"
+              >
+                @for (r of roles(); track r.id) {
+                  <option [value]="r.id">{{ r.name }} ({{ r.code }})</option>
+                }
+              </select>
+              <button
+                type="button"
+                class="btn btn-primary btn-sm"
+                [disabled]="savingPerms() || !selectedPermRoleId()"
+                (click)="savePermissions()"
+              >
+                {{ savingPerms() ? 'Saving…' : 'Save Permissions' }}
+              </button>
+            </div>
+          </div>
+
+          <div class="table-wrap widget-table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Module</th>
+                  <th>Route</th>
+                  <th style="text-align: center; width: 100px;">Full Access</th>
+                  <th style="text-align: center; width: 85px;">View</th>
+                  <th style="text-align: center; width: 85px;">Create</th>
+                  <th style="text-align: center; width: 85px;">Edit</th>
+                  <th style="text-align: center; width: 85px;">Delete</th>
+                </tr>
+              </thead>
+              <tbody>
+                @if (loadingPerms()) {
+                  <tr>
+                    <td colspan="7" style="text-align: center; padding: 24px; color: var(--muted);">Loading permissions…</td>
+                  </tr>
+                } @else {
+                  @for (row of permissionRows(); track row.navigationItemId) {
+                    <tr>
+                      <td style="font-weight: 700;">{{ row.navigationTitle }}</td>
+                      <td style="font-size: 12px; font-family: monospace; color: var(--muted);">{{ row.navigationRoute }}</td>
+                      <td style="text-align: center;">
+                        <input type="checkbox" [checked]="row.isFull" (change)="togglePermFull(row, $any($event.target).checked)" />
+                      </td>
+                      <td style="text-align: center;">
+                        <input type="checkbox" [checked]="row.isView" (change)="togglePermFlag(row, 'isView', $any($event.target).checked)" />
+                      </td>
+                      <td style="text-align: center;">
+                        <input type="checkbox" [checked]="row.isCreate" (change)="togglePermFlag(row, 'isCreate', $any($event.target).checked)" />
+                      </td>
+                      <td style="text-align: center;">
+                        <input type="checkbox" [checked]="row.isEdit" (change)="togglePermFlag(row, 'isEdit', $any($event.target).checked)" />
+                      </td>
+                      <td style="text-align: center;">
+                        <input type="checkbox" [checked]="row.isDelete" (change)="togglePermFlag(row, 'isDelete', $any($event.target).checked)" />
+                      </td>
+                    </tr>
+                  } @empty {
+                    <tr>
+                      <td colspan="7" style="text-align: center; padding: 24px; color: var(--muted);">Select a role to view module permissions.</td>
+                    </tr>
+                  }
+                }
+              </tbody>
+            </table>
+          </div>
         </div>
       }
 
@@ -815,13 +897,14 @@ export interface FlatNavigationItem {
 export class SettingsComponent implements OnInit {
   private readonly api = inject(ApiService);
   private readonly toast = inject(ToastService);
+  private readonly confirmDialog = inject(ConfirmDialogService);
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
   private readonly ui = inject(UiService);
   private readonly session = inject(SessionService);
   protected readonly currentRole = computed(() => this.session.activeRole());
 
-  protected readonly tabs = computed<{ id: 'keygroup' | 'navigation' | 'role'; label: string }[]>(() => {
+  protected readonly tabs = computed<{ id: 'keygroup' | 'navigation' | 'role' | 'permissions'; label: string }[]>(() => {
     const settingsChildren = this.flatNavigations().filter((n) => {
       const route = (n.route || '').toLowerCase();
       const code = (n.code || '').toUpperCase();
@@ -829,12 +912,15 @@ export class SettingsComponent implements OnInit {
         code === 'KEYG' ||
         code === 'NAVM' ||
         code === 'ROLE' ||
+        code === 'PERM' ||
         route.includes('#keygroup') ||
         route.includes('#navigation') ||
         route.includes('#role') ||
+        route.includes('#permissions') ||
         route.includes('tab=keygroup') ||
         route.includes('tab=navigation') ||
-        route.includes('tab=role')
+        route.includes('tab=role') ||
+        route.includes('tab=permissions')
       );
     }).sort((a, b) => a.orderIndex - b.orderIndex);
 
@@ -843,22 +929,24 @@ export class SettingsComponent implements OnInit {
         { id: 'keygroup', label: 'Key Group' },
         { id: 'navigation', label: 'Navigation' },
         { id: 'role', label: 'Role' },
+        { id: 'permissions', label: 'Permissions' },
       ];
     }
 
     const mapCodeOrRouteToTab = (
       n: FlatNavigationItem
-    ): { id: 'keygroup' | 'navigation' | 'role'; label: string } | null => {
+    ): { id: 'keygroup' | 'navigation' | 'role' | 'permissions'; label: string } | null => {
       const code = (n.code || '').toUpperCase();
       const route = (n.route || '').toLowerCase();
       const title = n.title;
       if (code === 'KEYG' || route.includes('keygroup')) return { id: 'keygroup', label: title || 'Key Group' };
       if (code === 'NAVM' || route.includes('navigation')) return { id: 'navigation', label: title || 'Navigation' };
       if (code === 'ROLE' || route.includes('role')) return { id: 'role', label: title || 'Role' };
+      if (code === 'PERM' || route.includes('permission')) return { id: 'permissions', label: title || 'Permissions' };
       return null;
     };
 
-    const result: { id: 'keygroup' | 'navigation' | 'role'; label: string }[] = [];
+    const result: { id: 'keygroup' | 'navigation' | 'role' | 'permissions'; label: string }[] = [];
     const seen = new Set<string>();
 
     for (const child of settingsChildren) {
@@ -869,10 +957,11 @@ export class SettingsComponent implements OnInit {
       }
     }
 
-    const allDefaults: { id: 'keygroup' | 'navigation' | 'role'; label: string }[] = [
+    const allDefaults: { id: 'keygroup' | 'navigation' | 'role' | 'permissions'; label: string }[] = [
       { id: 'keygroup', label: 'Key Group' },
       { id: 'navigation', label: 'Navigation' },
       { id: 'role', label: 'Role' },
+      { id: 'permissions', label: 'Permissions' },
     ];
     for (const def of allDefaults) {
       if (!seen.has(def.id)) {
@@ -883,7 +972,24 @@ export class SettingsComponent implements OnInit {
     return result;
   });
 
-  protected readonly activeTab = signal<'keygroup' | 'navigation' | 'role'>('keygroup');
+  protected readonly activeTab = signal<'keygroup' | 'navigation' | 'role' | 'permissions'>('keygroup');
+
+  // Role Permissions Matrix State
+  protected readonly selectedPermRoleId = signal<string>('');
+  protected readonly permissionRows = signal<
+    {
+      navigationItemId: string;
+      navigationTitle: string;
+      navigationRoute: string;
+      isFull: boolean;
+      isView: boolean;
+      isCreate: boolean;
+      isEdit: boolean;
+      isDelete: boolean;
+    }[]
+  >([]);
+  protected readonly loadingPerms = signal<boolean>(false);
+  protected readonly savingPerms = signal<boolean>(false);
 
   // Key Groups Backend State
   private readonly keyGroupCache = inject(KeyGroupCacheService);
@@ -999,8 +1105,9 @@ export class SettingsComponent implements OnInit {
   protected readonly keyGroupPage = signal(1);
   protected readonly navPage = signal(1);
   protected readonly rolePage = signal(1);
+  protected readonly navPageSize = 20;
   protected readonly paginatedKeyGroups = computed(() => paginateSlice(this.filteredKeyGroups(), this.keyGroupPage()));
-  protected readonly paginatedNavigations = computed(() => paginateSlice(this.filteredNavigations(), this.navPage()));
+  protected readonly paginatedNavigations = computed(() => paginateSlice(this.filteredNavigations(), this.navPage(), this.navPageSize));
   protected readonly paginatedRoles = computed(() => paginateSlice(this.filteredRoles(), this.rolePage()));
 
   protected readonly availableParents = computed(() => {
@@ -1032,11 +1139,12 @@ export class SettingsComponent implements OnInit {
     ...this.availableParents().map((p) => ({ v: p.id, l: `${p.title} (${p.code})` })),
   ]);
 
-  private normalizeTab(val?: string | null): 'keygroup' | 'navigation' | 'role' | null {
+  private normalizeTab(val?: string | null): 'keygroup' | 'navigation' | 'role' | 'permissions' | null {
     if (!val) return null;
     const lower = val.toLowerCase().replace(/[^a-z]/g, '');
     if (lower.startsWith('key')) return 'keygroup';
     if (lower.startsWith('nav')) return 'navigation';
+    if (lower.startsWith('perm')) return 'permissions';
     if (lower.startsWith('role')) return 'role';
     return null;
   }
@@ -1067,7 +1175,7 @@ export class SettingsComponent implements OnInit {
     }
   }
 
-  protected selectTab(tab: 'keygroup' | 'navigation' | 'role', updateUrl = true): void {
+  protected selectTab(tab: 'keygroup' | 'navigation' | 'role' | 'permissions', updateUrl = true): void {
     this.activeTab.set(tab);
     // Clear filter row and searches when switching tabs
     this.showFilterRow.set(false);
@@ -1087,6 +1195,8 @@ export class SettingsComponent implements OnInit {
       this.loadRoles();
     } else if (tab === 'navigation') {
       this.loadNavigations();
+    } else if (tab === 'permissions') {
+      this.initPermissionsTab();
     }
   }
 
@@ -1099,6 +1209,109 @@ export class SettingsComponent implements OnInit {
       this.navSearch.set('');
       this.roleSearch.set('');
     }
+  }
+
+  // ── Role Permissions Matrix ──
+  private initPermissionsTab(): void {
+    const existingRoles = this.roles();
+    if (existingRoles.length > 0) {
+      const roleId = this.selectedPermRoleId() || existingRoles[0].id;
+      this.selectedPermRoleId.set(roleId);
+      this.loadRolePermissions(roleId);
+      return;
+    }
+    this.api.roles().subscribe({
+      next: (list) => {
+        this.roles.set(list);
+        if (list.length > 0) {
+          const roleId = this.selectedPermRoleId() || list[0].id;
+          this.selectedPermRoleId.set(roleId);
+          this.loadRolePermissions(roleId);
+        }
+      },
+      error: (err) => this.toast.show(err?.error?.message || 'Failed to load roles', 'danger'),
+    });
+  }
+
+  protected onPermissionRoleChange(roleId: string): void {
+    this.selectedPermRoleId.set(roleId);
+    if (roleId) {
+      this.loadRolePermissions(roleId);
+    }
+  }
+
+  private loadRolePermissions(roleId: string): void {
+    this.loadingPerms.set(true);
+    this.api.rolePermissions(roleId).subscribe({
+      next: (rows) => {
+        this.permissionRows.set(
+          (rows || []).map((r) => ({
+            navigationItemId: r.navigationItemId,
+            navigationTitle: r.navigationTitle,
+            navigationRoute: r.navigationRoute,
+            isFull: r.isFull,
+            isView: r.isView,
+            isCreate: r.isCreate,
+            isEdit: r.isEdit,
+            isDelete: r.isDelete,
+          }))
+        );
+        this.loadingPerms.set(false);
+      },
+      error: (err) => {
+        this.loadingPerms.set(false);
+        this.toast.show(err?.error?.message || 'Failed to load role permissions', 'danger');
+      },
+    });
+  }
+
+  protected togglePermFull(
+    row: { isFull: boolean; isView: boolean; isCreate: boolean; isEdit: boolean; isDelete: boolean },
+    checked: boolean
+  ): void {
+    row.isFull = checked;
+    row.isView = checked;
+    row.isCreate = checked;
+    row.isEdit = checked;
+    row.isDelete = checked;
+  }
+
+  protected togglePermFlag(
+    row: { isFull: boolean; isView: boolean; isCreate: boolean; isEdit: boolean; isDelete: boolean },
+    field: 'isView' | 'isCreate' | 'isEdit' | 'isDelete',
+    checked: boolean
+  ): void {
+    row[field] = checked;
+    row.isFull = row.isView && row.isCreate && row.isEdit && row.isDelete;
+  }
+
+  protected savePermissions(): void {
+    const roleId = this.selectedPermRoleId();
+    if (!roleId) return;
+    this.savingPerms.set(true);
+    this.api
+      .saveRolePermissions({
+        roleId,
+        permissions: this.permissionRows().map((r) => ({
+          navigationItemId: r.navigationItemId,
+          isFull: r.isFull,
+          isView: r.isView,
+          isCreate: r.isCreate,
+          isEdit: r.isEdit,
+          isDelete: r.isDelete,
+        })),
+      })
+      .subscribe({
+        next: () => {
+          this.savingPerms.set(false);
+          this.toast.show('Role permissions saved successfully.', 'success');
+          this.ui.triggerNavigationRefresh();
+        },
+        error: (err) => {
+          this.savingPerms.set(false);
+          this.toast.show(err?.error?.message || 'Failed to save role permissions', 'danger');
+        },
+      });
   }
 
   // ── Roles Backend Integration ──
@@ -1185,7 +1398,7 @@ export class SettingsComponent implements OnInit {
     }
   }
 
-  protected deleteRole(role: RoleItem): void {
+  protected async deleteRole(role: RoleItem): Promise<void> {
     if (!this.isSuperOrCompanyAdmin() && this.isRestrictedAdminRole(role)) {
       this.toast.show('HR Managers do not have permission to delete Company Admin or Super Admin roles', 'danger');
       return;
@@ -1198,7 +1411,13 @@ export class SettingsComponent implements OnInit {
       this.toast.show(`Cannot delete role '${role.name}' because ${role.userCount} user(s) are assigned to it`, 'danger');
       return;
     }
-    if (!confirm(`Are you sure you want to delete role '${role.name}'?`)) {
+    const ok = await this.confirmDialog.confirm({
+      title: 'Delete Role',
+      message: `Are you sure you want to delete role '${role.name}'?`,
+      confirmText: 'Delete',
+      tone: 'danger',
+    });
+    if (!ok) {
       return;
     }
 
@@ -1406,12 +1625,18 @@ export class SettingsComponent implements OnInit {
     }
   }
 
-  protected deleteNav(id: string, code: string): void {
+  protected async deleteNav(id: string, code: string): Promise<void> {
     if (code === 'SETT') {
       this.toast.show('Settings navigation item is protected and cannot be deleted', 'danger');
       return;
     }
-    if (!confirm('Are you sure you want to delete this navigation item and its sub-items?')) {
+    const ok = await this.confirmDialog.confirm({
+      title: 'Delete Navigation Item',
+      message: 'Are you sure you want to delete this navigation item and its sub-items?',
+      confirmText: 'Delete',
+      tone: 'danger',
+    });
+    if (!ok) {
       return;
     }
 
@@ -1556,12 +1781,18 @@ export class SettingsComponent implements OnInit {
     });
   }
 
-  protected deleteKeyGroup(kg: KeyGroup): void {
+  protected async deleteKeyGroup(kg: KeyGroup): Promise<void> {
     if (kg.isEnumLocked) {
       this.toast.show(`Key group '${kg.name}' is mapped to system enums and cannot be deleted.`, 'warning');
       return;
     }
-    if (!confirm(`Are you sure you want to delete key group '${kg.name}'?`)) {
+    const ok = await this.confirmDialog.confirm({
+      title: 'Delete Key Group',
+      message: `Are you sure you want to delete key group '${kg.name}'?`,
+      confirmText: 'Delete',
+      tone: 'danger',
+    });
+    if (!ok) {
       return;
     }
 

@@ -42,11 +42,13 @@ public sealed class LoanService : ILoanService
     public async Task<IReadOnlyList<LoanDto>> ListAsync(LoanStatus? status, CancellationToken ct = default)
     {
         var loans = await _uow.Loans.ListWithEmployeeAsync(status, ct);
-        return loans.Select(ToDto).ToList();
+        var scope = _currentUser.SelfServiceScope();
+        return loans.Where(l => scope is null || l.EmployeeId == scope).Select(ToDto).ToList();
     }
 
     public async Task<IReadOnlyList<LoanDto>> ListForEmployeeAsync(Guid employeeId, CancellationToken ct = default)
     {
+        _currentUser.EnsureCanAccessEmployee(employeeId);
         var loans = await _uow.Loans.ListForEmployeeAsync(employeeId, ct);
         return loans.Select(ToDto).ToList();
     }
@@ -111,8 +113,13 @@ public sealed class LoanService : ILoanService
 
     private async Task<Guid> ResolveEmployeeIdAsync(Guid? explicitId, CancellationToken ct)
     {
-        if (explicitId is { } id && id != Guid.Empty) return id;
+        if (explicitId is { } id && id != Guid.Empty)
+        {
+            _currentUser.EnsureCanAccessEmployee(id);
+            return id;
+        }
         if (_currentUser.EmployeeId is { } own) return own;
+        _currentUser.EnsureCanAccessEmployee(Guid.Empty);
 
         var first = await _uow.Employees.FirstOrDefaultAsync(
             _uow.Employees.Query().OrderBy(e => e.EmployeeCode).Select(e => (Guid?)e.Id),

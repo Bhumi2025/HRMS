@@ -183,12 +183,11 @@
     <div class="payslip-attendance-box">
       <div class="ps-payable-pill">
         <span class="ps-payable-label">Total Payable Days:</span>
-        <span class="ps-payable-val">{{ selectedPayslip()?.workingDays ?? 21 }}</span>
+        <span class="ps-payable-val">{{ (selectedPayslip()?.workingDays ?? 0) - (selectedPayslip()?.unpaidDays ?? 0) }}</span>
       </div>
       <div class="ps-days-breakdown">
-        <span class="day-chip">Worked Day: <b>{{ selectedPayslip()?.workedDays ?? (selectedPayslip()?.workingDays ?? 21) }}</b></span>
-        <span class="day-chip">Weekly Off: <b>{{ selectedPayslip()?.weeklyOffDays ?? 8 }}</b></span>
-        <span class="day-chip">Holiday: <b>0</b></span>
+        <span class="day-chip">Working Days: <b>{{ selectedPayslip()?.workingDays ?? 0 }}</b></span>
+        <span class="day-chip">Weekly Off: <b>{{ selectedPayslip()?.weeklyOffDays ?? 0 }}</b></span>
         <span class="day-chip unpaid">Unpaid (LOP): <b>{{ selectedPayslip()?.unpaidDays ?? 0 }}</b></span>
         <span class="day-chip">Paid Leaves: <b>{{ selectedPayslip()?.paidLeaveDays ?? 0 }}</b></span>
       </div>
@@ -206,19 +205,13 @@
           @for (line of earnings(); track line[0]) {
             <div class="fin-row">
               <span class="fin-desc">{{ line[0] }}</span>
-              <span class="fin-val font-bold">{{ currencyService.currencySymbol() }}{{ line[1].toLocaleString() }}.00</span>
-            </div>
-          }
-          @if (earnings().length === 0) {
-            <div class="fin-row">
-              <span class="fin-desc">Basic Salary</span>
-              <span class="fin-val font-bold">{{ currencyService.currencySymbol() }}{{ (selectedPayslip()?.basicSalary ?? 4903).toLocaleString() }}.00</span>
+              <span class="fin-val font-bold">{{ currencyService.formatWithDecimals(line[1]) }}</span>
             </div>
           }
         </div>
         <div class="fin-footer earnings-footer">
           <span>Total Gross Earnings</span>
-          <span class="fin-total earnings-total">{{ currencyService.currencySymbol() }}{{ totalEarnings().toLocaleString() }}.00</span>
+          <span class="fin-total earnings-total">{{ currencyService.formatWithDecimals(totalEarnings()) }}</span>
         </div>
       </div>
 
@@ -232,19 +225,16 @@
           @for (line of deductions(); track line[0]) {
             <div class="fin-row">
               <span class="fin-desc">{{ line[0] }}</span>
-              <span class="fin-val deduction-val">{{ currencyService.currencySymbol() }}{{ line[1].toLocaleString() }}.00</span>
+              <span class="fin-val deduction-val">{{ currencyService.formatWithDecimals(line[1]) }}</span>
             </div>
           }
           @if (deductions().length === 0) {
-            <div class="fin-row">
-              <span class="fin-desc">Unpaid Leave (LOP) Deduction</span>
-              <span class="fin-val deduction-val">{{ currencyService.currencySymbol() }}{{ (selectedPayslip()?.deductions ?? 0).toLocaleString() }}.00</span>
-            </div>
+            <div class="fin-row"><span class="fin-desc">No deductions applied</span></div>
           }
         </div>
         <div class="fin-footer deductions-footer">
           <span>Total Deductions</span>
-          <span class="fin-total deductions-total">{{ currencyService.currencySymbol() }}{{ totalDeductions().toLocaleString() }}.00</span>
+          <span class="fin-total deductions-total">{{ currencyService.formatWithDecimals(totalDeductions()) }}</span>
         </div>
       </div>
     </div>
@@ -253,7 +243,7 @@
     <div class="payslip-net-banner">
       <div class="net-banner-top">
         <div class="net-title">
-          Total Net Payable: <span class="net-highlight">{{ currencyService.currencySymbol() }}{{ netPay().toLocaleString() }}.00</span>
+          Total Net Payable: <span class="net-highlight">{{ currencyService.formatWithDecimals(netPay()) }}</span>
         </div>
         <div class="net-calc-note">
           Total Net Payable = Gross Earnings - Total Deductions

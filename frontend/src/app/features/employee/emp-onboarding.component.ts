@@ -2,7 +2,6 @@ import { CommonModule } from '@angular/common';
 import { Component, ElementRef, OnDestroy, ViewChild, computed, inject, signal } from '@angular/core';
 import { Router } from '@angular/router';
 import { ApiService } from '../../core/api/api.service';
-import { EnrolledFace } from '../../core/api/api.models';
 import { IconDirective } from '../../core/icons/icon.directive';
 import { FaceRecognitionService } from '../../core/services/face-recognition.service';
 import { ToastService } from '../../core/services/toast.service';
@@ -77,7 +76,7 @@ import { KeyGroupSelectComponent } from '../../shared/key-select.component';
                 </div>
                 <div>
                   <label class="form-label">Phone Number<span class="req">*</span></label>
-                  <input class="form-control" type="tel" placeholder="+971 50 123 4567" [class.invalid]="isInvalid('phone')" [value]="personal().phone" (input)="patchP('phone', $any($event.target).value)" />
+                  <input class="form-control" type="tel" placeholder="+91 98765 43210" [class.invalid]="isInvalid('phone')" [value]="personal().phone" (input)="patchP('phone', $any($event.target).value)" />
                 </div>
                 <div>
                   <label class="form-label">Date of Birth</label>
@@ -97,19 +96,19 @@ import { KeyGroupSelectComponent } from '../../shared/key-select.component';
                 </div>
                 <div>
                   <label class="form-label">City</label>
-                  <input class="form-control" placeholder="Dubai" [value]="personal().city" (input)="patchP('city', $any($event.target).value)" />
+                  <input class="form-control" placeholder="City" [value]="personal().city" (input)="patchP('city', $any($event.target).value)" />
                 </div>
                 <div>
                   <label class="form-label">State</label>
-                  <input class="form-control" placeholder="Dubai" [value]="personal().state" (input)="patchP('state', $any($event.target).value)" />
+                  <input class="form-control" placeholder="State" [value]="personal().state" (input)="patchP('state', $any($event.target).value)" />
                 </div>
                 <div>
                   <label class="form-label">Country</label>
-                  <input class="form-control" placeholder="UAE" [value]="personal().country" (input)="patchP('country', $any($event.target).value)" />
+                  <input class="form-control" placeholder="Country" [value]="personal().country" (input)="patchP('country', $any($event.target).value)" />
                 </div>
                 <div style="grid-column: 1/-1">
                   <label class="form-label">Address</label>
-                  <input class="form-control" placeholder="Apt 4B, Marina Tower, Dubai" [value]="personal().address" (input)="patchP('address', $any($event.target).value)" />
+                  <input class="form-control" placeholder="Flat, building, street" [value]="personal().address" (input)="patchP('address', $any($event.target).value)" />
                 </div>
               </div>
             }
@@ -135,7 +134,7 @@ import { KeyGroupSelectComponent } from '../../shared/key-select.component';
                 </div>
                 <div>
                   <label class="form-label">Branch</label>
-                  <input class="form-control" placeholder="Dubai Marina" [value]="bank().branch" (input)="patchB('branch', $any($event.target).value)" />
+                  <input class="form-control" placeholder="Branch name" [value]="bank().branch" (input)="patchB('branch', $any($event.target).value)" />
                 </div>
               </div>
             }
@@ -742,7 +741,7 @@ export class EmpOnboardingComponent implements OnDestroy {
     ['Name', [this.personal().firstName, this.personal().lastName].filter(Boolean).join(' ') || '—'],
     ['Email', this.personal().email || '—'],
     ['Phone', this.personal().phone || '—'],
-    ['Join Date', new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'long', year: 'numeric' })],
+    ['Join Date', new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })],
   ];
 
   protected isInvalid(field: string): boolean {
@@ -948,23 +947,6 @@ export class EmpOnboardingComponent implements OnDestroy {
               if (this.empFaceDescriptor()) {
                 const descriptorStr = JSON.stringify(this.empFaceDescriptor());
                 const photo = this.empFacePhoto() || '';
-                const fullName = `${personal.firstName} ${personal.lastName}`.trim();
-
-                const record: EnrolledFace = {
-                  employeeId: employee.id,
-                  employeeCode: employee.employeeCode,
-                  fullName,
-                  department: employee.department || 'General',
-                  avatarUrl: photo,
-                  faceDescriptor: descriptorStr,
-                };
-
-                try {
-                  localStorage.setItem('hrms_face_' + employee.id, JSON.stringify(record));
-                  localStorage.setItem('hrms_face_' + employee.employeeCode.toLowerCase(), JSON.stringify(record));
-                  localStorage.setItem('hrms_face_' + fullName.toLowerCase(), JSON.stringify(record));
-                  localStorage.setItem('hrms_face_' + personal.email.toLowerCase(), JSON.stringify(record));
-                } catch {}
 
                 this.api.enrollFace(employee.id, {
                   faceDescriptor: descriptorStr,

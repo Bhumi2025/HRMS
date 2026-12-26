@@ -105,7 +105,7 @@ public sealed class DashboardService : IDashboardService
             throw new ForbiddenException("Your account has been deactivated. Please contact HR.");
         }
 
-        var today = DateOnly.FromDateTime(DateTime.UtcNow);
+        var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, await GetCompanyTimeZoneAsync(ct)));
 
         // Only the columns this screen needs — the previous call eager-loaded six
         // navigation properties (one query each with split queries) and joined the
@@ -123,7 +123,8 @@ public sealed class DashboardService : IDashboardService
         var summary = new AttendanceSummaryDto(
             monthRecords.Count(r => r.Date >= monthStart && (r.Status is AttendanceStatus.Present or AttendanceStatus.Late
                 or AttendanceStatus.Remote or AttendanceStatus.LeftEarly or AttendanceStatus.HalfDay)),
-            monthRecords.Count(r => r.Date >= monthStart && r.Status == AttendanceStatus.Absent),
+            monthRecords.Count(r => r.Date >= monthStart && r.Status == AttendanceStatus.Absent)
+                + await CountUnrecordedAbsencesAsync(employee, monthStart, today, monthRecords.Select(r => r.Date).ToHashSet(), ct),
             monthRecords.Count(r => r.Date >= monthStart && r.Status == AttendanceStatus.Late),
             monthRecords.Count(r => r.Date >= monthStart && r.Status == AttendanceStatus.OnLeave));
 
@@ -246,6 +247,36 @@ public sealed class DashboardService : IDashboardService
             activity.Take(6).ToList(),
             trend,
             workingHours);
+    }
+
+    /// <summary>
+    /// Working days so far this month with no attendance at all. The Attendance page shows these as
+    /// absent, so the dashboard has to count them too.
+    /// </summary>
+    private async Task<int> CountUnrecordedAbsencesAsync(
+        Employee employee, DateOnly monthStart, DateOnly today, HashSet<DateOnly> recordedDates, CancellationToken ct)
+    {
+        var details = await _uow.Employees.GetWithDetailsAsync(employee.Id, ct) ?? employee;
+        var settings = await _uow.CompanySettings.FirstOrDefaultAsync(
+            _uow.CompanySettings.Query().OrderBy(c => c.CreatedAtUtc), ct);
+        var holidays = await _uow.Holidays.ToListAsync(
+            _uow.Holidays.Query().Where(h => h.Date <= today && (h.EndDate ?? h.Date) >= monthStart), ct);
+        var holidayDates = OrganizationService.ExpandHolidayDates(
+            holidays.Where(h => OrganizationService.HolidayAppliesToEmployee(h, details)), monthStart, today);
+        var leaves = await _uow.LeaveRequests.ToListAsync(
+            _uow.LeaveRequests.Query().Where(l =>
+                l.EmployeeId == employee.Id && l.Status == LeaveStatus.Approved && l.FromDate <= today && l.ToDate >= monthStart),
+            ct);
+
+        var count = 0;
+        for (var date = employee.JoinDate > monthStart ? employee.JoinDate : monthStart; date < today; date = date.AddDays(1))
+        {
+            if (recordedDates.Contains(date) || holidayDates.Contains(date)) continue;
+            if (AttendanceService.IsEmployeeWeekOff(details, date, settings?.WorkingDaysPerWeek ?? 5.0m)) continue;
+            if (leaves.Any(l => l.FromDate <= date && l.ToDate >= date)) continue;
+            count++;
+        }
+        return count;
     }
 
     public async Task<IReadOnlyList<DepartmentHeadcountDto>> GetDepartmentHeadcountAsync(CancellationToken ct = default)
@@ -383,6 +414,11 @@ public sealed class DashboardService : IDashboardService
                 .OrderBy(p => p.PunchTime),
             ct);
 
+        var trendShift = employeeId is { } trendEmployeeId
+            ? await _uow.Employees.FirstOrDefaultAsync(
+                _uow.Employees.Query().Where(e => e.Id == trendEmployeeId).Select(e => e.Shift), ct)
+            : null;
+
         for (var day = 1; day <= maxDay; day++)
         {
             var date = new DateOnly(targetYear, targetMonth, day);
@@ -503,7 +539,7 @@ public sealed class DashboardService : IDashboardService
                     if (firstIn != null)
                     {
                         var firstInLocal = TimeZoneInfo.ConvertTimeFromUtc(firstIn.PunchTime, tz);
-                        if (firstInLocal.TimeOfDay > new TimeSpan(9, 30, 0))
+                        if (AttendanceService.IsLateArrival(trendShift, TimeOnly.FromDateTime(firstInLocal)))
                         {
                             curLate = 1;
                         }
@@ -724,7 +760,7 @@ public sealed class DashboardService : IDashboardService
                 l.Id,
                 l.Employee != null ? $"{l.Employee.FirstName} {l.Employee.LastName}".Trim() : "—",
                 l.LeaveType?.Name ?? "Leave Request",
-                $"{l.Days} day(s) · {l.FromDate:dd/MM} - {l.ToDate:dd/MM}",
+                $"{l.Days:0.#} day(s) · {l.FromDate:dd/MM} - {l.ToDate:dd/MM}",
                 "Medium"))));
 
         list.AddRange(pendingRegs.Select(r => (
@@ -779,12 +815,19 @@ public sealed class DashboardService : IDashboardService
                 .Where(a => a.Date == today)
                 .Select(a => new { a.EmployeeId, a.CheckIn, a.Status, a.WorkHours }),
             ct);
-        var recordByEmp = todayRecords.ToDictionary(r => r.EmployeeId);
+        var recordByEmp = todayRecords.GroupBy(r => r.EmployeeId).ToDictionary(g => g.Key, g => g.First());
 
         var todayLeaves = await _uow.LeaveRequests.ToListAsync(
             _uow.LeaveRequests.Query().Where(l => l.Status == LeaveStatus.Approved && l.FromDate <= today && l.ToDate >= today),
             ct);
-        var leaveByEmp = todayLeaves.ToDictionary(l => l.EmployeeId);
+        var leaveByEmp = todayLeaves.GroupBy(l => l.EmployeeId).ToDictionary(g => g.Key, g => g.First());
+
+        // Same rules as the Attendance page: each person's own shift, holidays and weekly off.
+        var shiftsById = (await _uow.Shifts.ListAsync(ct)).ToDictionary(s => s.Id);
+        var todayHolidays = await _uow.Holidays.ToListAsync(
+            _uow.Holidays.Query().Where(h => h.Date <= today && (h.EndDate ?? h.Date) >= today), ct);
+        var workingDaysPerWeek = (await _uow.CompanySettings.FirstOrDefaultAsync(
+            _uow.CompanySettings.Query().OrderBy(c => c.CreatedAtUtc), ct))?.WorkingDaysPerWeek ?? 5.0m;
 
         var allPunchesToday = await _uow.Punches.ToListAsync(
             _uow.Punches.Query()
@@ -803,6 +846,7 @@ public sealed class DashboardService : IDashboardService
             var name = $"{emp.FirstName} {emp.LastName}".Trim();
             var dept = emp.Department?.Name ?? "General";
             var desig = emp.Designation?.Name ?? emp.JobTitle;
+            emp.Shift ??= emp.ShiftId is { } shiftId ? shiftsById.GetValueOrDefault(shiftId) : null;
 
             recordByEmp.TryGetValue(emp.Id, out var rec);
             punchesByEmp.TryGetValue(emp.Id, out var empPunches);
@@ -826,20 +870,17 @@ public sealed class DashboardService : IDashboardService
                     }
                 }
 
-                var person = new AttendancePersonDto(emp.Id, name, emp.EmployeeCode, dept, desig, timeStr ?? "10:00 AM", null);
+                var person = new AttendancePersonDto(emp.Id, name, emp.EmployeeCode, dept, desig, timeStr, null);
                 presentList.Add(person);
 
                 var isLate = (rec != null && rec.Status == AttendanceStatus.Late);
-                if (!isLate && empPunches != null)
+                if (rec == null && empPunches != null)
                 {
                     var firstIn = empPunches.FirstOrDefault(p => p.PunchType == PunchType.ClockIn);
                     if (firstIn != null)
                     {
                         var localIn = TimeZoneInfo.ConvertTimeFromUtc(firstIn.PunchTime, tz);
-                        if (localIn.TimeOfDay > new TimeSpan(9, 15, 0))
-                        {
-                            isLate = true;
-                        }
+                        isLate = AttendanceService.IsLateArrival(emp.Shift, TimeOnly.FromDateTime(localIn));
                     }
                 }
                 if (isLate)
@@ -851,14 +892,16 @@ public sealed class DashboardService : IDashboardService
             {
                 onLeaveList.Add(new AttendancePersonDto(emp.Id, name, emp.EmployeeCode, dept, desig, null, leave.Reason));
             }
-            else
+            else if (emp.JoinDate <= today
+                     && !todayHolidays.Any(h => OrganizationService.HolidayAppliesToEmployee(h, emp))
+                     && !AttendanceService.IsEmployeeWeekOff(emp, today, workingDaysPerWeek))
             {
                 absentList.Add(new AttendancePersonDto(emp.Id, name, emp.EmployeeCode, dept, desig, null, null));
             }
         }
 
         var todayOverview = new TodayAttendanceOverviewDto(
-            employees.Count,
+            employees.Count(e => (e.Status == EmploymentStatus.Active || e.Status == EmploymentStatus.OnLeave) && e.JoinDate <= today),
             presentList.Count,
             absentList.Count,
             onLeaveList.Count,

@@ -33,5 +33,8 @@ public interface IAccountActivationService
 
     Task<SetPasswordInfoResponse> ValidateSetPasswordAsync(string token, CancellationToken ct = default);
 
+    /// <summary>Emails a reset link when the account exists. Never reveals whether it does.</summary>
+    Task SendPasswordResetAsync(ForgotPasswordRequest request, CancellationToken ct = default);
+
     Task<LoginResponse> SetPasswordAsync(SetPasswordRequest request, CancellationToken ct = default);
 }

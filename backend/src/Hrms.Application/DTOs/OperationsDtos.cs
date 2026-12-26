@@ -21,7 +21,10 @@ public sealed record CompanySettingsDto(
     string? TimeZone,
     string? TaxNumberLabel,
     string? RegistrationNumberLabel,
-    decimal WorkingDaysPerWeek = 5.0m);
+    decimal WorkingDaysPerWeek = 5.0m,
+    double? OfficeLatitude = null,
+    double? OfficeLongitude = null,
+    int? OfficeRadiusMeters = null);
 
 public sealed record SaveCompanySettingsRequest(
     [Required, MaxLength(160)] string CompanyName,
@@ -40,7 +43,11 @@ public sealed record SaveCompanySettingsRequest(
     string? LogoUrl = null,
     string? TaxNumberLabel = null,
     string? RegistrationNumberLabel = null,
-    [Range(1.0, 7.0)] decimal? WorkingDaysPerWeek = 5.0m);
+    [Range(1.0, 7.0)] decimal? WorkingDaysPerWeek = 5.0m,
+    [Range(-90.0, 90.0)] double? OfficeLatitude = null,
+    [Range(-180.0, 180.0)] double? OfficeLongitude = null,
+    [Range(20, 5000)] int? OfficeRadiusMeters = null,
+    bool UpdateOfficeLocation = false);
 
 public sealed record CompanyLogoResponse(string LogoUrl);
 
@@ -146,12 +153,12 @@ public sealed record AttendanceReportRowDto(
 
 public sealed record LeaveReportRowDto(
     string Employee,
-    int AnnualUsed,
-    int SickUsed,
-    int EmergencyUsed,
-    int UnpaidUsed,
-    int Balance,
-    int OtherUsed = 0,
+    decimal AnnualUsed,
+    decimal SickUsed,
+    decimal EmergencyUsed,
+    decimal UnpaidUsed,
+    decimal Balance,
+    decimal OtherUsed = 0,
     int TotalAllocated = 0,
     int Adjustments = 0,
     string? Department = null);

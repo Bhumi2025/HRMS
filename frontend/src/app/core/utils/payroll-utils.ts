@@ -1,3 +1,5 @@
+import { PayrollRunPreviewRow, Payslip } from '../api/api.models';
+
 export function amountInWords(amount: number, currency: string = 'Rupees'): string {
   if (isNaN(amount) || amount === 0) return 'Zero ' + currency + ' Only';
   const val = Math.round(amount);
@@ -37,4 +39,37 @@ export function amountInWords(amount: number, currency: string = 'Rupees'): stri
   if (remainder > 0) parts.push(convertThreeDigits(remainder));
 
   return (parts.join(' ') + ' ' + currency + ' Only').trim();
+}
+
+const cents = (value: number): number => Math.round((value + Number.EPSILON) * 100) / 100;
+
+/** Recalculates a row of the payroll run screen after an edit. Mirrors CalculatePay in PayrollService.cs. */
+export function recalculatePreviewRow(row: PayrollRunPreviewRow, deductUnrecordedDays: boolean): PayrollRunPreviewRow {
+  const share = row.monthDays > 0 ? row.employedDays / row.monthDays : 1;
+  const basic = cents(row.basicSalary * share);
+  const allowances = cents(row.allowances * share);
+  const lossOfPayDays = row.unpaidLeaveDays + row.absentDays + (deductUnrecordedDays ? row.noRecordDays : 0);
+  const unpaidDeduction = row.monthDays > 0 ? Math.min(basic, cents((lossOfPayDays * row.basicSalary) / row.monthDays)) : 0;
+  const base = basic - unpaidDeduction + (row.percentageBase.toLowerCase() === 'basic' ? 0 : allowances);
+  const fixedAmount = row.deductionType === 'Amount' && !(row.reductionPercent > 0);
+  const groupReductionAmount = fixedAmount ? row.deductionAmount : cents((base * row.reductionPercent) / 100);
+  const gross = cents(basic + allowances + row.bonus);
+  const totalDeductions = Math.min(gross, cents(unpaidDeduction + groupReductionAmount + row.extraDeductions));
+  return { ...row, lossOfPayDays, unpaidDeduction, groupReductionAmount, totalDeductions, netSalary: cents(gross - totalDeductions) };
+}
+
+type SlipAmounts = Pick<Payslip, 'basicSalary' | 'allowances' | 'deductions' | 'unpaidDays' | 'unpaidDeduction'>;
+
+export function payslipEarnings(slip: SlipAmounts): [string, number][] {
+  return [['Basic Salary', slip.basicSalary], ...(slip.allowances > 0 ? [['Allowances & Bonus', slip.allowances] as [string, number]] : [])];
+}
+
+/** Splits loss of pay from the rest. Payslips made before the split was stored show one line. */
+export function payslipDeductions(slip: SlipAmounts): [string, number][] {
+  const lossOfPay = slip.unpaidDeduction ?? 0;
+  const other = cents(slip.deductions - lossOfPay);
+  const lines: [string, number][] = [];
+  if (lossOfPay > 0) lines.push([`Loss of Pay (${slip.unpaidDays ?? 0} day${slip.unpaidDays === 1 ? '' : 's'})`, lossOfPay]);
+  if (other > 0) lines.push([lossOfPay > 0 ? 'Other Deductions' : 'Deductions', other]);
+  return lines;
 }

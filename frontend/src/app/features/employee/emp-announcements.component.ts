@@ -4,6 +4,7 @@ import { FormsModule } from '@angular/forms';
 import { ApiService } from '../../core/api/api.service';
 import { SessionService } from '../../core/services/session.service';
 import { ToastService } from '../../core/services/toast.service';
+import { ConfirmDialogService } from '../../core/services/confirm-dialog.service';
 import { SelectComponent, SelectOption } from '../../shared/select.component';
 
 interface Announcement {
@@ -193,7 +194,7 @@ interface Announcement {
                       >
                         ✎ Edit
                       </button>
-                      <button
+                      <button aria-label="Close"
                         type="button"
                         (click)="deleteItem(a)"
                         title="Delete announcement"
@@ -291,7 +292,7 @@ interface Announcement {
               <span class="badge" style="font-size: 11px; padding: 2px 8px; border-radius: 12px; background: rgba(16,185,129,0.12); color: #10b981; font-weight: 600;">✓ Read</span>
               <span style="font-size: 12px; color: var(--muted)">{{ item.time }}</span>
             </div>
-            <button class="btn btn-ghost btn-sm" type="button" (click)="closeReaderModal()" style="font-size: 18px; line-height: 1; padding: 4px 8px; border-radius: 6px">✕</button>
+            <button aria-label="Close" class="btn btn-ghost btn-sm" type="button" (click)="closeReaderModal()" style="font-size: 18px; line-height: 1; padding: 4px 8px; border-radius: 6px">✕</button>
           </div>
           <div class="modal-body">
             <h3 style="margin: 0 0 12px 0; font-size: 1.25rem; font-weight: 700; color: var(--text); line-height: 1.4">
@@ -314,7 +315,7 @@ interface Announcement {
         <div class="modal" (click)="$event.stopPropagation()">
           <div class="modal-header">
             <h3 style="margin: 0; font-size: 1.15rem; font-weight: 700; color: var(--text)">{{ editingId ? 'Edit Announcement' : 'Post Announcement' }}</h3>
-            <button class="btn btn-ghost btn-sm" type="button" (click)="closeCreateModal()" style="font-size: 18px; line-height: 1; padding: 4px 8px; border-radius: 6px">✕</button>
+            <button aria-label="Close" class="btn btn-ghost btn-sm" type="button" (click)="closeCreateModal()" style="font-size: 18px; line-height: 1; padding: 4px 8px; border-radius: 6px">✕</button>
           </div>
           <div class="modal-body">
             <div>
@@ -527,6 +528,7 @@ export class EmpAnnouncementsComponent implements OnInit {
   private readonly api = inject(ApiService);
   private readonly session = inject(SessionService);
   private readonly toast = inject(ToastService);
+  private readonly confirmDialog = inject(ConfirmDialogService);
 
   protected readonly canManage = computed(() => this.session.role() !== 'Employee');
   protected readonly isHrManager = computed(() => this.session.activeRole() === 'HR Manager');
@@ -873,9 +875,15 @@ export class EmpAnnouncementsComponent implements OnInit {
     });
   }
 
-  deleteItem(a: Announcement): void {
+  async deleteItem(a: Announcement): Promise<void> {
     if (!this.canManage() || !a.id) return;
-    if (!confirm(`Are you sure you want to delete notice "${a.title}"?`)) return;
+    const ok = await this.confirmDialog.confirm({
+      title: 'Delete Notice',
+      message: `Are you sure you want to delete notice "${a.title}"?`,
+      confirmText: 'Delete',
+      tone: 'danger',
+    });
+    if (!ok) return;
 
     this.api.deleteAnnouncement(a.id).subscribe({
       next: () => {

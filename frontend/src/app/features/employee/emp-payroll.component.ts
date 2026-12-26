@@ -1,9 +1,12 @@
 import { CommonModule } from '@angular/common';
 import { Component, OnInit, computed, inject, signal } from '@angular/core';
+import { formatDisplayDate } from '../../core/utils/date.util';
 import { RouterLink } from '@angular/router';
 import { ApiService } from '../../core/api/api.service';
-import { EmployeeDetail, Payslip as ApiPayslip } from '../../core/api/api.models';
+import { Payslip as ApiPayslip } from '../../core/api/api.models';
 import { IconDirective } from '../../core/icons/icon.directive';
+import { CurrencyService } from '../../core/services/currency.service';
+import { payslipDeductions, payslipEarnings } from '../../core/utils/payroll-utils';
 import { ToastService } from '../../core/services/toast.service';
 
 /** My Payroll — ported from pages/emp-payroll.html. */
@@ -12,8 +15,8 @@ import { ToastService } from '../../core/services/toast.service';
   imports: [CommonModule, RouterLink, IconDirective],
   template: `
     <div class="flex justify-end items-center" style="margin-bottom: 24px">
-      <button class="btn btn-primary btn-sm" style="display: flex; align-items: center; gap: 6px" (click)="toast.show('Downloading...')">
-        <span [appIcon]="'download'"></span> Download Latest
+      <button class="btn btn-primary btn-sm" style="display: flex; align-items: center; gap: 6px" routerLink="/me/payslips">
+        <span [appIcon]="'download'"></span> Download Payslips
       </button>
     </div>
 
@@ -70,7 +73,7 @@ import { ToastService } from '../../core/services/toast.service';
                 <div style="font-size: 0.82rem; color: var(--muted)">Net: {{ p.net }}</div>
               </div>
               <span class="badge badge-success" style="font-size: 0.86rem">{{ p.s }}</span>
-              <button class="btn btn-ghost btn-sm" data-tooltip="Download" (click)="toast.show('Downloading ' + p.m + ' payslip...')">
+              <button class="btn btn-ghost btn-sm" data-tooltip="Open payslips" aria-label="Open payslips" routerLink="/me/payslips">
                 <span [appIcon]="'download'"></span>
               </button>
             </div>
@@ -84,7 +87,7 @@ export class EmpPayrollComponent implements OnInit {
   protected readonly toast = inject(ToastService);
   private readonly api = inject(ApiService);
 
-  protected readonly employee = signal<EmployeeDetail | null>(null);
+  private readonly currency = inject(CurrencyService);
   private readonly payslips = signal<ApiPayslip[]>([]);
 
   protected readonly periodLabel = computed(() => {
@@ -94,7 +97,7 @@ export class EmpPayrollComponent implements OnInit {
 
   protected readonly netPay = computed(() => this.payslips()[0]?.netPay ?? 0);
 
-  protected readonly payDate = computed(() => this.payslips()[0]?.payDate ?? '—');
+  protected readonly payDate = computed(() => formatDisplayDate(this.payslips()[0]?.payDate));
 
   protected readonly kpis = computed(() => {
     const payslip = this.payslips()[0];
@@ -109,24 +112,10 @@ export class EmpPayrollComponent implements OnInit {
 
   protected readonly breakdown = computed<[string, string, string?][]>(() => {
     const payslip = this.payslips()[0];
-    const employee = this.employee();
     if (!payslip) return [];
-
-    if (!employee) {
-      return [
-        ['Basic Salary', this.money(payslip.basicSalary)],
-        ['Allowances', this.money(payslip.allowances)],
-        ['Deductions', `-${this.money(payslip.deductions)}`, 'var(--danger)'],
-      ];
-    }
-
     return [
-      ['Basic Salary', this.money(employee.basicSalary)],
-      ['Housing Allowance', this.money(employee.housingAllowance)],
-      ['Transport Allowance', this.money(employee.transportAllowance)],
-      ['Mobile Allowance', this.money(employee.mobileAllowance)],
-      ['Other Allowances', this.money(employee.otherAllowances)],
-      ['Deductions', `-${this.money(payslip.deductions)}`, 'var(--danger)'],
+      ...payslipEarnings(payslip).map(([l, v]): [string, string] => [l, this.money(v)]),
+      ...payslipDeductions(payslip).map(([l, v]): [string, string, string] => [l, `-${this.money(v)}`, 'var(--danger)']),
     ];
   });
 
@@ -141,17 +130,10 @@ export class EmpPayrollComponent implements OnInit {
       next: (payslips) => this.payslips.set(payslips),
       error: () => this.toast.show('Could not load your payroll data.', 'danger'),
     });
-
-    this.api.employeeMe().subscribe({
-      next: (employee) => this.employee.set(employee),
-      error: () => {
-        /* API offline — the salary breakdown falls back to the payslip totals. */
-      },
-    });
   }
 
   protected money(value: number): string {
-    return `$${value.toLocaleString()}`;
+    return this.currency.formatWithDecimals(value);
   }
 
   private monthName(month: number): string {

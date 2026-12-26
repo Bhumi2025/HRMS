@@ -58,7 +58,7 @@
         </div>
         <span class="kpi-label">Attendance Rate</span>
       </div>
-      <div class="kpi-card-val">{{ attendanceRate() }}%</div>
+      <div class="kpi-card-val">{{ attendanceRate() === null ? '—' : attendanceRate() + '%' }}</div>
       <div class="kpi-card-meta positive">
         <span class="meta-pill positive">Today's Rate</span>
       </div>
@@ -137,7 +137,7 @@
                 </div>
                 <div class="approval-actions">
                   <button class="btn-action btn-approve" (click)="approveRequest(req.id)" title="Approve">✓</button>
-                  <button class="btn-action btn-reject" (click)="rejectRequest(req.id)" title="Reject">✕</button>
+                  <button aria-label="Reject" class="btn-action btn-reject" (click)="rejectRequest(req.id)" title="Reject">✕</button>
                 </div>
               </div>
               } @empty {
@@ -223,34 +223,35 @@
 
                 <!-- Vertical Column Bars for Each Day of the Month -->
                 @for (b of timelogBars(); track b.idx) {
-                <g class="bar-day-group" [class.is-today]="b.isToday" [class.is-hovered]="hoveredBar()?.idx === b.idx">
+                <g class="bar-day-group" [class.is-today]="b.isToday" [class.is-hovered]="hoveredBar()?.idx === b.idx"
+                  (mouseenter)="onBarEnter(b)" (mouseleave)="onBarLeave()">
                   <!-- Invisible Full-Height Hover Trigger Zone -->
                   <rect [attr.x]="b.barX - 2" y="15" [attr.width]="b.barWidth + 4" height="145" fill="transparent"
-                    class="bar-hover-zone" (mouseenter)="onBarEnter(b)" (mouseleave)="onBarLeave()" />
+                    class="bar-hover-zone" />
 
                   <!-- Stacked Segments -->
                   <!-- 1. Before Break (Bottom Segment) -->
                   @if (b.hBefore > 0) {
                   <rect [attr.x]="b.barX" [attr.y]="b.yBefore" [attr.width]="b.barWidth" [attr.height]="b.hBefore"
-                    rx="2" fill="#2563eb" class="bar-segment seg-before" />
+                    rx="2" fill="#2563eb" class="bar-segment seg-before" style="pointer-events: none" />
                   }
 
                   <!-- 2. Break -->
                   @if (b.hBreak > 0) {
                   <rect [attr.x]="b.barX" [attr.y]="b.yBreak" [attr.width]="b.barWidth" [attr.height]="b.hBreak" rx="2"
-                    fill="#cbd5e1" class="bar-segment seg-break" />
+                    fill="#cbd5e1" class="bar-segment seg-break" style="pointer-events: none" />
                   }
 
                   <!-- 3. After Break -->
                   @if (b.hAfter > 0) {
                   <rect [attr.x]="b.barX" [attr.y]="b.yAfter" [attr.width]="b.barWidth" [attr.height]="b.hAfter" rx="2"
-                    fill="#1e40af" class="bar-segment seg-after" />
+                    fill="#1e40af" class="bar-segment seg-after" style="pointer-events: none" />
                   }
 
                   <!-- 4. Missing (Muted crimson bar on missing/absent day) -->
                   @if (b.hMissing > 0) {
                   <rect [attr.x]="b.barX" [attr.y]="b.yMissing" [attr.width]="b.barWidth" [attr.height]="b.hMissing"
-                    rx="2" fill="#e11d48" opacity="0.72" class="bar-segment seg-missing" />
+                    rx="2" fill="#e11d48" opacity="0.72" class="bar-segment seg-missing" style="pointer-events: none" />
                   }
 
                   <!-- X-Axis Day Number Centered Below Column -->
@@ -263,7 +264,7 @@
 
                 <!-- Interactive Floating Tooltip -->
                 @if (hoveredBar(); as hov) {
-                <g class="bar-tooltip-group"
+                <g class="bar-tooltip-group" style="pointer-events: none"
                   [attr.transform]="'translate(' + (hov.cx > 570 ? hov.cx - 180 : (hov.cx < 95 ? hov.cx + 5 : hov.cx - 90)) + ', ' + (hov.topY > 75 ? hov.topY - 67 : hov.topY + 12) + ')'">
                   <rect width="180" height="64" rx="7" fill="#0f172a" opacity="0.96" />
                   <text x="90" y="14" text-anchor="middle" fill="#38bdf8" font-size="9" font-weight="700">
@@ -341,12 +342,12 @@
                   <div class="person-name">{{ emp.employeeName }}</div>
                   <div class="person-sub">{{ emp.employeeCode }} · {{ emp.department }}</div>
                 </div>
-                <span class="status-pill status-absent">Unplanned</span>
+                <span class="status-pill status-absent">No punch yet</span>
               </div>
               } @empty {
               <div class="empty-state">
                 <span class="empty-icon">✓</span>
-                <span>All scheduled staff present today</span>
+                <span>No absences today</span>
               </div>
               }
             </div>

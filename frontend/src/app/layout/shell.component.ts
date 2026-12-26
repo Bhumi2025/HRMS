@@ -2,6 +2,7 @@ import { CommonModule } from '@angular/common';
 import { Component, HostListener, OnDestroy, OnInit, computed, inject, signal } from '@angular/core';
 import { ActivatedRouteSnapshot, NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { filter } from 'rxjs/operators';
+import { validatePasswordStrength } from '../core/utils/password-validation';
 import { ApiService } from '../core/api/api.service';
 import { NAV_CONFIG } from '../core/data/nav-config';
 import { notificationsFor } from '../core/data/notifications.data';
@@ -12,6 +13,7 @@ import { PunchService } from '../core/services/punch.service';
 import { SessionService } from '../core/services/session.service';
 import { ThemeService } from '../core/services/theme.service';
 import { ToastService } from '../core/services/toast.service';
+import { LoadStatusService } from '../core/services/load-status.service';
 import { UiService } from '../core/services/ui.service';
 import { PermissionService } from '../core/services/permission.service';
 import { NotificationStateService, DetailedNotification } from '../core/services/notification-state.service';
@@ -107,6 +109,11 @@ export class ShellComponent implements OnInit, OnDestroy {
     return match || allOption;
   });
   protected readonly tenantOpen = signal(false);
+  protected readonly loadStatus = inject(LoadStatusService);
+
+  protected reloadPage(): void {
+    window.location.reload();
+  }
 
   protected readonly user = computed(() => this.session.user());
   protected readonly role = computed(() => this.session.activeRole());
@@ -183,7 +190,6 @@ export class ShellComponent implements OnInit, OnDestroy {
       if (r === '/loans' || t.includes('loan') || t.includes('loans')) return true;
       if (r === '/documents' || r === '/me/documents' || r.includes('/documents') || t === 'documents') return true;
       if (t === 'announcements' || r.includes('announcement')) return true;
-      if (this.role() === 'HR Manager' && (r === '/settings' || r.startsWith('/settings') || t === 'settings')) return true;
       if (
         t === 'key group' ||
         t === 'key groups' ||
@@ -365,6 +371,7 @@ export class ShellComponent implements OnInit, OnDestroy {
   private readonly navSub = this.router.events
     .pipe(filter((e): e is NavigationEnd => e instanceof NavigationEnd))
     .subscribe(() => {
+      this.loadStatus.clear();
       this.sidebarOpen.set(false);
       this.ui.closePanel();
       this.updateTitle();
@@ -617,8 +624,9 @@ export class ShellComponent implements OnInit, OnDestroy {
       this.pwdError.set('New password is required.');
       return;
     }
-    if (np.length < 6) {
-      this.pwdError.set('New password must be at least 6 characters.');
+    const strength = validatePasswordStrength(np);
+    if (!strength.valid) {
+      this.pwdError.set(strength.error!);
       return;
     }
     if (np !== cp) {
@@ -633,11 +641,12 @@ export class ShellComponent implements OnInit, OnDestroy {
       next: () => {
         this.isChangingPwd.set(false);
         this.ui.close('chgPwdModal');
-        this.toast.show('Password updated successfully! HR has been notified.', 'success');
+        this.toast.show('Password changed. Please sign in with your new password.', 'success');
         this.currentPwd.set('');
         this.newPwd.set('');
         this.confirmPwd.set('');
-        this.notifState.refresh();
+        this.session.logout();
+        void this.router.navigateByUrl('/login');
       },
       error: (err) => {
         this.isChangingPwd.set(false);

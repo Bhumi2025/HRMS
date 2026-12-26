@@ -28,7 +28,8 @@ public sealed class JwtTokenService : IJwtTokenService
             roleName,
             user.EmployeeId,
             companyId,
-            companyCode));
+            companyCode,
+            CredentialStamp.Compute(user.PasswordHash)));
 
     public AuthToken CreateToken(TokenSubject subject)
     {
@@ -65,6 +66,11 @@ public sealed class JwtTokenService : IJwtTokenService
         if (!string.IsNullOrWhiteSpace(subject.CompanyCode))
         {
             claims.Add(new Claim("companyCode", subject.CompanyCode));
+        }
+
+        if (!string.IsNullOrWhiteSpace(subject.CredentialStamp))
+        {
+            claims.Add(new Claim(CredentialStamp.ClaimType, subject.CredentialStamp));
         }
 
         var descriptor = new SecurityTokenDescriptor
@@ -114,6 +120,12 @@ public sealed class JwtTokenService : IJwtTokenService
         if (!string.IsNullOrWhiteSpace(subject.CompanyCode))
         {
             claims.Add(new Claim("companyCode", subject.CompanyCode));
+        }
+
+        if (!string.IsNullOrWhiteSpace(subject.CredentialStamp))
+        {
+            // Tied to the current password, so the link stops working once a new one is set.
+            claims.Add(new Claim(CredentialStamp.ClaimType, subject.CredentialStamp));
         }
 
         var descriptor = new SecurityTokenDescriptor
@@ -188,6 +200,7 @@ public sealed class JwtTokenService : IJwtTokenService
             employeeName,
             companyId,
             companyCode,
-            companyName);
+            companyName,
+            Claim(CredentialStamp.ClaimType));
     }
 }

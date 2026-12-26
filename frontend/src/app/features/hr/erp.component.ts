@@ -81,30 +81,11 @@ export class ErpComponent implements OnInit {
   protected readonly toast = inject(ToastService);
   private readonly api = inject(ApiService);
 
-  protected readonly kpis = signal([
-    { l: 'Connected Systems', v: '4', c: '#10B981' },
-    { l: 'Last Sync', v: '2h ago', c: 'var(--p)' },
-    { l: 'Sync Errors', v: '2', c: '#EF4444' },
-    { l: 'Records Synced', v: '12,840', c: '#F59E0B' },
-  ]);
+  protected readonly kpis = signal<{ l: string; v: string; c: string }[]>([]);
 
-  protected readonly integrations = signal<Integration[]>([
-    { name: 'SAP ERP', desc: 'Finance & Accounting sync', status: 'Connected', last: '2h ago', icon: SVG.building },
-    { name: 'Oracle HCM', desc: 'HR data synchronization', status: 'Connected', last: '2h ago', icon: SVG.erp },
-    { name: 'Face Recognition System', desc: 'Attendance & access control', status: 'Error', last: 'Failed', icon: SVG.user },
-    { name: 'Email Server', desc: 'SMTP notifications', status: 'Connected', last: 'Active', icon: SVG.mail },
-    { name: 'Active Directory', desc: 'User authentication', status: 'Connected', last: 'Active', icon: SVG.lock },
-    { name: 'Payroll Bank API', desc: 'WPS payment gateway', status: 'Pending', last: 'Not configured', icon: SVG.money },
-  ]);
+  protected readonly integrations = signal<Integration[]>([]);
 
-  protected readonly logs = signal<SyncLog[]>([
-    { msg: 'Payroll data synced to SAP', time: '2h ago', ok: true },
-    { msg: 'Employee records updated · 284 records', time: '2h ago', ok: true },
-    { msg: 'Face terminal sync failed · Connection timeout', time: '3h ago', ok: false },
-    { msg: 'Leave balances synced to Oracle HCM', time: '5h ago', ok: true },
-    { msg: 'WPS payment file generated', time: '1d ago', ok: true },
-    { msg: 'Active Directory sync failed · Auth error', time: '1d ago', ok: false },
-  ]);
+  protected readonly logs = signal<SyncLog[]>([]);
 
   ngOnInit(): void {
     this.load();
@@ -114,7 +95,8 @@ export class ErpComponent implements OnInit {
     this.api.erpSync().subscribe({
       next: (overview) => {
         this.apply(overview);
-        this.toast.show('Sync completed');
+        const latest = overview.logs[0];
+        this.toast.show(latest?.message ?? 'Sync finished.', latest && !latest.success ? 'warning' : 'success');
       },
       error: (error) => this.toast.show(error?.error?.title ?? 'Sync failed.', 'danger'),
     });
@@ -123,9 +105,7 @@ export class ErpComponent implements OnInit {
   private load(): void {
     this.api.erpOverview().subscribe({
       next: (overview) => this.apply(overview),
-      error: () => {
-        /* API offline — keep the demo integration data. */
-      },
+      error: () => this.toast.show('Could not load the integrations.', 'danger'),
     });
   }
 

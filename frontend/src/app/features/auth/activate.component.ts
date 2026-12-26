@@ -2,6 +2,7 @@ import { CommonModule } from '@angular/common';
 import { Component, OnInit, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
+import { validatePasswordStrength } from '../../core/utils/password-validation';
 import { ApiService } from '../../core/api/api.service';
 import { ActivationInfo } from '../../core/api/api.models';
 import { IconDirective } from '../../core/icons/icon.directive';
@@ -26,7 +27,7 @@ import { ToastService } from '../../core/services/toast.service';
       }
       .act-eye {
         position: absolute;
-        right: 10px;
+        right: 12px;
         top: 50%;
         transform: translateY(-50%);
         background: none;
@@ -37,6 +38,13 @@ import { ToastService } from '../../core/services/toast.service';
         display: flex;
         align-items: center;
         justify-content: center;
+      }
+      .act-eye span {
+        position: static;
+        transform: none;
+        left: auto;
+        top: auto;
+        color: inherit;
       }
       .act-eye:hover {
         color: var(--p);
@@ -80,7 +88,7 @@ import { ToastService } from '../../core/services/toast.service';
                 [attr.aria-label]="showNewPassword() ? 'Hide password' : 'Show password'"
                 [title]="showNewPassword() ? 'Hide password' : 'Show password'"
               >
-                <span [appIcon]="showNewPassword() ? 'eye-off' : 'eye'"></span>
+                <span [appIcon]="showNewPassword() ? 'eye' : 'eye_off'"></span>
               </button>
             </div>
 
@@ -100,7 +108,7 @@ import { ToastService } from '../../core/services/toast.service';
                 [attr.aria-label]="showConfirmPassword() ? 'Hide confirm password' : 'Show confirm password'"
                 [title]="showConfirmPassword() ? 'Hide confirm password' : 'Show confirm password'"
               >
-                <span [appIcon]="showConfirmPassword() ? 'eye-off' : 'eye'"></span>
+                <span [appIcon]="showConfirmPassword() ? 'eye' : 'eye_off'"></span>
               </button>
             </div>
 
@@ -156,8 +164,9 @@ export class ActivateComponent implements OnInit {
   protected submit(): void {
     if (this.submitting()) return;
 
-    if (this.newPassword.length < 8) {
-      this.toast.show('Password must be at least 8 characters.', 'warning');
+    const strength = validatePasswordStrength(this.newPassword);
+    if (!strength.valid) {
+      this.toast.show(strength.error!, 'warning');
       return;
     }
 

@@ -1,3 +1,5 @@
+using System.Net;
+using Hrms.Application.Abstractions.Notifications;
 using Hrms.Application.Abstractions.Persistence;
 using Hrms.Application.Abstractions.Security;
 using Hrms.Application.Abstractions.Services;
@@ -7,6 +9,7 @@ using Hrms.Application.Common.Tenancy;
 using Hrms.Application.DTOs;
 using Hrms.Domain.Entities;
 using Hrms.Domain.Enums;
+using Microsoft.Extensions.Options;
 
 namespace Hrms.Application.Services;
 
@@ -18,20 +21,71 @@ public sealed class AccountActivationService : IAccountActivationService
     private readonly IPasswordHasher _passwordHasher;
     private readonly IJwtTokenService _tokenService;
     private readonly ITenantResolutionService? _tenantResolver;
+    private readonly IEmailSender? _emailSender;
+    private readonly AppOptions _appOptions;
 
     public AccountActivationService(
         IMasterUnitOfWork master,
         ITenantDatabaseService tenantDb,
         IPasswordHasher passwordHasher,
         IJwtTokenService tokenService,
-        ITenantResolutionService? tenantResolver = null)
+        ITenantResolutionService? tenantResolver = null,
+        IEmailSender? emailSender = null,
+        IOptions<AppOptions>? appOptions = null)
     {
         _master = master;
         _tenantDb = tenantDb;
         _passwordHasher = passwordHasher;
         _tokenService = tokenService;
         _tenantResolver = tenantResolver;
+        _emailSender = emailSender;
+        _appOptions = appOptions?.Value ?? new AppOptions();
     }
+
+    public async Task SendPasswordResetAsync(ForgotPasswordRequest request, CancellationToken ct = default)
+    {
+        if (_emailSender is null || _tenantResolver is null) return;
+
+        var email = request.Email.Trim().ToLowerInvariant();
+        var tenant = !string.IsNullOrWhiteSpace(request.CompanyCode)
+            ? await _tenantResolver.ResolveByCodeAsync(request.CompanyCode.Trim(), ct)
+            : await _tenantResolver.ResolveByEmailAsync(email, ct) ?? await _tenantResolver.ResolveDefaultAsync(ct);
+        if (tenant is null || string.IsNullOrWhiteSpace(tenant.DatabaseName) || tenant.Status == CompanyStatus.Suspended) return;
+
+        var user = await _tenantDb.FindUserByEmailAsync(tenant.DatabaseName, email, ct);
+        if (user is null || !CanSignIn(user)) return;
+
+        var token = _tokenService.CreateSetPasswordToken(
+            new SetPasswordTokenSubject(
+                user.Id, user.EmployeeId ?? Guid.Empty, user.Email, string.Empty, user.FullName,
+                tenant.CompanyId, tenant.Code, tenant.Name, CredentialStamp.Compute(user.PasswordHash)),
+            TimeSpan.FromHours(1));
+        var url = $"{_appOptions.FrontendBaseUrl.TrimEnd('/')}/set-password?token={Uri.EscapeDataString(token)}";
+        var safeUrl = WebUtility.HtmlEncode(url);
+
+        await _emailSender.SendAsync(
+            new EmailMessage(
+                user.Email,
+                "Reset your HRMS password",
+                $"""
+                <div style="font-family: Arial, Helvetica, sans-serif; color: #1e293b; max-width: 560px; margin: 0 auto;">
+                  <p>Hello {WebUtility.HtmlEncode(user.FullName)},</p>
+                  <p>We received a request to reset your password for {WebUtility.HtmlEncode(tenant.Name)}. This link works once and expires in 1 hour.</p>
+                  <p><a href="{safeUrl}" style="display: inline-block; padding: 12px 28px; background: #1e40af; color: #ffffff; text-decoration: none; border-radius: 8px; font-weight: 700;">Reset Password</a></p>
+                  <p>If you did not ask for this, ignore this email. Your password has not changed.</p>
+                </div>
+                """,
+                $"Hello {user.FullName},\n\nReset your password (works once, expires in 1 hour):\n{url}\n\nIf you did not ask for this, ignore this email."),
+            ct);
+    }
+
+    private static bool CanSignIn(TenantUserRecord user) =>
+        user.IsActive && !user.IsOffboarded &&
+        user.EmployeeStatus is not (EmploymentStatus.Offboarding or EmploymentStatus.Terminated or EmploymentStatus.Resigned);
+
+    /// <summary>False once the password was changed after the link was sent (so a link works only once).</summary>
+    private static bool LinkStillValid(SetPasswordTokenPayload payload, TenantUserRecord? user) =>
+        payload.CredentialStamp is null || (user is not null && CredentialStamp.Compute(user.PasswordHash) == payload.CredentialStamp);
 
     public async Task<ActivationInfoResponse> ValidateAsync(string token, CancellationToken ct = default)
     {
@@ -81,6 +135,8 @@ public sealed class AccountActivationService : IAccountActivationService
             throw new ForbiddenException("This company has been suspended.");
         }
 
+        PasswordValidator.ValidateOrThrow(request.NewPassword);
+
         var email = invitation.Email.Trim().ToLowerInvariant();
         await _tenantDb.SetUserPasswordAsync(company.DatabaseName, email, _passwordHasher.Hash(request.NewPassword), ct);
 
@@ -111,7 +167,8 @@ public sealed class AccountActivationService : IAccountActivationService
             user.RoleName,
             user.EmployeeId,
             company.Id,
-            company.Code));
+            company.Code,
+            CredentialStamp.Compute(user.PasswordHash)));
 
         var dto = new UserDto(
             user.Id,
@@ -152,6 +209,12 @@ public sealed class AccountActivationService : IAccountActivationService
             return new SetPasswordInfoResponse(false, company.Name, company.Code, payload.EmployeeCode, payload.EmployeeName, payload.Email, "This company has been suspended.");
         }
 
+        var account = await _tenantDb.FindUserByEmailAsync(company.DatabaseName ?? string.Empty, payload.Email.Trim().ToLowerInvariant(), ct);
+        if (!LinkStillValid(payload, account))
+        {
+            return new SetPasswordInfoResponse(false, company.Name, company.Code, payload.EmployeeCode, payload.EmployeeName, payload.Email, "This link has already been used. Request a new one from the sign-in page.");
+        }
+
         return new SetPasswordInfoResponse(
             true,
             string.IsNullOrWhiteSpace(payload.CompanyName) ? company.Name : payload.CompanyName,
@@ -175,9 +238,21 @@ public sealed class AccountActivationService : IAccountActivationService
             throw new ForbiddenException("This company has been suspended.");
         }
 
+        PasswordValidator.ValidateOrThrow(request.NewPassword);
+
         var dbName = company.DatabaseName ?? string.Empty;
         var email = payload.Email.Trim().ToLowerInvariant();
-        await _tenantDb.SetUserPasswordAsync(dbName, email, _passwordHasher.Hash(request.NewPassword), ct, request.NewPassword);
+        var current = await _tenantDb.FindUserByEmailAsync(dbName, email, ct);
+        if (!LinkStillValid(payload, current))
+        {
+            throw new ValidationException("This link has already been used. Request a new one from the sign-in page.");
+        }
+        if (current is not null && !CanSignIn(current))
+        {
+            throw new ForbiddenException("Your account has been deactivated. Please contact HR.");
+        }
+
+        await _tenantDb.SetUserPasswordAsync(dbName, email, _passwordHasher.Hash(request.NewPassword), ct);
 
         var user = await _tenantDb.FindUserByEmailAsync(dbName, email, ct)
                    ?? throw new NotFoundException("The employee account was not found.");
@@ -197,7 +272,8 @@ public sealed class AccountActivationService : IAccountActivationService
             user.RoleName,
             user.EmployeeId,
             company.Id,
-            company.Code));
+            company.Code,
+            CredentialStamp.Compute(user.PasswordHash)));
 
         var dto = new UserDto(
             user.Id,

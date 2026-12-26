@@ -55,6 +55,10 @@ public sealed record SetPasswordInfoResponse(
     string? Email,
     string? Reason);
 
+public sealed record ForgotPasswordRequest(
+    [Required, EmailAddress, MaxLength(256)] string Email,
+    [MaxLength(50)] string? CompanyCode = null);
+
 public sealed record SetPasswordRequest(
     [Required] string Token,
     [Required, MinLength(6)] string NewPassword);

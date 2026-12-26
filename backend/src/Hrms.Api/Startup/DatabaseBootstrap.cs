@@ -24,222 +24,7 @@ public static class DatabaseBootstrap
 {
     private const string DefaultCompanyCode = "HRNEXUS";
 
-    public const string EnsureSchemaSql = @"
--- 1. Ensure Roles.IsSystem column exists
-IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'Roles' AND COLUMN_NAME = 'IsSystem')
-BEGIN
-    ALTER TABLE Roles ADD IsSystem BIT NOT NULL CONSTRAINT DF_Roles_IsSystem DEFAULT 0;
-END
-
--- 2. Ensure existing static system roles have IsSystem = 1
-EXEC(N'UPDATE Roles SET IsSystem = 1 WHERE Name IN (''Super Admin'', ''Company Admin'', ''HR Manager'', ''Employee'') 
-   OR Code IN (''SuperAdmin'', ''CompanyAdmin'', ''HrManager'', ''Employee'');');
-
--- 3. Ensure NavigationItems.Code and NavigationItems.IsActive exist
-IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'NavigationItems' AND COLUMN_NAME = 'Code')
-BEGIN
-    ALTER TABLE NavigationItems ADD Code NVARCHAR(50) NOT NULL CONSTRAINT DF_Nav_Code DEFAULT '';
-END
-
-IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'NavigationItems' AND COLUMN_NAME = 'IsActive')
-BEGIN
-    ALTER TABLE NavigationItems ADD IsActive BIT NOT NULL CONSTRAINT DF_Nav_IsActive DEFAULT 1;
-END
-
--- 4. Ensure Employee face columns
-IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'Employees' AND COLUMN_NAME = 'FaceDescriptor')
-    ALTER TABLE Employees ADD FaceDescriptor NVARCHAR(MAX) NULL;
-IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'Employees' AND COLUMN_NAME = 'FaceEnrolledAtUtc')
-    ALTER TABLE Employees ADD FaceEnrolledAtUtc DATETIME2 NULL;
-IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'Employees' AND COLUMN_NAME = 'FacePhotoUrl')
-    ALTER TABLE Employees ADD FacePhotoUrl NVARCHAR(MAX) NULL;
-IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'Employees' AND COLUMN_NAME = 'Salutation')
-    ALTER TABLE Employees ADD Salutation NVARCHAR(20) NULL;
-IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'Employees' AND COLUMN_NAME = 'EmergencyContactName')
-    ALTER TABLE Employees ADD EmergencyContactName NVARCHAR(200) NULL;
-IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'Employees' AND COLUMN_NAME = 'EmergencyContactPhone')
-    ALTER TABLE Employees ADD EmergencyContactPhone NVARCHAR(50) NULL;
-IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'Employees' AND COLUMN_NAME = 'Password')
-    ALTER TABLE Employees ADD Password NVARCHAR(256) NULL;
-IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'Employees' AND COLUMN_NAME = 'ProbationDays')
-    ALTER TABLE Employees ADD ProbationDays INT NOT NULL CONSTRAINT DF_Employees_ProbationDays DEFAULT 60;
-IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'Employees' AND COLUMN_NAME = 'ProbationEndDate')
-    ALTER TABLE Employees ADD ProbationEndDate DATE NULL;
-IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'Employees' AND COLUMN_NAME = 'ProbationNotifiedAtUtc')
-    ALTER TABLE Employees ADD ProbationNotifiedAtUtc DATETIME2 NULL;
-IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'Employees' AND COLUMN_NAME = 'MobilePunchAllowed')
-    ALTER TABLE Employees ADD MobilePunchAllowed BIT NOT NULL CONSTRAINT DF_Employees_MobilePunchAllowed DEFAULT 1;
-IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'Employees' AND COLUMN_NAME = 'MobilePunchAuditLog')
-    ALTER TABLE Employees ADD MobilePunchAuditLog NVARCHAR(MAX) NULL;
-
--- 5b. Ensure PayrollGroups deduction rule columns
-IF OBJECT_ID('PayrollGroups', 'U') IS NOT NULL AND NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'PayrollGroups' AND COLUMN_NAME = 'DeductionType')
-    ALTER TABLE PayrollGroups ADD DeductionType NVARCHAR(20) NOT NULL CONSTRAINT DF_PayrollGroups_DeductionType DEFAULT 'Percentage';
-IF OBJECT_ID('PayrollGroups', 'U') IS NOT NULL AND NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'PayrollGroups' AND COLUMN_NAME = 'DeductionAmount')
-    ALTER TABLE PayrollGroups ADD DeductionAmount DECIMAL(18,2) NOT NULL CONSTRAINT DF_PayrollGroups_DeductionAmount DEFAULT 0;
-IF OBJECT_ID('PayrollGroups', 'U') IS NOT NULL AND NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'PayrollGroups' AND COLUMN_NAME = 'PercentageBase')
-    ALTER TABLE PayrollGroups ADD PercentageBase NVARCHAR(20) NOT NULL CONSTRAINT DF_PayrollGroups_PercentageBase DEFAULT 'Gross';
-IF OBJECT_ID('PayrollGroups', 'U') IS NOT NULL AND NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'PayrollGroups' AND COLUMN_NAME = 'EffectiveFrom')
-    ALTER TABLE PayrollGroups ADD EffectiveFrom DATE NULL;
-
--- 5. Ensure KeyGroups.IsGeneric and KeyStores.SubValue / DisplayOrder / IsActive
-IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'KeyGroups' AND COLUMN_NAME = 'IsGeneric')
-    ALTER TABLE KeyGroups ADD IsGeneric BIT NOT NULL CONSTRAINT DF_KeyGroups_IsGeneric DEFAULT 0;
-
-IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'KeyStores' AND COLUMN_NAME = 'SubValue')
-    ALTER TABLE KeyStores ADD SubValue NVARCHAR(250) NULL;
-
-IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'KeyStores' AND COLUMN_NAME = 'DisplayOrder')
-    ALTER TABLE KeyStores ADD DisplayOrder INT NOT NULL CONSTRAINT DF_KeyStores_DisplayOrder DEFAULT 0;
-
-IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'KeyStores' AND COLUMN_NAME = 'IsActive')
-    ALTER TABLE KeyStores ADD IsActive BIT NOT NULL CONSTRAINT DF_KeyStores_IsActive DEFAULT 1;
-
--- 5c. Ensure PayrollRuns reopen/finalized columns
-IF OBJECT_ID('PayrollRuns', 'U') IS NOT NULL AND NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'PayrollRuns' AND COLUMN_NAME = 'FinalizedAtUtc')
-    ALTER TABLE PayrollRuns ADD FinalizedAtUtc DATETIME2 NULL;
-IF OBJECT_ID('PayrollRuns', 'U') IS NOT NULL AND NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'PayrollRuns' AND COLUMN_NAME = 'ReopenAuditLog')
-    ALTER TABLE PayrollRuns ADD ReopenAuditLog NVARCHAR(MAX) NULL;
-
--- 5d. Ensure OffboardingRecords ExitStatus column
-IF OBJECT_ID('OffboardingRecords', 'U') IS NOT NULL AND NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'OffboardingRecords' AND COLUMN_NAME = 'ExitStatus')
-    ALTER TABLE OffboardingRecords ADD ExitStatus NVARCHAR(30) NOT NULL CONSTRAINT DF_OffboardingRecords_ExitStatus DEFAULT 'Left';
-
--- 6. Ensure CompanySettings LogoUrl, TimeZone, TaxNumberLabel, RegistrationNumberLabel
-IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'CompanySettings' AND COLUMN_NAME = 'LogoUrl')
-    ALTER TABLE CompanySettings ADD LogoUrl NVARCHAR(500) NULL;
-
-IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'CompanySettings' AND COLUMN_NAME = 'TimeZone')
-    ALTER TABLE CompanySettings ADD TimeZone NVARCHAR(100) NULL;
-
-IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'CompanySettings' AND COLUMN_NAME = 'TaxNumberLabel')
-    ALTER TABLE CompanySettings ADD TaxNumberLabel NVARCHAR(100) NULL;
-
-IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'CompanySettings' AND COLUMN_NAME = 'RegistrationNumberLabel')
-    ALTER TABLE CompanySettings ADD RegistrationNumberLabel NVARCHAR(100) NULL;
-
--- 7. Ensure Holidays scope columns (DepartmentId, BranchId, Location)
-IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'Holidays' AND COLUMN_NAME = 'DepartmentId')
-    ALTER TABLE Holidays ADD DepartmentId UNIQUEIDENTIFIER NULL;
-IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'Holidays' AND COLUMN_NAME = 'BranchId')
-    ALTER TABLE Holidays ADD BranchId UNIQUEIDENTIFIER NULL;
-IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'Holidays' AND COLUMN_NAME = 'Location')
-    ALTER TABLE Holidays ADD Location NVARCHAR(120) NULL;
-
--- 7b. Ensure Shifts monthly week-off columns
-IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'Shifts' AND COLUMN_NAME = 'MonthlyWeekOffDay')
-    ALTER TABLE Shifts ADD MonthlyWeekOffDay INT NULL;
-IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'Shifts' AND COLUMN_NAME = 'MonthlyWeekOffWeeks')
-    ALTER TABLE Shifts ADD MonthlyWeekOffWeeks NVARCHAR(20) NULL;
-IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'Shifts' AND COLUMN_NAME = 'DefaultPayrollGroupId')
-    ALTER TABLE Shifts ADD DefaultPayrollGroupId UNIQUEIDENTIFIER NULL;
-
--- 7. Ensure EmployeePunches columns
-IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'EmployeePunches' AND COLUMN_NAME = 'IsOpen')
-    ALTER TABLE EmployeePunches ADD IsOpen BIT NOT NULL CONSTRAINT DF_EmployeePunches_IsOpen DEFAULT 0;
-IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'EmployeePunches' AND COLUMN_NAME = 'Latitude')
-    ALTER TABLE EmployeePunches ADD Latitude FLOAT NULL;
-IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'EmployeePunches' AND COLUMN_NAME = 'Longitude')
-    ALTER TABLE EmployeePunches ADD Longitude FLOAT NULL;
-IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'EmployeePunches' AND COLUMN_NAME = 'DistanceMeters')
-    ALTER TABLE EmployeePunches ADD DistanceMeters FLOAT NULL;
-IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'EmployeePunches' AND COLUMN_NAME = 'VerificationStatus')
-    ALTER TABLE EmployeePunches ADD VerificationStatus NVARCHAR(50) NULL;
-
--- 8. Ensure Shifts.LateGraceMinutes
-IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'Shifts' AND COLUMN_NAME = 'LateGraceMinutes')
-    ALTER TABLE Shifts ADD LateGraceMinutes INT NOT NULL CONSTRAINT DF_Shifts_LateGraceMinutes DEFAULT 15;
-
--- 9. Ensure LeaveRequests.IsHalfDay
-IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'LeaveRequests' AND COLUMN_NAME = 'IsHalfDay')
-    ALTER TABLE LeaveRequests ADD IsHalfDay BIT NOT NULL CONSTRAINT DF_LeaveRequests_IsHalfDay DEFAULT 0;
-
--- 10. Ensure CompanySettings.MaxPunchDurationHours & WorkingDaysPerWeek
-IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'CompanySettings' AND COLUMN_NAME = 'MaxPunchDurationHours')
-    ALTER TABLE CompanySettings ADD MaxPunchDurationHours INT NOT NULL CONSTRAINT DF_CompanySettings_MaxPunchDurationHours DEFAULT 16;
-IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'CompanySettings' AND COLUMN_NAME = 'WorkingDaysPerWeek')
-    ALTER TABLE CompanySettings ADD WorkingDaysPerWeek DECIMAL(3,1) NOT NULL CONSTRAINT DF_CompanySettings_WorkingDaysPerWeek DEFAULT 5.0;
-
--- 10b. Ensure PayrollRuns and Payslips have ReductionPercent
-IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'PayrollRuns' AND COLUMN_NAME = 'ReductionPercent')
-    ALTER TABLE PayrollRuns ADD ReductionPercent DECIMAL(5,2) NOT NULL CONSTRAINT DF_PayrollRuns_ReductionPercent DEFAULT 0;
-IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'Payslips' AND COLUMN_NAME = 'ReductionPercent')
-    ALTER TABLE Payslips ADD ReductionPercent DECIMAL(5,2) NOT NULL CONSTRAINT DF_Payslips_ReductionPercent DEFAULT 0;
-
--- 10c. Ensure OffboardingRecords table
-IF OBJECT_ID('OffboardingRecords', 'U') IS NULL
-BEGIN
-    CREATE TABLE OffboardingRecords (
-        Id UNIQUEIDENTIFIER NOT NULL PRIMARY KEY DEFAULT NEWID(),
-        EmployeeId UNIQUEIDENTIFIER NOT NULL,
-        ResignationDate DATE NOT NULL,
-        FinalWorkingDate DATE NOT NULL,
-        Reason NVARCHAR(250) NOT NULL,
-        ReasonDetails NVARCHAR(MAX) NULL,
-        Status INT NOT NULL DEFAULT 1,
-        HandoverNotes NVARCHAR(MAX) NULL,
-        CompanyAssetsReturned BIT NOT NULL DEFAULT 0,
-        AccessRevoked BIT NOT NULL DEFAULT 0,
-        FinalSettlementProcessed BIT NOT NULL DEFAULT 0,
-        Remarks NVARCHAR(MAX) NULL,
-        InitiatedByUserId UNIQUEIDENTIFIER NULL,
-        CompletedAtUtc DATETIME2 NULL,
-        CreatedAtUtc DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME(),
-        UpdatedAtUtc DATETIME2 NULL,
-        CONSTRAINT FK_OffboardingRecords_Employees FOREIGN KEY (EmployeeId) REFERENCES Employees(Id),
-        CONSTRAINT FK_OffboardingRecords_Users FOREIGN KEY (InitiatedByUserId) REFERENCES Users(Id)
-    );
-END
-
--- 11. Remove legacy ShiftAssignments table (Shift Roster Matrix removed)
-IF OBJECT_ID('ShiftAssignments', 'U') IS NOT NULL
-    DROP TABLE ShiftAssignments;
-
--- 12. Clean up legacy ApprovalRequests with Type = 'Leave' so LeaveRequests is the single source of truth
-IF OBJECT_ID('ApprovalRequests', 'U') IS NOT NULL
-    DELETE FROM ApprovalRequests WHERE [Type] = 'Leave' OR [Type] = '1';
-
--- 13. Ensure Holidays.EndDate and PayrollGroups.DeductionPercent columns exist
-IF OBJECT_ID('Holidays', 'U') IS NOT NULL AND NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'Holidays' AND COLUMN_NAME = 'EndDate')
-    ALTER TABLE Holidays ADD EndDate DATE NULL;
-IF OBJECT_ID('PayrollGroups', 'U') IS NOT NULL AND NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'PayrollGroups' AND COLUMN_NAME = 'DeductionPercent')
-    ALTER TABLE PayrollGroups ADD DeductionPercent DECIMAL(5,2) NOT NULL CONSTRAINT DF_PayrollGroups_DeductionPercent2 DEFAULT 0;
-
--- 14. Ensure default currency is INR for CompanySettings and Employees
-IF OBJECT_ID('CompanySettings', 'U') IS NOT NULL
-BEGIN
-    UPDATE CompanySettings 
-    SET PayrollCurrency = 'INR' 
-    WHERE PayrollCurrency IS NULL OR PayrollCurrency = '' OR PayrollCurrency = 'USD' OR PayrollCurrency = 'AED';
-END
-IF OBJECT_ID('Employees', 'U') IS NOT NULL
-BEGIN
-    UPDATE Employees 
-    SET Currency = 'INR' 
-    WHERE Currency IS NULL OR Currency = '' OR Currency = 'USD' OR Currency = 'AED';
-
-    UPDATE Employees
-    SET Gender = 'Other'
-    WHERE Gender IN ('PreferNotToSay', 'Prefer not to say', '4');
-
-    UPDATE Employees
-    SET MaritalStatus = 'Single'
-    WHERE MaritalStatus IN ('Divorced', 'Widowed', '3', '4');
-END
-
--- 15. Clean up obsolete Grade/Level key group and restricted Gender/MaritalStatus options
-IF OBJECT_ID('KeyStores', 'U') IS NOT NULL AND OBJECT_ID('KeyGroups', 'U') IS NOT NULL
-BEGIN
-    DELETE ks
-    FROM KeyStores ks
-    INNER JOIN KeyGroups kg ON ks.KeyGroupId = kg.Id
-    WHERE UPPER(kg.Code) = 'GRADE_LEVEL'
-       OR (UPPER(kg.Code) = 'GENDER' AND ks.[Key] NOT IN ('Male', 'Female', 'Other'))
-       OR (UPPER(kg.Code) = 'MARITAL_STATUS' AND ks.[Key] NOT IN ('Single', 'Married'));
-
-    DELETE FROM KeyGroups WHERE UPPER(Code) = 'GRADE_LEVEL';
-END
-";
+    public const string EnsureSchemaSql = Hrms.Infrastructure.Persistence.Tenancy.TenantSchema.Sql;
 
     public static async Task InitializeAsync(IServiceProvider services, IConfiguration configuration, CancellationToken ct = default)
     {
@@ -269,7 +54,6 @@ IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'Comp
         var defaultDbName = tenant.Database.GetDbConnection().Database;
         await tenant.Database.MigrateAsync(ct);
         await tenant.Database.ExecuteSqlRawAsync(EnsureSchemaSql, ct);
-        await tenant.Database.ExecuteSqlRawAsync(Hrms.Infrastructure.Persistence.Tenancy.TenantDatabaseService.FeatureExtensionSchemaSql, ct);
         await RunOneTimeKeyGroupCleanupMigrationAsync(tenant, DefaultCompanyCode, defaultDbName, logger, ct);
         await EnsureDefaultKeyGroupsBackfilledAsync(tenant, DefaultCompanyCode, defaultDbName, logger, ct);
         await RunPunchAndTenantSettingsMigrationAsync(tenant, DefaultCompanyCode, defaultDbName, configuration, logger, ct);
@@ -278,7 +62,7 @@ IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'Comp
         await EnsureShiftTemplatesSeededAsync(tenant, logger, ct);
         await EnsureHolidayTemplatesSeededAsync(tenant, logger, ct);
         await EnsureNavigationItemsSeededAsync(tenant, logger, ct);
-        await EnsureDefaultSystemUsersAsync(tenant, hasher, logger, ct);
+        await EnsureDefaultSystemUsersAsync(tenant, hasher, logger, isProduction, ct);
         await EnsureEmployeeUsersSynchronizedAsync(tenant, hasher, logger, ct);
 
         // In production, ensure initial SuperAdmin user if configured via environment
@@ -330,7 +114,6 @@ IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'Comp
                     {
                         await tenantDb.Database.MigrateAsync(ct);
                         await tenantDb.Database.ExecuteSqlRawAsync(EnsureSchemaSql, ct);
-                        await tenantDb.Database.ExecuteSqlRawAsync(Hrms.Infrastructure.Persistence.Tenancy.TenantDatabaseService.FeatureExtensionSchemaSql, ct);
                         await RunOneTimeKeyGroupCleanupMigrationAsync(tenantDb, company.Code, company.DatabaseName, logger, ct);
                         await EnsureDefaultKeyGroupsBackfilledAsync(tenantDb, company.Code, company.DatabaseName, logger, ct);
                         await RunPunchAndTenantSettingsMigrationAsync(tenantDb, company.Code, company.DatabaseName, configuration, logger, ct);
@@ -815,6 +598,7 @@ IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_AttendanceRecords_Empl
         HrmsDbContext db,
         IPasswordHasher hasher,
         ILogger logger,
+        bool isProduction,
         CancellationToken ct)
     {
         try
@@ -822,9 +606,11 @@ IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_AttendanceRecords_Empl
             var superAdminRole = await db.Roles.FirstOrDefaultAsync(r => r.Code == "SuperAdmin", ct);
             var companyAdminRole = await db.Roles.FirstOrDefaultAsync(r => r.Code == "CompanyAdmin", ct);
             var hrRole = await db.Roles.FirstOrDefaultAsync(r => r.Code == "HrManager", ct);
+            var isFreshDatabase = !await db.Users.AnyAsync(ct);
 
-            // 1. Ensure SuperAdmin: admin@hrnexus.com / Admin@12345
-            if (superAdminRole != null)
+            // Accounts with published passwords are for development only. Production uses SUPERADMIN_EMAIL / SUPERADMIN_PASSWORD.
+            // They are created once. An existing account is never reset, reactivated or re-roled on restart.
+            if (!isProduction && superAdminRole != null && !await db.Users.AnyAsync(u => u.RoleId == superAdminRole.Id, ct))
             {
                 var superNorm = DbSeeder.SuperAdminEmail.ToUpperInvariant();
                 var admin = await db.Users.FirstOrDefaultAsync(u => u.NormalizedEmail == superNorm, ct);
@@ -842,21 +628,10 @@ IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_AttendanceRecords_Empl
                     };
                     db.Users.Add(admin);
                 }
-                else
-                {
-                    admin.Email = DbSeeder.SuperAdminEmail;
-                    admin.NormalizedEmail = superNorm;
-                    admin.IsActive = true;
-                    admin.RoleId = superAdminRole.Id;
-                    if (!hasher.Verify(DbSeeder.SuperAdminPassword, admin.PasswordHash))
-                    {
-                        admin.PasswordHash = hasher.Hash(DbSeeder.SuperAdminPassword);
-                    }
-                }
             }
 
             // 2. Ensure default tenant CompanyAdmin exists (never overwrite an edited email/password on restart)
-            if (companyAdminRole != null)
+            if (!isProduction && companyAdminRole != null)
             {
                 var hasCompanyAdmin = await db.Users.AnyAsync(u => u.RoleId == companyAdminRole.Id, ct);
                 if (!hasCompanyAdmin)
@@ -876,8 +651,8 @@ IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_AttendanceRecords_Empl
                 }
             }
 
-            // 3. Ensure HR Manager: hr@hrnexus.com / Hr@12345
-            if (hrRole != null)
+            // 3. Default HR Manager, only on a database that has no users yet
+            if (!isProduction && hrRole != null && isFreshDatabase)
             {
                 var hr = await db.Users.FirstOrDefaultAsync(u => u.NormalizedEmail == "HR@HRNEXUS.COM", ct);
                 if (hr == null)
@@ -890,22 +665,29 @@ IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_AttendanceRecords_Empl
                         Initials = "HR",
                         RoleId = hrRole.Id,
                         IsActive = true,
-                        PasswordHash = hasher.Hash("Hr@12345")
+                        PasswordHash = hasher.Hash(DbSeeder.HrManagerPassword)
                     };
                     db.Users.Add(hr);
-                }
-                else
-                {
-                    hr.IsActive = true;
-                    hr.RoleId = hrRole.Id;
-                    if (!hasher.Verify("Hr@12345", hr.PasswordHash) && !hasher.Verify("Admin@123", hr.PasswordHash))
-                    {
-                        hr.PasswordHash = hasher.Hash("Hr@12345");
-                    }
                 }
             }
 
             await db.SaveChangesAsync(ct);
+
+            var defaults = new (string Email, string Password)[]
+            {
+                (DbSeeder.SuperAdminEmail, DbSeeder.SuperAdminPassword),
+                (DbSeeder.CompanyAdminEmail, DbSeeder.CompanyAdminPassword),
+                (DbSeeder.HrManagerEmail, DbSeeder.HrManagerPassword),
+            };
+            foreach (var (email, password) in defaults)
+            {
+                var normalized = email.ToUpperInvariant();
+                var account = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.NormalizedEmail == normalized && u.IsActive, ct);
+                if (account is not null && hasher.Verify(password, account.PasswordHash))
+                {
+                    logger.LogWarning("[SECURITY WARNING] Account {Email} still uses the published default password. Change it now.", email);
+                }
+            }
         }
         catch (Exception ex)
         {
@@ -922,7 +704,6 @@ IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_AttendanceRecords_Empl
         try
         {
             var employeeRole = await db.Roles.FirstOrDefaultAsync(r => r.Code == "Employee", ct);
-            var hrRole = await db.Roles.FirstOrDefaultAsync(r => r.Code == "HrManager", ct);
             if (employeeRole == null) return;
 
             var employees = await db.Employees.ToListAsync(ct);
@@ -972,6 +753,7 @@ IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_AttendanceRecords_Empl
 
             var updatedCount = 0;
             var createdCount = 0;
+            var erasedCount = 0;
 
             foreach (var emp in employees)
             {
@@ -979,7 +761,8 @@ IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_AttendanceRecords_Empl
 
                 var empEmail = emp.Email.Trim().ToLowerInvariant();
                 var normEmail = empEmail.ToUpperInvariant();
-                var rawPassword = !string.IsNullOrWhiteSpace(emp.Password) ? emp.Password.Trim() : "Employee@123";
+                // Legacy plain-text value: moved into the user's hash below, then erased.
+                var legacyPassword = string.IsNullOrWhiteSpace(emp.Password) ? null : emp.Password.Trim();
 
                 // Match by NormalizedEmail FIRST to prevent duplicate key conflicts
                 var matchedUser = users.FirstOrDefault(u => u.NormalizedEmail == normEmail || string.Equals(u.Email?.Trim(), empEmail, StringComparison.OrdinalIgnoreCase));
@@ -999,17 +782,15 @@ IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_AttendanceRecords_Empl
                     var lastInitial = emp.LastName.Trim().Length > 0 ? emp.LastName.Trim()[0] : 'M';
                     var initials = $"{firstInitial}{lastInitial}".Trim().ToUpperInvariant();
 
-                    var isHr = emp.JobTitle != null && emp.JobTitle.Contains("HR", StringComparison.OrdinalIgnoreCase);
-                    var roleId = isHr && hrRole != null ? hrRole.Id : employeeRole.Id;
-
                     var newUser = new User
                     {
                         Email = empEmail,
                         NormalizedEmail = normEmail,
-                        PasswordHash = hasher.Hash(rawPassword),
+                        // Without a known password the account stays unusable until a set-password link is used.
+                        PasswordHash = hasher.Hash(legacyPassword ?? Convert.ToBase64String(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32))),
                         FullName = $"{emp.FirstName.Trim()} {emp.LastName.Trim()}".Trim(),
                         Initials = string.IsNullOrWhiteSpace(initials) ? "EM" : initials,
-                        RoleId = roleId,
+                        RoleId = employeeRole.Id,
                         EmployeeId = emp.Id,
                         IsActive = emp.Status == EmploymentStatus.Active,
                     };
@@ -1038,16 +819,9 @@ IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_AttendanceRecords_Empl
                         changed = true;
                     }
 
-                    // Backfill Employee.Password only when the existing User hash actually verifies against the default password
-                    if (string.IsNullOrWhiteSpace(emp.Password) && hasher.Verify("Employee@123", matchedUser.PasswordHash))
+                    if (legacyPassword is not null && !hasher.Verify(legacyPassword, matchedUser.PasswordHash))
                     {
-                        emp.Password = "Employee@123";
-                        changed = true;
-                    }
-                    // Sync password hash only when an explicit Employee.Password is stored
-                    else if (!string.IsNullOrWhiteSpace(emp.Password) && !hasher.Verify(emp.Password.Trim(), matchedUser.PasswordHash))
-                    {
-                        matchedUser.PasswordHash = hasher.Hash(emp.Password.Trim());
+                        matchedUser.PasswordHash = hasher.Hash(legacyPassword);
                         changed = true;
                     }
 
@@ -1088,12 +862,18 @@ IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_AttendanceRecords_Empl
                         updatedCount++;
                     }
                 }
+
+                if (emp.Password is not null)
+                {
+                    emp.Password = null;
+                    erasedCount++;
+                }
             }
 
-            if (createdCount > 0 || updatedCount > 0)
+            if (createdCount > 0 || updatedCount > 0 || erasedCount > 0)
             {
                 await db.SaveChangesAsync(ct);
-                logger.LogInformation("Employee-User credentials sync completed: {Created} accounts provisioned, {Updated} accounts updated.", createdCount, updatedCount);
+                logger.LogInformation("Employee-User credentials sync completed: {Created} accounts provisioned, {Updated} accounts updated, {Erased} plain-text passwords erased.", createdCount, updatedCount, erasedCount);
             }
         }
         catch (Exception ex)
@@ -1493,9 +1273,10 @@ IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_AttendanceRecords_Empl
                 ("PAYR", "Payroll", "/payroll", "payroll", 8),
                 ("PAYS", "Payslips", "/payslips", "payslip", 9),
                 ("ONBD", "Onboarding", "/onboarding", "onboarding", 10),
-                ("APPR", "Approvals", "/approvals", "approvals", 11),
-                ("REPT", "Reports", "/reports", "reports", 12),
-                ("SETT", "Settings", "/settings", "settings", 13),
+                ("OFFB", "Offboarding", "/offboarding", "employees", 11),
+                ("APPR", "Approvals", "/approvals", "approvals", 12),
+                ("REPT", "Reports", "/reports", "reports", 13),
+                ("SETT", "Settings", "/settings", "settings", 14),
             };
 
             var existingNavs = await db.NavigationItems.ToListAsync(ct);
@@ -1544,19 +1325,6 @@ IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_AttendanceRecords_Empl
             var hrRoles = await db.Roles
                 .Where(r => r.Code == "HrManager" || r.Name == "HR Manager")
                 .ToListAsync(ct);
-
-            if (hrRoles.Count > 0 && settingsNavIds.Count > 0)
-            {
-                var hrIds = hrRoles.Select(r => r.Id).ToList();
-                var hrSettingsPerms = await db.RoleNavigations
-                    .Where(rn => hrIds.Contains(rn.RoleId) && settingsNavIds.Contains(rn.NavigationItemId))
-                    .ToListAsync(ct);
-                if (hrSettingsPerms.Count > 0)
-                {
-                    db.RoleNavigations.RemoveRange(hrSettingsPerms);
-                    await db.SaveChangesAsync(ct);
-                }
-            }
 
             var existingPerms = await db.RoleNavigations.ToListAsync(ct);
             var existingByRoleNav = existingPerms.ToDictionary(p => $"{p.RoleId}:{p.NavigationItemId}");

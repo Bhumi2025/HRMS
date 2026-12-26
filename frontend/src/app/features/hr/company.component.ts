@@ -96,7 +96,7 @@ function emptyTenantForm(): CreateCompanyRequest {
       @if (!isSuperAdmin()) {
         <!-- Top Navigation Tabs (Fixed at Top - Red Highlighted Portion) -->
         <div class="card p-0 company-tabs-bar" style="margin-bottom: 14px; border-radius: 10px; overflow: hidden; border: 1px solid var(--border);">
-          <div style="display: flex; gap: 4px; border-bottom: 1px solid var(--border); background: var(--surface); padding: 4px 16px 0 16px;">
+          <div style="display: flex; gap: 4px; border-bottom: 1px solid var(--border); background: var(--surface); padding: 4px 16px 0 16px; overflow-x: auto;">
             @for (tab of displayTabs(); track tab.id) {
               <button
                 class="tab-btn"
@@ -270,7 +270,7 @@ function emptyTenantForm(): CreateCompanyRequest {
                   <div class="row" style="display: flex; flex-wrap: wrap; gap: 16px; margin-bottom: 16px;">
                     <div style="flex: 1; min-width: 220px;">
                       <label class="form-label" style="font-weight: 600; font-size: 13px;">Phone Number</label>
-                      <input class="form-control" type="text" [(ngModel)]="profileForm.phone" name="phone" [disabled]="!canEditCompany()" placeholder="+971 4 123 4567" />
+                      <input class="form-control" type="text" [(ngModel)]="profileForm.phone" name="phone" [disabled]="!canEditCompany()" placeholder="+91 98765 43210" />
                     </div>
                     <div style="flex: 1; min-width: 220px;">
                       <label class="form-label" style="font-weight: 600; font-size: 13px;">Website</label>
@@ -288,12 +288,45 @@ function emptyTenantForm(): CreateCompanyRequest {
                     </div>
                     <div style="flex: 1; min-width: 180px;">
                       <label class="form-label" style="font-weight: 600; font-size: 13px;">City</label>
-                      <input class="form-control" type="text" [(ngModel)]="profileForm.city" name="city" [disabled]="!canEditCompany()" placeholder="e.g. Dubai" />
+                      <input class="form-control" type="text" [(ngModel)]="profileForm.city" name="city" [disabled]="!canEditCompany()" placeholder="e.g. Mumbai" />
                     </div>
                     <div style="flex: 1; min-width: 180px;">
                       <label class="form-label" style="font-weight: 600; font-size: 13px;">Country</label>
-                      <input class="form-control" type="text" [(ngModel)]="profileForm.country" name="country" [disabled]="!canEditCompany()" placeholder="e.g. United Arab Emirates" />
+                      <input class="form-control" type="text" [(ngModel)]="profileForm.country" name="country" [disabled]="!canEditCompany()" placeholder="e.g. India" />
                     </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Office location for punches -->
+              <div class="card" style="margin-bottom: 18px; border-radius: 10px; border: 1px solid var(--border);">
+                <div class="card-header" style="background: var(--surface); padding: 14px 20px; border-bottom: 1px solid var(--border);">
+                  <div class="card-title" style="display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 15px; color: var(--text);">
+                    <span [appIcon]="'pin'"></span> Office Location for Punching
+                  </div>
+                </div>
+                <div class="card-body" style="padding: 20px;">
+                  <div style="font-size: 12.5px; color: var(--muted); margin-bottom: 12px;">
+                    Face and terminal punches are accepted only within this distance of the office. Leave latitude and longitude empty to accept punches from anywhere.
+                  </div>
+                  <div class="row" style="display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-end;">
+                    <div style="flex: 1; min-width: 160px;">
+                      <label class="form-label" for="officeLat" style="font-weight: 600; font-size: 13px;">Latitude</label>
+                      <input id="officeLat" class="form-control" type="number" step="any" min="-90" max="90" [(ngModel)]="profileForm.officeLatitude" name="officeLatitude" [disabled]="!canEditCompany()" />
+                    </div>
+                    <div style="flex: 1; min-width: 160px;">
+                      <label class="form-label" for="officeLng" style="font-weight: 600; font-size: 13px;">Longitude</label>
+                      <input id="officeLng" class="form-control" type="number" step="any" min="-180" max="180" [(ngModel)]="profileForm.officeLongitude" name="officeLongitude" [disabled]="!canEditCompany()" />
+                    </div>
+                    <div style="flex: 1; min-width: 160px;">
+                      <label class="form-label" for="officeRadius" style="font-weight: 600; font-size: 13px;">Allowed distance (metres)</label>
+                      <input id="officeRadius" class="form-control" type="number" min="20" max="5000" [(ngModel)]="profileForm.officeRadiusMeters" name="officeRadiusMeters" [disabled]="!canEditCompany()" />
+                    </div>
+                    @if (canEditCompany()) {
+                      <button type="button" class="btn btn-outline" [disabled]="locating()" (click)="useCurrentLocation()">
+                        {{ locating() ? 'Finding location...' : 'Use my current location' }}
+                      </button>
+                    }
                   </div>
                 </div>
               </div>
@@ -360,7 +393,7 @@ function emptyTenantForm(): CreateCompanyRequest {
                       (ngModelChange)="tenantSearch.set($event); tenantPage.set(1)" 
                     />
                     @if (tenantSearch()) {
-                      <button 
+                      <button aria-label="Clear" 
                         type="button" 
                         (click)="clearTenantSearch()"
                         style="position: absolute; right: 8px; background: none; border: none; font-size: 13px; cursor: pointer; color: var(--muted); padding: 2px 4px; display: flex; align-items: center;"
@@ -1426,7 +1459,7 @@ function emptyTenantForm(): CreateCompanyRequest {
               </div>
               <div class="form-group">
                 <label class="form-label">Contact Number</label>
-                <input class="form-control" [(ngModel)]="companyForm.contactNumber" placeholder="+971 4 123 4567" />
+                <input class="form-control" [(ngModel)]="companyForm.contactNumber" placeholder="+91 98765 43210" />
               </div>
             </div>
             <div class="form-group" style="margin-bottom: 12px;">
@@ -1940,7 +1973,35 @@ export class CompanyComponent implements OnInit, OnDestroy, CanComponentDeactiva
     taxNumberLabel: 'Tax Number (TRN/VAT)',
     registrationNumberLabel: 'Trade License / CIN',
     workingDaysPerWeek: 5.0,
+    officeLatitude: null,
+    officeLongitude: null,
+    officeRadiusMeters: null,
+    updateOfficeLocation: true,
   };
+  protected readonly locating = signal(false);
+
+  /** Fills the office location from this device, so nobody has to look up coordinates. */
+  protected useCurrentLocation(): void {
+    if (!navigator.geolocation) {
+      this.toast.show('This browser cannot share its location. Type the coordinates instead.', 'warning');
+      return;
+    }
+    this.locating.set(true);
+    navigator.geolocation.getCurrentPosition(
+      ({ coords }) => {
+        this.locating.set(false);
+        this.profileForm.officeLatitude = Number(coords.latitude.toFixed(6));
+        this.profileForm.officeLongitude = Number(coords.longitude.toFixed(6));
+        this.profileForm.officeRadiusMeters ??= 200;
+        this.toast.show(`Location found (accurate to about ${Math.round(coords.accuracy)} m). Save to apply it.`, 'success');
+      },
+      () => {
+        this.locating.set(false);
+        this.toast.show('Location is blocked or unavailable. Allow it in the browser or type the coordinates.', 'danger');
+      },
+      { enableHighAccuracy: true, timeout: 15000 },
+    );
+  }
   protected readonly initialProfileSnapshot = signal('');
 
   // Pagination state (for non-SuperAdmin directory & tabs 2, 3, 4)
@@ -2331,6 +2392,10 @@ export class CompanyComponent implements OnInit, OnDestroy, CanComponentDeactiva
             taxNumberLabel: data.taxNumberLabel || 'Tax Number (TRN/VAT)',
             registrationNumberLabel: data.registrationNumberLabel || 'Trade License / CIN',
             workingDaysPerWeek: data.workingDaysPerWeek ?? 5.0,
+            officeLatitude: data.officeLatitude ?? null,
+            officeLongitude: data.officeLongitude ?? null,
+            officeRadiusMeters: data.officeRadiusMeters ?? null,
+            updateOfficeLocation: true,
           };
           this.initialProfileSnapshot.set(JSON.stringify(this.profileForm));
           if (data.logoUrl) {
@@ -2947,7 +3012,7 @@ export class CompanyComponent implements OnInit, OnDestroy, CanComponentDeactiva
       const m = iso.match(/^(\d{4})-(\d{2})-(\d{2})$/);
       if (!m) return iso;
       const dt = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
-      return dt.toLocaleDateString('en-GB', { weekday: 'short', day: '2-digit', month: 'short', year: 'numeric' });
+      return dt.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
     };
     if (!h.date) return '—';
     if (h.endDate && h.endDate > h.date) {
@@ -2957,7 +3022,7 @@ export class CompanyComponent implements OnInit, OnDestroy, CanComponentDeactiva
       const fmtShort = (iso: string) => {
         const m = iso.match(/^(\d{4})-(\d{2})-(\d{2})$/);
         if (!m) return iso;
-        return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+        return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
       };
       return `${fmtShort(h.date)} – ${fmtShort(h.endDate)} (${days} days)`;
     }

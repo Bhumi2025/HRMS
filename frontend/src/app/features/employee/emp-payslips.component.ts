@@ -1,5 +1,6 @@
 import { CommonModule } from '@angular/common';
 import { Component, OnInit, computed, inject, signal } from '@angular/core';
+import { formatDisplayDate } from '../../core/utils/date.util';
 import jsPDF from 'jspdf';
 import { ApiService } from '../../core/api/api.service';
 import { CompanySettings, EmployeeDetail, Payslip as ApiPayslip } from '../../core/api/api.models';
@@ -7,6 +8,7 @@ import { IconDirective } from '../../core/icons/icon.directive';
 import { ToastService } from '../../core/services/toast.service';
 import { UiService } from '../../core/services/ui.service';
 import { CurrencyService } from '../../core/services/currency.service';
+import { payslipDeductions, payslipEarnings } from '../../core/utils/payroll-utils';
 import { SelectComponent, SelectOption } from '../../shared/select.component';
 import { TablePaginationComponent, paginateSlice } from '../../shared/table-pagination.component';
 
@@ -148,7 +150,7 @@ export class EmpPayslipsComponent implements OnInit {
     this.payslips().map((p) => ({
       id: p.id,
       m: `${this.monthName(p.month)} ${p.year}`,
-      date: p.payDate,
+      date: formatDisplayDate(p.payDate),
       days: p.workingDays,
       gross: this.money(p.basicSalary + p.allowances),
       ded: this.money(p.deductions),
@@ -194,9 +196,8 @@ export class EmpPayslipsComponent implements OnInit {
     const payslip = this.payslips().find((p) => p.id === row.id);
     if (payslip) {
       this.breakdown.set([
-        ['Basic Salary', this.money(payslip.basicSalary)],
-        ['Allowances', this.money(payslip.allowances)],
-        ['Deductions', `-${this.money(payslip.deductions)}`, 'var(--danger)'],
+        ...payslipEarnings(payslip).map(([l, v]): [string, string] => [l, this.money(v)]),
+        ...payslipDeductions(payslip).map(([l, v]): [string, string, string] => [l, `-${this.money(v)}`, 'var(--danger)']),
         ['Net Pay', this.money(payslip.netPay), 'var(--p)'],
       ]);
     }
@@ -292,7 +293,7 @@ export class EmpPayslipsComponent implements OnInit {
     doc.text(emp?.bankName || payslip.bankName || '—', 138, 48);
     doc.text(emp?.accountNumber || payslip.accountNumber || '—', 138, 54);
     doc.text(emp?.paymentMode || 'Bank Transfer', 138, 60);
-    doc.text(payslip.payDate || '—', 138, 66);
+    doc.text(formatDisplayDate(payslip.payDate), 138, 66);
 
     // Attendance & Working Days Summary Box
     doc.setFillColor(243, 244, 246);
@@ -300,15 +301,14 @@ export class EmpPayslipsComponent implements OnInit {
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(8.5);
     doc.setTextColor(17, 24, 39);
-    const payableDays = payslip.workingDays || 21;
+    const payableDays = payslip.workingDays - (payslip.unpaidDays ?? 0);
     doc.text(`Total Payable Days: ${payableDays}`, 18, 84.5);
 
     doc.setFont('helvetica', 'normal');
     doc.setTextColor(75, 85, 99);
     const unpaidDays = payslip.unpaidDays ?? 0;
     const paidDays = payslip.paidLeaveDays ?? 0;
-    const workedDays = payslip.workedDays ?? payableDays;
-    doc.text(`Worked: ${workedDays}  |  Unpaid (LOP): ${unpaidDays}  |  Paid Leave: ${paidDays}`, 85, 84.5);
+    doc.text(`Working Days: ${payslip.workingDays}  |  Unpaid (LOP): ${unpaidDays}  |  Paid Leave: ${paidDays}`, 85, 84.5);
 
     // Earnings & Deductions Tables (Side by Side)
     let y = 94;
@@ -320,9 +320,9 @@ export class EmpPayslipsComponent implements OnInit {
     doc.setFontSize(8.5);
     doc.setTextColor(31, 41, 55);
     doc.text('EARNINGS', 18, y + 5.5);
-    doc.text(`AMOUNT (${emp?.currency || 'USD'})`, 101, y + 5.5, { align: 'right' });
+    doc.text(`AMOUNT (${this.currencyService.currencyCode()})`, 101, y + 5.5, { align: 'right' });
     doc.text('DEDUCTIONS', 109, y + 5.5);
-    doc.text(`AMOUNT (${emp?.currency || 'USD'})`, 192, y + 5.5, { align: 'right' });
+    doc.text(`AMOUNT (${this.currencyService.currencyCode()})`, 192, y + 5.5, { align: 'right' });
 
     y += 13;
     doc.setFont('helvetica', 'normal');
@@ -334,17 +334,18 @@ export class EmpPayslipsComponent implements OnInit {
     const grossVal = basicVal + allowVal;
     const dedVal = payslip.deductions || 0;
 
-    // Row 1: Basic Salary
-    doc.text('Basic Salary', 18, y);
-    doc.text(this.currencyService.formatForPdf(basicVal), 101, y, { align: 'right' });
-    doc.text('Loss of Pay (LOP) / Deductions', 109, y);
-    doc.text(this.currencyService.formatForPdf(dedVal), 192, y, { align: 'right' });
+    const earnings = payslipEarnings(payslip);
+    const deductions = payslipDeductions(payslip);
+    earnings.forEach(([label, value], i) => {
+      doc.text(label, 18, y + i * 6);
+      doc.text(this.currencyService.formatForPdf(value), 101, y + i * 6, { align: 'right' });
+    });
+    deductions.forEach(([label, value], i) => {
+      doc.text(label, 109, y + i * 6);
+      doc.text(this.currencyService.formatForPdf(value), 192, y + i * 6, { align: 'right' });
+    });
 
-    // Row 2: Allowances
     y += 8;
-    doc.text('Allowances', 18, y);
-    doc.text(this.currencyService.formatForPdf(allowVal), 101, y, { align: 'right' });
-
     // Totals Box
     y += 10;
     doc.setFillColor(249, 250, 251);
@@ -364,7 +365,7 @@ export class EmpPayslipsComponent implements OnInit {
     doc.setDrawColor(16, 185, 129); // #10b981
     doc.roundedRect(14, y, 182, 18, 2, 2, 'FD');
 
-    const netVal = payslip.netPay || (grossVal - dedVal);
+    const netVal = payslip.netPay;
     doc.setTextColor(6, 95, 70); // #065f46
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(10.5);
@@ -390,7 +391,7 @@ export class EmpPayslipsComponent implements OnInit {
   }
 
   private money(value: number): string {
-    return this.currencyService.format(value);
+    return this.currencyService.formatWithDecimals(value);
   }
 
   private monthName(month: number): string {

@@ -1,5 +1,5 @@
 import { CommonModule } from '@angular/common';
-import { Component, ElementRef, OnDestroy, OnInit, ViewChild, computed, inject, signal } from '@angular/core';
+import { Component, ElementRef, OnDestroy, OnInit, ViewChild, computed, effect, inject, signal } from '@angular/core';
 import { Router } from '@angular/router';
 import { ApiService } from '../../core/api/api.service';
 import { EnrolledFace } from '../../core/api/api.models';
@@ -12,6 +12,8 @@ import { extractApiError, isValidEmail, validatePersonName } from '../../core/ut
 import { SelectComponent, SelectOption } from '../../shared/select.component';
 import { KeyGroupSelectComponent } from '../../shared/key-select.component';
 import { KeyGroupCacheService } from '../../core/services/key-group-cache.service';
+import { SessionService } from '../../core/services/session.service';
+import { environment } from '../../../environments/environment';
 
 interface AccountItem {
   l: string;
@@ -69,7 +71,7 @@ interface AccountItem {
               }
             </div>
             <div>
-              <div style="font-weight: 700; color: var(--text); margin-bottom: 2px">Profile Photo &amp; Face Biometrics<span class="req">*</span></div>
+              <div style="font-weight: 700; color: var(--text); margin-bottom: 2px">Profile Photo &amp; Face Biometrics@if (requireFaceBiometrics) {<span class="req">*</span>}</div>
               <div style="color: #6b7280; margin-bottom: 10px">
                 {{ isFaceEnrolled() ? 'Profile photo & facial scan ready for attendance verification and login.' : 'Register facial biometric identity now for attendance verification & login (JPG/PNG up to 2MB, or webcam scan).' }}
               </div>
@@ -193,8 +195,11 @@ interface AccountItem {
               }
             </div>
             <div class="form-group">
-              <label class="form-label">Gender</label>
-              <app-key-select groupCode="GENDER" [value]="personal().gender" (valueChange)="patchP('gender', $event)" width="100%" />
+              <label class="form-label">Gender<span class="req">*</span></label>
+              <app-key-select groupCode="GENDER" [value]="personal().gender" (valueChange)="patchP('gender', $event); clearError('gender')" width="100%" />
+              @if (fieldError('gender')) {
+                <div class="field-error-msg">{{ fieldError('gender') }}</div>
+              }
             </div>
             <div class="form-group">
               <label class="form-label">Marital Status</label>
@@ -206,19 +211,19 @@ interface AccountItem {
             </div>
             <div class="form-group">
               <label class="form-label">City</label>
-              <input class="form-control" placeholder="San Francisco" [value]="personal().city" (input)="patchP('city', $any($event.target).value)" />
+              <input class="form-control" placeholder="City" [value]="personal().city" (input)="patchP('city', $any($event.target).value)" />
             </div>
             <div class="form-group">
               <label class="form-label">State</label>
-              <input class="form-control" placeholder="CA" [value]="personal().state" (input)="patchP('state', $any($event.target).value)" />
+              <input class="form-control" placeholder="State" [value]="personal().state" (input)="patchP('state', $any($event.target).value)" />
             </div>
             <div class="form-group">
               <label class="form-label">Country</label>
-              <input class="form-control" placeholder="USA" [value]="personal().country" (input)="patchP('country', $any($event.target).value)" />
+              <input class="form-control" placeholder="Country" [value]="personal().country" (input)="patchP('country', $any($event.target).value)" />
             </div>
             <div class="form-group" style="grid-column: 1/-1">
               <label class="form-label">Residential Address</label>
-              <textarea class="form-control" rows="3" placeholder="123 Innovation Drive, Apt 4B" [value]="personal().address" (input)="patchP('address', $any($event.target).value)"></textarea>
+              <textarea class="form-control" rows="3" placeholder="Flat, building, street" [value]="personal().address" (input)="patchP('address', $any($event.target).value)"></textarea>
             </div>
           </div>
         }
@@ -265,7 +270,7 @@ interface AccountItem {
             </div>
             <div class="form-group">
               <label class="form-label">Work Location</label>
-              <input class="form-control" placeholder="Dubai HQ" [value]="job().workLocation" (input)="patchJ('workLocation', $any($event.target).value)" />
+              <input class="form-control" placeholder="Head Office" [value]="job().workLocation" (input)="patchJ('workLocation', $any($event.target).value)" />
             </div>
             <div class="form-group">
               <label class="form-label">Shift</label>
@@ -288,7 +293,7 @@ interface AccountItem {
 
         <!-- STEP 2: SALARY -->
         @if (step() === 2) {
-          <div class="ob-grid ob-grid-3">
+          <div class="ob-grid ob-grid-2">
             <div class="form-group">
               <label class="form-label">Basic Salary<span class="req">*</span></label>
               <input 
@@ -306,37 +311,42 @@ interface AccountItem {
               <label class="form-label">Payment Mode</label>
               <app-key-select groupCode="PAYMENT_MODE" [value]="salary().paymentMode" (valueChange)="patchS('paymentMode', $event)" width="100%" />
             </div>
-            <div class="form-group">
-              <label class="form-label">Bank Name</label>
-              <input 
-                class="form-control" 
-                [class.is-invalid]="!!fieldError('bankName')"
-                placeholder="Emirates NBD" 
-                [value]="salary().bankName" 
-                (input)="patchS('bankName', $any($event.target).value); clearError('bankName')" 
-              />
-              @if (fieldError('bankName')) {
-                <div class="field-error-msg">{{ fieldError('bankName') }}</div>
-              }
-            </div>
-            <div class="form-group">
-              <label class="form-label">Account Number</label>
-              <input 
-                class="form-control" 
-                [class.is-invalid]="!!fieldError('accountNumber')"
-                placeholder="1234567890" 
-                [value]="salary().accountNumber" 
-                (input)="patchS('accountNumber', $any($event.target).value); clearError('accountNumber')" 
-              />
-              @if (fieldError('accountNumber')) {
-                <div class="field-error-msg">{{ fieldError('accountNumber') }}</div>
-              }
-            </div>
-            <div class="form-group">
-              <label class="form-label">IFSC Code</label>
-              <input class="form-control" placeholder="e.g. HDFC0001234" [value]="salary().ifscCode" (input)="patchS('ifscCode', $any($event.target).value)" />
-            </div>
           </div>
+
+          @if (isBankPayment()) {
+            <div class="ob-grid ob-grid-3" style="margin-top: 14px;">
+              <div class="form-group">
+                <label class="form-label">Bank Name<span class="req">*</span></label>
+                <input
+                  class="form-control"
+                  [class.is-invalid]="!!fieldError('bankName')"
+                  placeholder="Emirates NBD"
+                  [value]="salary().bankName"
+                  (input)="patchS('bankName', $any($event.target).value); clearError('bankName')"
+                />
+                @if (fieldError('bankName')) {
+                  <div class="field-error-msg">{{ fieldError('bankName') }}</div>
+                }
+              </div>
+              <div class="form-group">
+                <label class="form-label">Account Number<span class="req">*</span></label>
+                <input
+                  class="form-control"
+                  [class.is-invalid]="!!fieldError('accountNumber')"
+                  placeholder="1234567890"
+                  [value]="salary().accountNumber"
+                  (input)="patchS('accountNumber', $any($event.target).value); clearError('accountNumber')"
+                />
+                @if (fieldError('accountNumber')) {
+                  <div class="field-error-msg">{{ fieldError('accountNumber') }}</div>
+                }
+              </div>
+              <div class="form-group">
+                <label class="form-label">IFSC Code</label>
+                <input class="form-control" placeholder="e.g. HDFC0001234" [value]="salary().ifscCode" (input)="patchS('ifscCode', $any($event.target).value)" />
+              </div>
+            </div>
+          }
         }
 
         <!-- STEP 3: ACCOUNT -->
@@ -540,7 +550,7 @@ interface AccountItem {
                 </div>
               } @else {
                 <div style="max-width: 560px; margin: 12px auto 24px; background: var(--warning-soft); border: 1px solid rgba(245, 158, 11, 0.35); color: var(--warning-text); padding: 12px 16px; border-radius: 10px; font-size: 13px; text-align: left;">
-                  <strong>Employee created, but email delivery failed.</strong>
+                  <strong>Employee created, but no email was sent.</strong>
                   @if (welcomeEmailError()) {
                     <div style="margin-top: 4px; font-size: 12px;">{{ welcomeEmailError() }}</div>
                   }
@@ -609,7 +619,7 @@ interface AccountItem {
                   <button class="btn btn-outline btn-sm" (click)="step.set(2)">Edit</button>
                 </div>
                 <div class="ob-grid ob-grid-3" style="padding: 11px">
-                  @for (f of salaryReview; track f[1]) {
+                  @for (f of salaryReview(); track f[1]) {
                     <div>
                       <div style="font-size: 13px; color: var(--muted); margin-bottom: 2px">{{ f[0] }}</div>
                       <div style="font-size: 13px; font-weight: 600; color: var(--text)">{{ value(salary()[f[1]]) }}</div>
@@ -896,8 +906,6 @@ interface AccountItem {
       }
       .ob-card-body {
         padding: 15px;
-        max-height: calc(100vh - 372px);
-        overflow-y: auto;
       }
       .ob-card-footer {
         padding: 10px;
@@ -994,11 +1002,6 @@ interface AccountItem {
         .ob-grid-3,
         .ob-grid-4 {
           grid-template-columns: repeat(2, 1fr);
-        }
-      }
-      @media (max-width: 768px) {
-        .ob-card-body {
-          max-height: calc(100vh - 340px);
         }
       }
       @media (max-width: 600px) {
@@ -1427,8 +1430,37 @@ export class OnboardingComponent implements OnInit, OnDestroy {
   protected readonly toast = inject(ToastService);
   private readonly api = inject(ApiService);
   private readonly keyGroupCache = inject(KeyGroupCacheService);
+  private readonly session = inject(SessionService);
   protected readonly faceService = inject(FaceRecognitionService);
   protected readonly currencyService = inject(CurrencyService);
+
+  private draftHydrated = false;
+
+  private readonly _persistDraftEffect = effect(() => {
+    const step = this.step();
+    const submitted = this.submitted();
+    const personal = this.personal();
+    const job = this.job();
+    const salary = this.salary();
+    const accountForm = this.accountForm();
+    const enrolledFacePhoto = this.enrolledFacePhoto();
+    const enrolledFaceDescriptor = this.enrolledFaceDescriptor();
+    const emailTouched = this.emailTouched();
+    const phoneTouched = this.phoneTouched();
+
+    if (!this.draftHydrated || submitted) return;
+    this.saveDraft({
+      step,
+      personal,
+      job,
+      salary,
+      accountForm,
+      enrolledFacePhoto,
+      enrolledFaceDescriptor,
+      emailTouched,
+      phoneTouched,
+    });
+  });
 
   @ViewChild('obFaceVideo') private obFaceVideoRef?: ElementRef<HTMLVideoElement>;
   @ViewChild('obFaceCanvas') private obFaceCanvasRef?: ElementRef<HTMLCanvasElement>;
@@ -1437,6 +1469,7 @@ export class OnboardingComponent implements OnInit, OnDestroy {
   protected readonly showFaceModal = signal(false);
   protected readonly cameraActive = signal(false);
   protected readonly faceCapturing = signal(false);
+  protected readonly requireFaceBiometrics = environment.requireFaceBiometricsOnOnboarding;
   protected readonly enrolledFaceDescriptor = signal<number[] | null>(null);
   protected readonly enrolledFacePhoto = signal<string | null>(null);
   protected readonly isFaceEnrolled = computed(() => this.enrolledFaceDescriptor() !== null);
@@ -1492,6 +1525,8 @@ export class OnboardingComponent implements OnInit, OnDestroy {
   });
 
   ngOnInit(): void {
+    this.restoreDraft();
+    this.draftHydrated = true;
     this.keyGroupCache.clearCache();
     this.loadEnrolledFacesCache();
     this.api.departments().subscribe({
@@ -1529,7 +1564,7 @@ export class OnboardingComponent implements OnInit, OnDestroy {
         const list = shifts || [];
         this.masterShiftsList = list;
         const opts = list.map((s) => ({ v: s.id, l: `${s.name} (${s.startTime} - ${s.endTime})` }));
-        this.shiftOptions.set(opts);
+        this.shiftOptions.set(opts.length > 0 ? opts : [{ v: '', l: 'No shifts configured', disabled: true }]);
         const currentShiftId = this.job().shiftId;
         const matched = list.find((s) => s.id === currentShiftId) ?? list[0];
         if (matched) {
@@ -1537,9 +1572,12 @@ export class OnboardingComponent implements OnInit, OnDestroy {
             ...j,
             shiftId: matched.id,
             shift: `${matched.name} (${matched.startTime} - ${matched.endTime})`,
-            payrollGroupId: matched.defaultPayrollGroupId && this.payrollGroupOptions().some((g) => g.v === matched.defaultPayrollGroupId)
-              ? matched.defaultPayrollGroupId
-              : j.payrollGroupId,
+            payrollGroupId:
+              j.shiftId === matched.id && j.payrollGroupId
+                ? j.payrollGroupId
+                : matched.defaultPayrollGroupId && this.payrollGroupOptions().some((g) => g.v === matched.defaultPayrollGroupId)
+                  ? matched.defaultPayrollGroupId
+                  : j.payrollGroupId,
           }));
         }
       },
@@ -1616,9 +1654,9 @@ export class OnboardingComponent implements OnInit, OnDestroy {
     email: '',
     phone: '',
     dob: '',
-    gender: 'Male',
-    maritalStatus: 'Married',
-    bloodGroup: 'O+',
+    gender: '',
+    maritalStatus: '',
+    bloodGroup: '',
     city: '',
     state: '',
     country: '',
@@ -1692,13 +1730,21 @@ export class OnboardingComponent implements OnInit, OnDestroy {
     ['Notice Period', 'noticePeriod'],
   ];
 
-  protected readonly salaryReview: [string, keyof ReturnType<typeof this.salary>][] = [
-    ['Basic Salary', 'basicSalary'],
-    ['Payment Mode', 'paymentMode'],
-    ['Bank Name', 'bankName'],
-    ['Account Number', 'accountNumber'],
-    ['IFSC Code', 'ifscCode'],
-  ];
+  protected readonly isBankPayment = computed(() => {
+    const mode = (this.salary().paymentMode || '').trim().toLowerCase();
+    return mode.includes('bank') || mode.includes('wps');
+  });
+
+  protected readonly salaryReview = computed<[string, keyof ReturnType<typeof this.salary>][]>(() => {
+    const rows: [string, keyof ReturnType<typeof this.salary>][] = [
+      ['Basic Salary', 'basicSalary'],
+      ['Payment Mode', 'paymentMode'],
+    ];
+    if (this.isBankPayment()) {
+      rows.push(['Bank Name', 'bankName'], ['Account Number', 'accountNumber'], ['IFSC Code', 'ifscCode']);
+    }
+    return rows;
+  });
 
   protected readonly genderOptions: SelectOption[] = [
     { v: 'Male', l: 'Male' },
@@ -1798,6 +1844,16 @@ export class OnboardingComponent implements OnInit, OnDestroy {
   }
 
   protected patchS(key: keyof ReturnType<typeof this.salary>, value: string): void {
+    if (key === 'paymentMode') {
+      const m = (value || '').trim().toLowerCase();
+      const isBank = m.includes('bank') || m.includes('wps');
+      if (!isBank) {
+        this.salary.update((s) => ({ ...s, paymentMode: value, bankName: '', accountNumber: '', ifscCode: '' }));
+        this.clearError('bankName');
+        this.clearError('accountNumber');
+        return;
+      }
+    }
     this.salary.update((s) => ({ ...s, [key]: value }));
   }
 
@@ -1830,8 +1886,10 @@ export class OnboardingComponent implements OnInit, OnDestroy {
       delete errs['email'];
       delete errs['phone'];
       delete errs['dob'];
+      delete errs['gender'];
+      if (!this.personal().gender) errs['gender'] = 'Please select a gender.';
 
-      if (!this.isFaceEnrolled() || !this.enrolledFacePhoto()) {
+      if (this.requireFaceBiometrics && (!this.isFaceEnrolled() || !this.enrolledFacePhoto())) {
         errs['facePhoto'] = 'Profile photo and Face Biometrics are required before proceeding (JPG/PNG up to 2MB, or webcam scan).';
       }
 
@@ -1958,7 +2016,7 @@ export class OnboardingComponent implements OnInit, OnDestroy {
     if (stepIndex === 3) {
       delete errs['facePhoto'];
 
-      if (!this.isFaceEnrolled() || !this.enrolledFacePhoto()) {
+      if (this.requireFaceBiometrics && (!this.isFaceEnrolled() || !this.enrolledFacePhoto())) {
         errs['facePhoto'] = 'Profile photo and Face Biometrics are required before saving onboarding.';
       }
 
@@ -2199,7 +2257,7 @@ export class OnboardingComponent implements OnInit, OnDestroy {
       currency: this.currencyService.currencyCode(),
       dateOfBirth: this.toIso(personal.dob),
       gender: this.mapGender(personal.gender),
-      maritalStatus: personal.maritalStatus,
+      maritalStatus: personal.maritalStatus || null,
       bloodGroup: personal.bloodGroup || null,
       address: personal.address.trim() || null,
       city: personal.city.trim() || null,
@@ -2219,7 +2277,8 @@ export class OnboardingComponent implements OnInit, OnDestroy {
     const finalizeSuccess = (created?: any) => {
       this.submitting.set(false);
       this.submitted.set(true);
-      const sent = created?.welcomeEmailSent !== false;
+      this.clearDraft();
+      const sent = created?.welcomeEmailSent === true;
       this.welcomeEmailSent.set(sent);
       this.welcomeEmailError.set(created?.welcomeEmailError ?? null);
       this.generatedSetPasswordUrl.set(created?.setPasswordUrl ?? null);
@@ -2228,7 +2287,7 @@ export class OnboardingComponent implements OnInit, OnDestroy {
       if (sent) {
         this.toast.show('Employee onboarded and welcome email sent!', 'success');
       } else {
-        this.toast.show('Employee onboarded, but welcome email failed. Please copy and share the Set-Password link.', 'warning');
+        this.toast.show('Employee onboarded, but no welcome email was sent. Please copy and share the Set-Password link.', 'warning');
       }
     };
 
@@ -2240,22 +2299,6 @@ export class OnboardingComponent implements OnInit, OnDestroy {
         if (this.enrolledFaceDescriptor()) {
           const descriptorStr = JSON.stringify(this.enrolledFaceDescriptor());
           const photo = this.enrolledFacePhoto() || '';
-
-          const record: EnrolledFace = {
-            employeeId: empId,
-            employeeCode: empCode,
-            fullName,
-            department: job.department,
-            avatarUrl: photo,
-            faceDescriptor: descriptorStr,
-          };
-
-          try {
-            localStorage.setItem('hrms_face_' + empId, JSON.stringify(record));
-            localStorage.setItem('hrms_face_' + empCode.toLowerCase(), JSON.stringify(record));
-            localStorage.setItem('hrms_face_' + fullName.toLowerCase(), JSON.stringify(record));
-            localStorage.setItem('hrms_face_' + personal.email.toLowerCase(), JSON.stringify(record));
-          } catch {}
 
           this.api.enrollFace(empId, {
             faceDescriptor: descriptorStr,
@@ -2332,6 +2375,7 @@ export class OnboardingComponent implements OnInit, OnDestroy {
   }
 
   protected restart(): void {
+    this.clearDraft();
     const defaultDept = this.deptOptions()[0]?.v || 'General';
     this.step.set(0);
     this.submitted.set(false);
@@ -2350,9 +2394,9 @@ export class OnboardingComponent implements OnInit, OnDestroy {
       email: '',
       phone: '',
       dob: '',
-      gender: 'Male',
-      maritalStatus: 'Married',
-      bloodGroup: 'O+',
+      gender: '',
+      maritalStatus: '',
+      bloodGroup: '',
       city: '',
       state: '',
       country: '',
@@ -2385,6 +2429,79 @@ export class OnboardingComponent implements OnInit, OnDestroy {
 
   protected goEmployees(): void {
     void this.router.navigateByUrl('/employees');
+  }
+
+  private get draftStorageKey(): string {
+    const company = (this.session.user()?.companyCode || 'default').toLowerCase();
+    const userId = this.session.user()?.id || 'anon';
+    return `hrms_onboarding_draft:${company}:${userId}`;
+  }
+
+  private saveDraft(draft: {
+    step: number;
+    personal: Record<string, unknown>;
+    job: Record<string, unknown>;
+    salary: Record<string, unknown>;
+    accountForm: Record<string, unknown>;
+    enrolledFacePhoto: string | null;
+    enrolledFaceDescriptor: number[] | null;
+    emailTouched: boolean;
+    phoneTouched: boolean;
+  }): void {
+    try {
+      sessionStorage.setItem(this.draftStorageKey, JSON.stringify(draft));
+    } catch {
+      // Fallback without potentially large photo/descriptor if sessionStorage quota is tight.
+      try {
+        sessionStorage.setItem(
+          this.draftStorageKey,
+          JSON.stringify({ ...draft, enrolledFacePhoto: null, enrolledFaceDescriptor: null })
+        );
+      } catch {}
+    }
+  }
+
+  private restoreDraft(): void {
+    try {
+      const raw = sessionStorage.getItem(this.draftStorageKey);
+      if (!raw) return;
+      const draft = JSON.parse(raw);
+      if (!draft || typeof draft !== 'object') return;
+
+      if (typeof draft.step === 'number' && draft.step >= 0 && draft.step < this.steps.length) {
+        this.step.set(draft.step);
+      }
+      if (draft.personal && typeof draft.personal === 'object') {
+        this.personal.update((cur) => ({ ...cur, ...draft.personal }));
+      }
+      if (draft.job && typeof draft.job === 'object') {
+        this.job.update((cur) => ({ ...cur, ...draft.job }));
+      }
+      if (draft.salary && typeof draft.salary === 'object') {
+        this.salary.update((cur) => ({ ...cur, ...draft.salary }));
+      }
+      if (draft.accountForm && typeof draft.accountForm === 'object') {
+        this.accountForm.update((cur) => ({ ...cur, ...draft.accountForm }));
+      }
+      if (typeof draft.enrolledFacePhoto === 'string' || draft.enrolledFacePhoto === null) {
+        this.enrolledFacePhoto.set(draft.enrolledFacePhoto);
+      }
+      if (Array.isArray(draft.enrolledFaceDescriptor) || draft.enrolledFaceDescriptor === null) {
+        this.enrolledFaceDescriptor.set(draft.enrolledFaceDescriptor);
+      }
+      if (typeof draft.emailTouched === 'boolean') {
+        this.emailTouched.set(draft.emailTouched);
+      }
+      if (typeof draft.phoneTouched === 'boolean') {
+        this.phoneTouched.set(draft.phoneTouched);
+      }
+    } catch {}
+  }
+
+  private clearDraft(): void {
+    try {
+      sessionStorage.removeItem(this.draftStorageKey);
+    } catch {}
   }
 
   ngOnDestroy(): void {

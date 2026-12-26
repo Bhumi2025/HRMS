@@ -155,7 +155,7 @@ public interface IPayrollService
 
     Task<IReadOnlyList<PayslipDto>> GetPayslipsForEmployeeAsync(Guid employeeId, CancellationToken ct = default);
 
-    Task<PayrollRunPreviewDto> GetRunPreviewAsync(int month, int year, decimal defaultReductionPercent = 0, CancellationToken ct = default);
+    Task<PayrollRunPreviewDto> GetRunPreviewAsync(int month, int year, decimal defaultReductionPercent = 0, CancellationToken ct = default, bool deductUnrecordedDays = false);
 
     Task<PayrollRunDto> RunPayrollAsync(RunPayrollRequest request, CancellationToken ct = default);
 

@@ -1,6 +1,9 @@
 import { inject } from '@angular/core';
 import { CanActivateFn, Router } from '@angular/router';
+import { catchError, map, of } from 'rxjs';
+import { ApiService } from './api/api.service';
 import { ROLE_LANDING } from './data/nav-config';
+import { PermissionService } from './services/permission.service';
 import { SessionService } from './services/session.service';
 
 /** Blocks the app shell unless a role has been chosen at the login screen. */
@@ -44,7 +47,21 @@ export const nonEmployeeGuard: CanActivateFn = () => {
 /** Restricts Company Settings (Key Groups, Navigation, Roles) to Super Admin and Company Admin only. */
 export const adminOnlyGuard: CanActivateFn = () => {
   const session = inject(SessionService);
+  const perms = inject(PermissionService);
+  const api = inject(ApiService);
   const router = inject(Router);
   const role = session.role();
-  return role === 'Super Admin' || role === 'Company Admin' ? true : router.parseUrl(session.landingPath());
+  if (role === 'Super Admin' || role === 'Company Admin') {
+    return true;
+  }
+  if (perms.isSyncedForCurrentRole()) {
+    return perms.hasModuleAccess('Settings') ? true : router.parseUrl(session.landingPath());
+  }
+  return api.userNavigation().pipe(
+    map((items) => {
+      perms.syncFromUserNavigation(items || []);
+      return perms.hasModuleAccess('Settings') ? true : router.parseUrl(session.landingPath());
+    }),
+    catchError(() => of(router.parseUrl(session.landingPath())))
+  );
 };

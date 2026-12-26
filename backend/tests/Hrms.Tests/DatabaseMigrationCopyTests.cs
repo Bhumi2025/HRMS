@@ -65,7 +65,7 @@ public sealed class DatabaseMigrationCopyTests
                 Assert.Contains("20261019112126_InitialMaster", appliedMaster);
             }
 
-            // 2. For every local tenant DB: backup, restore to copy, run MigrateAsync + EnsureSchemaSql + FeatureExtensionSchemaSql TWICE
+            // 2. For every local tenant DB: backup, restore to copy, run MigrateAsync + EnsureSchemaSql TWICE
             for (var i = 0; i < localTenantDbNames.Count; i++)
             {
                 var sourceDb = localTenantDbNames[i];
@@ -91,12 +91,10 @@ public sealed class DatabaseMigrationCopyTests
                 // First run (exactly as DatabaseBootstrap startup does)
                 await tenantCtx.Database.MigrateAsync();
                 await tenantCtx.Database.ExecuteSqlRawAsync(DatabaseBootstrap.EnsureSchemaSql);
-                await tenantCtx.Database.ExecuteSqlRawAsync(TenantDatabaseService.FeatureExtensionSchemaSql);
 
                 // Second run (must be 100% idempotent, zero errors)
                 await tenantCtx.Database.MigrateAsync();
                 await tenantCtx.Database.ExecuteSqlRawAsync(DatabaseBootstrap.EnsureSchemaSql);
-                await tenantCtx.Database.ExecuteSqlRawAsync(TenantDatabaseService.FeatureExtensionSchemaSql);
 
                 var appliedTenant = (await tenantCtx.Database.GetAppliedMigrationsAsync()).ToList();
                 Assert.Contains("20261017063407_InitialCreate", appliedTenant);
@@ -129,6 +127,9 @@ public sealed class DatabaseMigrationCopyTests
                         ("PayrollRuns", "FinalizedAtUtc"),
                         ("PayrollRuns", "ReopenAuditLog"),
                         ("OffboardingRecords", "ExitStatus"),
+                        ("PayrollGroups", "DefaultBasicSalary"),
+                        ("Payslips", "UnpaidDays"),
+                        ("CompanySettings", "OfficeLatitude"),
                     };
 
                     foreach (var (table, col) in expectedColumns)

@@ -70,10 +70,64 @@ public sealed class AuthController : ControllerBase
     [AllowAnonymous]
     [ProducesResponseType(typeof(LoginResponse), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status429TooManyRequests)]
     public async Task<ActionResult<LoginResponse>> Login(
         [FromBody] LoginRequest request,
-        CancellationToken ct) =>
-        Ok(await _auth.LoginAsync(request, ct));
+        CancellationToken ct)
+    {
+        if (LoginAttemptGuard.IsBlocked(HttpContext, request.Email))
+        {
+            return StatusCode(StatusCodes.Status429TooManyRequests, new ProblemDetails
+            {
+                Status = StatusCodes.Status429TooManyRequests,
+                Title = "Too many failed sign-in attempts. Please wait 15 minutes and try again."
+            });
+        }
+
+        try
+        {
+            var response = await _auth.LoginAsync(request, ct);
+            LoginAttemptGuard.Reset(HttpContext, request.Email);
+            return Ok(response);
+        }
+        catch (UnauthorizedException)
+        {
+            LoginAttemptGuard.RecordFailure(HttpContext, request.Email);
+            throw;
+        }
+    }
+
+    /// <summary>Emails a password reset link. The answer is the same whether or not the account exists.</summary>
+    [HttpPost("forgot-password")]
+    [AllowAnonymous]
+    [ProducesResponseType(StatusCodes.Status202Accepted)]
+    [ProducesResponseType(StatusCodes.Status429TooManyRequests)]
+    public IActionResult ForgotPassword(
+        [FromBody] ForgotPasswordRequest request,
+        [FromServices] IServiceScopeFactory scopes,
+        [FromServices] ILogger<AuthController> logger)
+    {
+        if (!EndpointRateLimiter.TryConsume(HttpContext, "forgot-password", 5, out var limited))
+        {
+            return limited!;
+        }
+
+        // Sent in the background so the response time doesn't reveal whether the account exists.
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                using var scope = scopes.CreateScope();
+                await scope.ServiceProvider.GetRequiredService<IAccountActivationService>().SendPasswordResetAsync(request);
+            }
+            catch (Exception ex)
+            {
+                logger.LogError(ex, "Sending a password reset email failed.");
+            }
+        });
+
+        return Accepted();
+    }
 
     /// <summary>Authenticates a user via facial biometric verification and returns a JWT access token.</summary>
     [HttpPost("face-login")]

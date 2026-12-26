@@ -123,6 +123,7 @@ public sealed class AttendanceController : ControllerBase
         Ok(await _attendance.GetTodayPunchesAsync(employeeId, ct));
 
     [HttpGet("overview/today")]
+    [Authorize(Policy = "ManagerOrAbove")]
     [ProducesResponseType(typeof(TodayAttendanceOverviewDto), StatusCodes.Status200OK)]
     public async Task<ActionResult<TodayAttendanceOverviewDto>> TodayOverview(
         [FromQuery] DateOnly? date,
@@ -132,14 +133,13 @@ public sealed class AttendanceController : ControllerBase
 
     /// <summary>Lists enrolled employee face descriptors for real-time Kiosk matching.</summary>
     [HttpGet("enrolled-faces")]
-    [AllowAnonymous]
     [ProducesResponseType(typeof(IReadOnlyList<EnrolledFaceDto>), StatusCodes.Status200OK)]
     public async Task<ActionResult<IReadOnlyList<EnrolledFaceDto>>> GetEnrolledFaces(CancellationToken ct) =>
         Ok(await _attendance.GetEnrolledFacesAsync(ct));
 
-    /// <summary>Submits a face recognition punch from Kiosk or Self-Service camera.</summary>
+    /// <summary>Submits a face recognition punch from an HR-unlocked kiosk or QR terminal.</summary>
     [HttpPost("face-punch")]
-    [AllowAnonymous]
+    [Authorize(Policy = "HrAdmin")]
     [ProducesResponseType(typeof(FacePunchResultDto), StatusCodes.Status200OK)]
     public async Task<ActionResult<FacePunchResultDto>> FacePunch(
         [FromBody] FacePunchRequest request,
@@ -148,7 +148,6 @@ public sealed class AttendanceController : ControllerBase
 
     /// <summary>Enrolls face biometric descriptor for an employee.</summary>
     [HttpPost("employees/{id:guid}/enroll-face")]
-    [AllowAnonymous]
     [ProducesResponseType(StatusCodes.Status200OK)]
     public async Task<IActionResult> EnrollFace(
         Guid id,
@@ -161,7 +160,6 @@ public sealed class AttendanceController : ControllerBase
 
     /// <summary>Removes enrolled face biometric descriptor for an employee.</summary>
     [HttpDelete("employees/{id:guid}/enroll-face")]
-    [AllowAnonymous]
     [ProducesResponseType(StatusCodes.Status200OK)]
     public async Task<IActionResult> RemoveFace(
         Guid id,

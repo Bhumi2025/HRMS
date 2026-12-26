@@ -44,7 +44,10 @@ public sealed class NotificationService : INotificationService
         var notifQuery = _uow.Notifications.Query();
         if (isEmployee)
         {
-            notifQuery = notifQuery.Where(n => n.UserId == null || (userId.HasValue && n.UserId == userId) || n.Title.Contains("Payslip") || n.Title.Contains("Payroll"));
+            notifQuery = notifQuery.Where(n =>
+                (userId.HasValue && n.UserId == userId) ||
+                // Unaddressed notifications are meant for HR, except company-wide news.
+                (n.UserId == null && (n.IconKey == "party" || n.TimeLabel == "HR Update" || n.Title.StartsWith("Company Document"))));
         }
         else
         {
@@ -148,7 +151,7 @@ public sealed class NotificationService : INotificationService
                 ct);
         }
 
-        if (items.Count == 0)
+        if (items.Count == 0 && !isEmployee)
         {
             var generated = new List<Notification>();
 
@@ -163,7 +166,7 @@ public sealed class NotificationService : INotificationService
                 {
                     IconKey = leave.Status == Hrms.Domain.Enums.LeaveStatus.Pending ? "calendar" : (leave.Status == Hrms.Domain.Enums.LeaveStatus.Approved ? "check" : "x"),
                     Title = leave.Status == Hrms.Domain.Enums.LeaveStatus.Pending ? "Leave Request Pending" : $"Leave {leave.Status}",
-                    Message = $"{empName} requested {leave.Days} day(s) of leave ({leave.FromDate:MMM d} - {leave.ToDate:MMM d}). Reason: {leave.Reason ?? "Standard Leave"}",
+                    Message = $"{empName} requested {leave.Days:0.#} day(s) of leave ({leave.FromDate:MMM d} - {leave.ToDate:MMM d}). Reason: {leave.Reason ?? "Standard Leave"}",
                     TimeLabel = leave.Status == Hrms.Domain.Enums.LeaveStatus.Pending ? "Pending" : "Recent",
                     IsRead = false,
                     CreatedAtUtc = leave.SubmittedAtUtc,
@@ -365,18 +368,24 @@ public sealed class NotificationService : INotificationService
     {
         var notification = await _uow.Notifications.GetByIdAsync(id, ct)
                            ?? throw NotFoundException.For("Notification", id);
+        if (!CanChange(notification)) return;
 
         notification.IsRead = true;
         _uow.Notifications.Update(notification);
         await _uow.SaveChangesAsync(ct);
     }
 
+    /// <summary>Shared notifications (no user) belong to HR; an employee must not clear them for everyone.</summary>
+    private bool CanChange(Notification notification) =>
+        notification.UserId is null ? !_currentUser.IsSelfServiceOnly() : notification.UserId == _currentUser.UserId;
+
     public async Task MarkAllReadAsync(CancellationToken ct = default)
     {
+        var includeShared = !_currentUser.IsSelfServiceOnly();
         var userId = _currentUser.UserId;
         var unread = await _uow.Notifications.ToListAsync(
             _uow.Notifications.Query()
-                .Where(n => !n.IsRead && (n.UserId == null || n.UserId == userId)),
+                .Where(n => !n.IsRead && ((includeShared && n.UserId == null) || (n.UserId != null && n.UserId == userId))),
             ct);
 
         foreach (var item in unread)
@@ -390,10 +399,11 @@ public sealed class NotificationService : INotificationService
 
     public async Task ClearAllAsync(CancellationToken ct = default)
     {
+        var includeShared = !_currentUser.IsSelfServiceOnly();
         var userId = _currentUser.UserId;
         var items = await _uow.Notifications.ToListAsync(
             _uow.Notifications.Query()
-                .Where(n => n.UserId == null || n.UserId == userId),
+                .Where(n => (includeShared && n.UserId == null) || (n.UserId != null && n.UserId == userId)),
             ct);
 
         _uow.Notifications.RemoveRange(items);
@@ -403,7 +413,7 @@ public sealed class NotificationService : INotificationService
     public async Task DeleteAsync(Guid id, CancellationToken ct = default)
     {
         var item = await _uow.Notifications.GetByIdAsync(id, ct);
-        if (item != null)
+        if (item != null && CanChange(item))
         {
             _uow.Notifications.Remove(item);
             await _uow.SaveChangesAsync(ct);
@@ -414,6 +424,7 @@ public sealed class NotificationService : INotificationService
     {
         var notification = await _uow.Notifications.GetByIdAsync(id, ct)
                            ?? throw NotFoundException.For("Notification", id);
+        if (!CanChange(notification)) return;
 
         notification.IsRead = !notification.IsRead;
         _uow.Notifications.Update(notification);
@@ -467,6 +478,10 @@ public sealed class NotificationService : INotificationService
 
         var preference = await _uow.NotificationPreferences.GetByIdAsync(preferenceId, ct)
                          ?? throw NotFoundException.For("Notification preference", id);
+        if (preference.UserId != _currentUser.UserId)
+        {
+            throw NotFoundException.For("Notification preference", id);
+        }
 
         preference.Enabled = enabled;
         _uow.NotificationPreferences.Update(preference);

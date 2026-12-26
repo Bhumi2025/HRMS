@@ -64,3 +64,16 @@ For payroll in India, have an accountant confirm PF, ESI, professional tax and T
 - C02: move holidays to the Leave page, and should assignment be automatic?
 - C06: notification, dashboard message, or both? Is probation 60 days?
 - One Gujarati line under Attendance is crossed out in the notebook, so it is not listed.
+
+## Findings from the end-to-end review
+
+Details are in [hrms-e2e-report.md](hrms-e2e-report.md). Mark Done only after a tester has retested.
+
+| IDs | Area | Status |
+|---|---|---|
+| F1 to F20 | Payroll, leave, attendance, company setup | Ready for testing |
+| F21 | PF, ESI, professional tax, TDS | Open: needs accountant-confirmed rules |
+| U1 to U17 | Screens | Ready for testing |
+| U18 | Long sidebar | Open, low priority |
+| S1 | Exposed passwords and keys | Open: change them, make the repo private, clean the history |
+| S2 to S17 | Security | Ready for testing |

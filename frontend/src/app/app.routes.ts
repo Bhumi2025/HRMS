@@ -51,6 +51,7 @@ export const routes: Routes = [
   {
     path: 'kiosk',
     title: 'Face Attendance Kiosk',
+    canActivate: [authGuard, nonEmployeeGuard],
     loadComponent: () =>
       import('./features/attendance/kiosk.component').then((m) => m.KioskComponent),
   },

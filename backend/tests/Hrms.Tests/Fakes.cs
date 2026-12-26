@@ -123,10 +123,10 @@ internal sealed class FakeTenantDatabaseService : ITenantDatabaseService
         return Task.CompletedTask;
     }
 
-    public Task RecordLoginAsync(string databaseName, Guid userId, CancellationToken ct = default, string? verifiedPlainPassword = null) =>
+    public Task RecordLoginAsync(string databaseName, Guid userId, CancellationToken ct = default) =>
         Task.CompletedTask;
 
-    public Task SetUserPasswordAsync(string databaseName, string email, string passwordHash, CancellationToken ct = default, string? plainPassword = null)
+    public Task SetUserPasswordAsync(string databaseName, string email, string passwordHash, CancellationToken ct = default)
     {
         var key = Key(databaseName, email);
         if (Users.TryGetValue(key, out var user))

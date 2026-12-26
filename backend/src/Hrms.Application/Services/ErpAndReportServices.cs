@@ -32,25 +32,13 @@ public sealed class ErpService : IErpService
         var integrations = await _uow.ErpIntegrations.ToListAsync(
             _uow.ErpIntegrations.Query().OrderBy(i => i.Name), ct);
 
-        foreach (var integration in integrations)
-        {
-            integration.LastSyncLabel = "just now";
-            if (integration.Status is ErpStatus.Connected or ErpStatus.Error)
-            {
-                integration.Status = ErpStatus.Connected;
-            }
-
-            _uow.ErpIntegrations.Update(integration);
-        }
-
-        var employeeCount = await _uow.Employees.CountAsync(ct);
-
+        // No ERP connector exists yet, so nothing is sent anywhere. Say so instead of logging a success.
         await _uow.ErpSyncLogs.AddAsync(new ErpSyncLog
         {
-            Message = $"Manual sync completed · {employeeCount} employee records",
+            Message = "Sync not run: no ERP system is connected to this HRMS yet.",
             SyncedAtUtc = DateTime.UtcNow,
-            Success = true,
-            RecordsSynced = employeeCount,
+            Success = false,
+            RecordsSynced = 0,
         }, ct);
 
         await _uow.SaveChangesAsync(ct);
@@ -258,9 +246,9 @@ public sealed class ReportService : IReportService
                 return Math.Min(r.Days, Math.Max(0, overlap));
             }));
 
-        int Used(Guid empId, Guid typeId) => used.GetValueOrDefault((empId, typeId));
+        decimal Used(Guid empId, Guid typeId) => used.GetValueOrDefault((empId, typeId));
 
-        int UsedByName(Guid empId, string typeName)
+        decimal UsedByName(Guid empId, string typeName)
         {
             var type = types.FirstOrDefault(t => t.Name.Equals(typeName, StringComparison.OrdinalIgnoreCase));
             return type is null ? 0 : Used(empId, type.Id);
@@ -332,7 +320,7 @@ public sealed class ReportService : IReportService
             .OrderBy(e => e.EmployeeCode)
             .ToList();
 
-        var records = (await _uow.Attendance.ListByDateAsync(targetDate, ct)).ToDictionary(r => r.EmployeeId);
+        var records = (await _uow.Attendance.ListByDateAsync(targetDate, ct)).GroupBy(r => r.EmployeeId).ToDictionary(g => g.Key, g => g.First());
         var punches = (await _uow.Punches.ToListAsync(
                 _uow.Punches.Query().Where(p => p.PunchTime >= dayStartUtc && p.PunchTime < dayEndUtc),
                 ct))
@@ -411,7 +399,7 @@ public sealed class ReportService : IReportService
                 _uow.Attendance.Query().Where(a => a.Date >= first && a.Date <= last),
                 ct))
             .GroupBy(a => a.EmployeeId)
-            .ToDictionary(g => g.Key, g => g.ToDictionary(x => x.Date));
+            .ToDictionary(g => g.Key, g => g.GroupBy(x => x.Date).ToDictionary(d => d.Key, d => d.First()));
 
         var leaveTypes = await _uow.LeaveTypes.ListAsync(ct);
         var leaveTypeMap = leaveTypes.ToDictionary(lt => lt.Id, lt => lt.IsPaid);
@@ -440,8 +428,7 @@ public sealed class ReportService : IReportService
             var dailyStatuses = new List<string>(daysInMonth);
 
             bool IsDateUnpaidLeave(LeaveRequest l) =>
-                (leaveTypeMap.TryGetValue(l.LeaveTypeId, out var isPaid) && !isPaid) ||
-                (l.Reason != null && l.Reason.Contains("unpaid", StringComparison.OrdinalIgnoreCase));
+                leaveTypeMap.TryGetValue(l.LeaveTypeId, out var isPaid) && !isPaid;
 
             for (var d = 1; d <= daysInMonth; d++)
             {
@@ -491,6 +478,12 @@ public sealed class ReportService : IReportService
                 }
                 else if (empLeaves != null && empLeaves.FirstOrDefault(l => l.FromDate <= date && l.ToDate >= date) is { } matchingLeave)
                 {
+                    if (matchingLeave.IsHalfDay && IsDateUnpaidLeave(matchingLeave))
+                    {
+                        halfDay++;
+                        dailyStatuses.Add("HD");
+                        continue;
+                    }
                     leave++;
                     if (!IsDateUnpaidLeave(matchingLeave))
                     {
@@ -508,7 +501,7 @@ public sealed class ReportService : IReportService
                     weekend++;
                     code = "WO";
                 }
-                else if (date < localToday)
+                else if (date < localToday && date >= emp.JoinDate)
                 {
                     absent++;
                     code = "A";

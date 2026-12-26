@@ -9,7 +9,7 @@ import { IconDirective } from '../../core/icons/icon.directive';
 import { ToastService } from '../../core/services/toast.service';
 import { UiService } from '../../core/services/ui.service';
 import { CurrencyService } from '../../core/services/currency.service';
-import { amountInWords } from '../../core/utils/payroll-utils';
+import { amountInWords, payslipDeductions, payslipEarnings } from '../../core/utils/payroll-utils';
 import { extractApiError } from '../../core/utils/validation.util';
 
 interface MailRecipient {
@@ -468,7 +468,7 @@ export class PayslipComponent implements OnInit {
 
   protected readonly selectedMonthFull = computed(() => {
     const payslip = this.selectedPayslip();
-    return payslip ? `${this.fullMonth(payslip.month)} ${payslip.year}` : 'November 2026';
+    return payslip ? `${this.fullMonth(payslip.month)} ${payslip.year}` : '—';
   });
 
   protected readonly employeeDetails = computed<[string, string][]>(() => {
@@ -497,17 +497,12 @@ export class PayslipComponent implements OnInit {
 
   protected readonly earnings = computed<[string, number][]>(() => {
     const payslip = this.selectedPayslip();
-    const employee = this.employee();
-    if (!payslip && !employee) return [];
-
-    const basic = payslip ? payslip.basicSalary : (employee?.basicSalary || 0);
-    return [['Basic Salary', basic]];
+    return payslip ? payslipEarnings(payslip) : [];
   });
 
   protected readonly deductions = computed<[string, number][]>(() => {
     const payslip = this.selectedPayslip();
-    const ded = payslip ? payslip.deductions : 0;
-    return [['Deductions (LOP / Cut)', ded]];
+    return payslip ? payslipDeductions(payslip) : [];
   });
 
   protected readonly totalEarnings = computed(() =>
@@ -519,9 +514,7 @@ export class PayslipComponent implements OnInit {
   );
 
   protected readonly netPay = computed(() => {
-    const slip = this.selectedPayslip();
-    if (slip && slip.netPay > 0) return slip.netPay;
-    return this.totalEarnings() - this.totalDeductions();
+    return this.selectedPayslip()?.netPay ?? 0;
   });
 
   protected readonly selected = signal<Set<string>>(new Set());
@@ -750,9 +743,9 @@ export class PayslipComponent implements OnInit {
     doc.setTextColor(17, 24, 39);
     doc.setFont('helvetica', 'bold');
     doc.text(payslip?.employeeName || emp?.fullName || '—', 48, 48);
-    doc.text(emp?.employeeCode || 'EMP-1001', 48, 54);
+    doc.text(emp?.employeeCode || '—', 48, 54);
     doc.text(emp?.jobTitle || 'Specialist', 48, 60);
-    doc.text(payslip?.department || emp?.department || 'Engineering', 48, 66);
+    doc.text(payslip?.department || emp?.department || '—', 48, 66);
 
     doc.text(emp?.bankName || payslip?.bankName || '—', 138, 48);
     doc.text(emp?.accountNumber || payslip?.accountNumber || '—', 138, 54);
@@ -765,15 +758,15 @@ export class PayslipComponent implements OnInit {
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(8.5);
     doc.setTextColor(17, 24, 39);
-    const payableDays = payslip?.workingDays || 21;
+    if (!payslip) return;
+    const payableDays = payslip.workingDays - (payslip.unpaidDays ?? 0);
     doc.text(`Total Payable Days: ${payableDays}`, 18, 84.5);
 
     doc.setFont('helvetica', 'normal');
     doc.setTextColor(75, 85, 99);
     const unpaidDays = payslip?.unpaidDays ?? 0;
     const paidDays = payslip?.paidLeaveDays ?? 0;
-    const workedDays = payslip?.workedDays ?? payableDays;
-    doc.text(`Worked: ${workedDays}  |  Weekly Off: 8  |  Holiday: 0  |  Unpaid (LOP): ${unpaidDays}  |  Paid Leave: ${paidDays}`, 75, 84.5);
+    doc.text(`Working Days: ${payslip.workingDays}  |  Unpaid (LOP): ${unpaidDays}  |  Paid Leave: ${paidDays}`, 75, 84.5);
 
     // Earnings & Deductions Tables (Side by Side)
     let y = 94;
@@ -785,26 +778,27 @@ export class PayslipComponent implements OnInit {
     doc.setFontSize(8.5);
     doc.setTextColor(31, 41, 55);
     doc.text('EARNINGS', 18, y + 5.5);
-    doc.text('AMOUNT (INR)', 101, y + 5.5, { align: 'right' });
+    doc.text(`AMOUNT (${this.currencyService.currencyCode()})`, 101, y + 5.5, { align: 'right' });
     doc.text('DEDUCTIONS', 109, y + 5.5);
-    doc.text('AMOUNT (INR)', 192, y + 5.5, { align: 'right' });
+    doc.text(`AMOUNT (${this.currencyService.currencyCode()})`, 192, y + 5.5, { align: 'right' });
 
     y += 13;
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(8.5);
     doc.setTextColor(75, 85, 99);
 
-    const basicVal = payslip?.basicSalary || (emp?.basicSalary || 4903);
-    const totalEarnVal = this.totalEarnings() || basicVal;
-    const dedVal = payslip?.deductions ?? (this.totalDeductions() || 0);
-
-    const pdfSym = this.currencyService.currencyPdfSymbol();
-
-    // Row 1
-    doc.text('Basic Salary', 18, y);
-    doc.text(`${pdfSym}${basicVal.toLocaleString()}.00`, 101, y, { align: 'right' });
-    doc.text('Unpaid Leave (LOP) Deduction', 109, y);
-    doc.text(`${pdfSym}${dedVal.toLocaleString()}.00`, 192, y, { align: 'right' });
+    const money = (value: number): string => this.currencyService.formatForPdf(value);
+    const earnings = this.earnings();
+    const deductions = this.deductions();
+    earnings.forEach(([label, value], i) => {
+      doc.text(label, 18, y + i * 6);
+      doc.text(money(value), 101, y + i * 6, { align: 'right' });
+    });
+    deductions.forEach(([label, value], i) => {
+      doc.text(label, 109, y + i * 6);
+      doc.text(money(value), 192, y + i * 6, { align: 'right' });
+    });
+    y += (Math.max(earnings.length, deductions.length, 1) - 1) * 6;
 
     // Totals Box
     y += 14;
@@ -815,9 +809,9 @@ export class PayslipComponent implements OnInit {
     doc.setFont('helvetica', 'bold');
     doc.setTextColor(17, 24, 39);
     doc.text('Total Gross Earnings', 18, y + 5.5);
-    doc.text(`${pdfSym}${totalEarnVal.toLocaleString()}.00`, 101, y + 5.5, { align: 'right' });
+    doc.text(money(this.totalEarnings()), 101, y + 5.5, { align: 'right' });
     doc.text('Total Deductions', 109, y + 5.5);
-    doc.text(`${pdfSym}${dedVal.toLocaleString()}.00`, 192, y + 5.5, { align: 'right' });
+    doc.text(money(this.totalDeductions()), 192, y + 5.5, { align: 'right' });
 
     // Net Pay Callout (Emerald Green)
     y += 18;
@@ -831,7 +825,7 @@ export class PayslipComponent implements OnInit {
     doc.setFontSize(10.5);
     doc.text('TOTAL NET PAYABLE:', 20, y + 8);
     doc.setFontSize(13);
-    doc.text(`${pdfSym}${netVal.toLocaleString()}.00`, 190, y + 8, { align: 'right' });
+    doc.text(money(netVal), 190, y + 8, { align: 'right' });
 
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(8);

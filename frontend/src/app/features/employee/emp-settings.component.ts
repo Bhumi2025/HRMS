@@ -1,6 +1,9 @@
 import { CommonModule } from '@angular/common';
 import { Component, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
+import { Router } from '@angular/router';
+import { validatePasswordStrength } from '../../core/utils/password-validation';
+import { SessionService } from '../../core/services/session.service';
 import { ApiService } from '../../core/api/api.service';
 import { IconDirective } from '../../core/icons/icon.directive';
 import { ToastService } from '../../core/services/toast.service';
@@ -70,6 +73,8 @@ import { ToastService } from '../../core/services/toast.service';
 export class EmpSettingsComponent {
   private readonly toast = inject(ToastService);
   private readonly api = inject(ApiService);
+  private readonly session = inject(SessionService);
+  private readonly router = inject(Router);
 
   protected currentPassword = '';
   protected newPassword = '';
@@ -89,8 +94,9 @@ export class EmpSettingsComponent {
       this.toast.show('Please enter a new password.', 'danger');
       return;
     }
-    if (next.length < 6) {
-      this.toast.show('New password must be at least 6 characters long.', 'danger');
+    const strength = validatePasswordStrength(next);
+    if (!strength.valid) {
+      this.toast.show(strength.error!, 'danger');
       return;
     }
     if (next !== conf) {
@@ -105,7 +111,9 @@ export class EmpSettingsComponent {
         this.currentPassword = '';
         this.newPassword = '';
         this.confirmPassword = '';
-        this.toast.show('Password changed successfully!', 'success');
+        this.toast.show('Password changed. Please sign in with your new password.', 'success');
+        this.session.logout();
+        void this.router.navigateByUrl('/login');
       },
       error: (err) => {
         this.isUpdating.set(false);

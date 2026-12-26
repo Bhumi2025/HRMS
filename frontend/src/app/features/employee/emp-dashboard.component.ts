@@ -150,7 +150,7 @@ export class EmpDashboardComponent implements OnInit, AfterViewInit, OnDestroy {
   protected readonly totalLeaveBalance = computed(() => {
     const list = this.dashboard()?.leaveBalances ?? [];
     return list
-      .filter((l) => !l.isUnlimited && l.isPaid !== false && !l.type.toLowerCase().includes('unpaid'))
+      .filter((l) => !l.isUnlimited && l.isPaid !== false && !/unpaid|matern|patern|adoption|bereave/i.test(l.type))
       .reduce((sum, l) => sum + (l.balance || 0), 0);
   });
 

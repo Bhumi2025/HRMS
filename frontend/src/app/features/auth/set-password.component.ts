@@ -2,6 +2,7 @@ import { CommonModule } from '@angular/common';
 import { Component, OnInit, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
+import { validatePasswordStrength } from '../../core/utils/password-validation';
 import { ApiService } from '../../core/api/api.service';
 import { SetPasswordInfo } from '../../core/api/api.models';
 import { IconDirective } from '../../core/icons/icon.directive';
@@ -112,7 +113,7 @@ import { ToastService } from '../../core/services/toast.service';
               <span [appIcon]="'lock'"></span>
               <input
                 [type]="showNew() ? 'text' : 'password'"
-                placeholder="At least 6 characters"
+                placeholder="8+ characters, with A-Z, a-z, 0-9 and a symbol"
                 [(ngModel)]="newPassword"
               />
               <button
@@ -197,8 +198,9 @@ export class SetPasswordComponent implements OnInit {
   protected submit(): void {
     if (this.submitting()) return;
 
-    if (this.newPassword.length < 6) {
-      this.toast.show('Password must be at least 6 characters.', 'warning');
+    const strength = validatePasswordStrength(this.newPassword);
+    if (!strength.valid) {
+      this.toast.show(strength.error!, 'warning');
       return;
     }
 

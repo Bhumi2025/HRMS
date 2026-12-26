@@ -119,7 +119,7 @@ export type { DetailedNotification };
             style="padding-right: 28px;"
           />
           @if (searchKeyword().length > 0) {
-            <button
+            <button aria-label="Clear"
               type="button"
               (click)="searchKeyword.set('')"
               style="position: absolute; right: 8px; top: 50%; transform: translateY(-50%); background: none; border: none; font-size: 14px; cursor: pointer; color: var(--muted); padding: 2px;"

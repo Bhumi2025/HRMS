@@ -97,7 +97,8 @@ public sealed record ShiftDto(
     int? MonthlyWeekOffDay = null,
     string? MonthlyWeekOffWeeks = null,
     Guid? DefaultPayrollGroupId = null,
-    string? DefaultPayrollGroupName = null);
+    string? DefaultPayrollGroupName = null,
+    int LateGraceMinutes = 15);
 
 public sealed record SaveShiftRequest(
     [Required, MaxLength(80)] string Name,
@@ -107,4 +108,5 @@ public sealed record SaveShiftRequest(
     [Required, MaxLength(60)] string WorkingDays,
     int? MonthlyWeekOffDay = null,
     [MaxLength(20)] string? MonthlyWeekOffWeeks = null,
-    Guid? DefaultPayrollGroupId = null);
+    Guid? DefaultPayrollGroupId = null,
+    [Range(0, 240)] int? LateGraceMinutes = null);

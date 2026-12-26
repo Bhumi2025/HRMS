@@ -4,6 +4,7 @@ import { ApiService } from '../../core/api/api.service';
 import { DocumentDto } from '../../core/api/api.models';
 import { IconDirective } from '../../core/icons/icon.directive';
 import { ToastService } from '../../core/services/toast.service';
+import { ConfirmDialogService } from '../../core/services/confirm-dialog.service';
 import { UiService } from '../../core/services/ui.service';
 import { triggerDocumentDownload } from '../../core/utils/document-download.util';
 import { ACCEPT_DOC_TYPES, validateDocumentFile } from '../../core/utils/file-validator';
@@ -327,6 +328,7 @@ interface CompanyDoc {
 export class EmpDocumentsComponent implements OnInit {
   protected readonly ui = inject(UiService);
   protected readonly toast = inject(ToastService);
+  private readonly confirmDialog = inject(ConfirmDialogService);
   private readonly api = inject(ApiService);
 
   protected readonly tab = signal<'my' | 'company'>('my');
@@ -534,9 +536,15 @@ export class EmpDocumentsComponent implements OnInit {
     };
   }
 
-  protected deleteMyDoc(r: DocRow): void {
+  protected async deleteMyDoc(r: DocRow): Promise<void> {
     if (!r.id) return;
-    if (confirm(`Are you sure you want to delete "${r.doc}"?`)) {
+    const ok = await this.confirmDialog.confirm({
+      title: 'Delete Document',
+      message: `Are you sure you want to delete "${r.doc}"?`,
+      confirmText: 'Delete',
+      tone: 'danger',
+    });
+    if (ok) {
       this.api.deleteDocument(r.id).subscribe({
         next: () => {
           this.toast.show(`Deleted "${r.doc}" successfully!`, 'success');

@@ -209,9 +209,9 @@ public sealed class CompanyService : ICompanyService
         await File.WriteAllBytesAsync(targetPath, bytes, ct);
 
         // Upload to Cloudinary for global CDN distribution
-        var cloudName = _config["Cloudinary:CloudName"] ?? "dvy7hrlmp";
-        var apiKey = _config["Cloudinary:ApiKey"] ?? "521133217566947";
-        var apiSecret = _config["Cloudinary:ApiSecret"] ?? "wGbQBySQ5Q0xoh3G4eQys7SuU38";
+        var cloudName = _config["Cloudinary:CloudName"];
+        var apiKey = _config["Cloudinary:ApiKey"];
+        var apiSecret = _config["Cloudinary:ApiSecret"];
 
         var cloudinaryUrl = await Hrms.Application.Common.CloudinaryUploader.UploadAsync(
             bytes, savedFileName, $"hrms-logos/{slug}", cloudName, apiKey, apiSecret, ct);
@@ -293,6 +293,18 @@ public sealed class CompanyService : ICompanyService
         {
             settings.WorkingDaysPerWeek = request.WorkingDaysPerWeek.Value;
         }
+
+        // Only screens that show the location send this, so saving elsewhere can't wipe it.
+        if (request.UpdateOfficeLocation)
+        {
+            if (request.OfficeLatitude.HasValue != request.OfficeLongitude.HasValue)
+            {
+                throw new ValidationException("Enter both latitude and longitude for the office, or leave both empty.");
+            }
+            settings.OfficeLatitude = request.OfficeLatitude;
+            settings.OfficeLongitude = request.OfficeLongitude;
+            settings.OfficeRadiusMeters = request.OfficeLatitude.HasValue ? request.OfficeRadiusMeters : null;
+        }
     }
 
     private static CompanySettingsDto ToDto(CompanySettings s) => new(
@@ -312,7 +324,10 @@ public sealed class CompanyService : ICompanyService
         s.TimeZone,
         s.TaxNumberLabel,
         s.RegistrationNumberLabel,
-        s.WorkingDaysPerWeek);
+        s.WorkingDaysPerWeek,
+        s.OfficeLatitude,
+        s.OfficeLongitude,
+        s.OfficeRadiusMeters);
 }
 
 public sealed class TaskService : ITaskService
@@ -329,8 +344,9 @@ public sealed class TaskService : ITaskService
     public async Task<IReadOnlyList<TaskDto>> ListAsync(Guid? employeeId, CancellationToken ct = default)
     {
         var query = _uow.Tasks.Query();
+        employeeId = _currentUser.SelfServiceScope() ?? employeeId;
 
-        if (employeeId is { } id && id != Guid.Empty)
+        if (employeeId is { } id && (id != Guid.Empty || _currentUser.IsSelfServiceOnly()))
         {
             query = query.Where(t => t.EmployeeId == id);
         }
@@ -389,6 +405,7 @@ public sealed class TaskService : ITaskService
     {
         var task = await _uow.Tasks.GetByIdAsync(id, ct)
                    ?? throw NotFoundException.For("Task", id);
+        _currentUser.EnsureCanAccessEmployee(task.EmployeeId);
 
         task.Status = status;
         _uow.Tasks.Update(task);
@@ -414,6 +431,7 @@ public sealed class TaskService : ITaskService
     {
         var task = await _uow.Tasks.GetByIdAsync(id, ct)
                    ?? throw NotFoundException.For("Task", id);
+        _currentUser.EnsureCanAccessEmployee(task.EmployeeId);
 
         _uow.Tasks.Remove(task);
         await _uow.SaveChangesAsync(ct);
@@ -421,8 +439,13 @@ public sealed class TaskService : ITaskService
 
     private async Task<Guid> ResolveEmployeeIdAsync(Guid? explicitId, CancellationToken ct)
     {
-        if (explicitId is { } id && id != Guid.Empty) return id;
+        if (explicitId is { } id && id != Guid.Empty)
+        {
+            _currentUser.EnsureCanAccessEmployee(id);
+            return id;
+        }
         if (_currentUser.EmployeeId is { } own) return own;
+        _currentUser.EnsureCanAccessEmployee(Guid.Empty);
 
         var first = await _uow.Employees.FirstOrDefaultAsync(
             _uow.Employees.Query().OrderBy(e => e.EmployeeCode).Select(e => (Guid?)e.Id),

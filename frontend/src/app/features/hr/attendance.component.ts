@@ -217,7 +217,7 @@ interface MusterDay {
                 role="searchbox"
               />
               @if (searchKeyword()) {
-                <button 
+                <button aria-label="Clear" 
                   type="button" 
                   (click)="clearSearch()"
                   style="position: absolute; right: 8px; background: none; border: none; font-size: 13px; cursor: pointer; color: var(--muted); padding: 2px 4px; display: flex; align-items: center;"
@@ -497,7 +497,7 @@ interface MusterDay {
                   + Add Attendance
                 </button>
               }
-              <button 
+              <button aria-label="Close" 
                 type="button" 
                 class="detail-close-btn" 
                 (click)="tab.set('daily')" 
@@ -566,7 +566,7 @@ interface MusterDay {
                     (ngModelChange)="timelineSearch.set($event); musterPage.set(1)"
                   />
                   @if (timelineSearch()) {
-                    <button type="button" class="search-clear-mini" (click)="timelineSearch.set(''); musterPage.set(1)" title="Clear search">✕</button>
+                    <button aria-label="Clear" type="button" class="search-clear-mini" (click)="timelineSearch.set(''); musterPage.set(1)" title="Clear search">✕</button>
                   }
                 </div>
 
@@ -632,7 +632,7 @@ interface MusterDay {
                             } @else {
                               <div class="ot-approval-box">
                                 <span class="ot-approval-txt">Overtime approval</span>
-                                <button type="button" class="btn-ot-reject" (click)="rejectOvertime(day.dateStr, $event)" title="Reject Overtime">✕</button>
+                                <button aria-label="Reject" type="button" class="btn-ot-reject" (click)="rejectOvertime(day.dateStr, $event)" title="Reject Overtime">✕</button>
                                 <button type="button" class="btn-ot-approve" (click)="approveOvertime(day.dateStr, $event)" title="Approve Overtime">✓ Approve</button>
                               </div>
                             }
@@ -979,6 +979,10 @@ interface MusterDay {
             @if (newReg.shiftMode === 'Weekend') {
               <div style="padding: 10px 12px; border-radius: 8px; border: 1px solid rgba(59, 130, 246, 0.3); background: rgba(59, 130, 246, 0.08); color: var(--text); font-size: 12px; margin-bottom: 14px;">
                 Weekend / Day Off selected — Check-In &amp; Check-Out timings will be cleared and this date marked as <strong>Weekend</strong>.
+              </div>
+            } @else if (newReg.shiftMode === 'Absent') {
+              <div style="padding: 10px 12px; border-radius: 8px; border: 1px solid rgba(239, 68, 68, 0.3); background: rgba(239, 68, 68, 0.08); color: var(--text); font-size: 12px; margin-bottom: 14px;">
+                Absent selected — Check-In &amp; Check-Out timings will be cleared and this date marked as <strong>Absent</strong>.
               </div>
             } @else {
               <div class="grid-2" style="gap: 12px;">
@@ -2578,6 +2582,8 @@ export class AttendanceComponent implements OnInit, AfterViewInit, OnDestroy {
   protected readonly regShiftModeOptions: SelectOption[] = [
     { v: 'FullDay', l: 'Full Day (Shift Timing)' },
     { v: 'HalfDay', l: 'Half Day' },
+    { v: 'Present', l: 'Present' },
+    { v: 'Absent', l: 'Absent' },
     { v: 'Weekend', l: 'Weekend (Day Off)' },
   ];
   protected readonly employeeDeptOptions = computed<SelectOption[]>(() =>
@@ -2643,7 +2649,7 @@ export class AttendanceComponent implements OnInit, AfterViewInit, OnDestroy {
     employeeId: '',
     employeeName: '',
     date: new Date().toISOString().slice(0, 10),
-    shiftMode: 'FullDay' as 'FullDay' | 'HalfDay' | 'Weekend',
+    shiftMode: 'FullDay' as 'FullDay' | 'HalfDay' | 'Present' | 'Absent' | 'Weekend',
     inTime: '09:00',
     outTime: '18:00',
     reason: '',
@@ -4047,6 +4053,8 @@ export class AttendanceComponent implements OnInit, AfterViewInit, OnDestroy {
     const shift = this.getShiftProfileForReg(this.newReg.employeeId);
     if (day.status === 'Weekend' && !day.inTimeRaw) {
       this.applyRegShiftModeTimings('Weekend');
+    } else if (day.status === 'Absent' && !day.inTimeRaw) {
+      this.applyRegShiftModeTimings('Absent');
     } else if (day.status === 'HalfDay') {
       this.newReg.shiftMode = 'HalfDay';
       this.newReg.inTime = day.inTimeRaw || shift.halfIn;
@@ -4450,35 +4458,46 @@ export class AttendanceComponent implements OnInit, AfterViewInit, OnDestroy {
     if (this.newReg.shiftMode === 'HalfDay') {
       return `${s.shiftName} · Half Day (${s.halfDayHours}h: ${this.formatTime12(s.halfIn)} – ${this.formatTime12(s.halfOut)})`;
     }
+    if (this.newReg.shiftMode === 'Present') {
+      return `${s.shiftName} · Present (${this.formatTime12(s.fullIn)} – ${this.formatTime12(s.fullOut)})`;
+    }
+    if (this.newReg.shiftMode === 'Absent') {
+      return `${s.shiftName} · Marked Absent`;
+    }
     if (this.newReg.shiftMode === 'Weekend') {
       return `${s.shiftName} · Weekend / Week Off`;
     }
     return `${s.shiftName} · Full Day (${this.formatTime12(s.fullIn)} – ${this.formatTime12(s.fullOut)})`;
   }
 
-  protected applyRegShiftModeTimings(mode: 'FullDay' | 'HalfDay' | 'Weekend'): void {
+  protected applyRegShiftModeTimings(mode: 'FullDay' | 'HalfDay' | 'Present' | 'Absent' | 'Weekend'): void {
     this.newReg.shiftMode = mode;
     const s = this.getShiftProfileForReg(this.newReg.employeeId);
-    if (mode === 'FullDay') {
+    const defaultReasons = ['Attendance Regularization', 'Half Day Attendance', 'Weekend / Day Off', 'Marked Absent', 'Marked Present'];
+    if (mode === 'FullDay' || mode === 'Present') {
       this.newReg.inTime = s.fullIn;
       this.newReg.outTime = s.fullOut;
-      if (this.newReg.reason === 'Weekend / Day Off' || this.newReg.reason === 'Half Day Attendance') {
-        this.newReg.reason = 'Attendance Regularization';
+      if (!this.newReg.reason || defaultReasons.includes(this.newReg.reason)) {
+        this.newReg.reason = mode === 'Present' ? 'Marked Present' : 'Attendance Regularization';
       }
     } else if (mode === 'HalfDay') {
       this.newReg.inTime = s.halfIn;
       this.newReg.outTime = s.halfOut;
-      if (!this.newReg.reason || this.newReg.reason === 'Attendance Regularization' || this.newReg.reason === 'Weekend / Day Off') {
+      if (!this.newReg.reason || defaultReasons.includes(this.newReg.reason)) {
         this.newReg.reason = 'Half Day Attendance';
       }
+    } else if (mode === 'Absent') {
+      if (!this.newReg.reason || defaultReasons.includes(this.newReg.reason)) {
+        this.newReg.reason = 'Marked Absent';
+      }
     } else {
-      if (!this.newReg.reason || this.newReg.reason === 'Attendance Regularization' || this.newReg.reason === 'Half Day Attendance') {
+      if (!this.newReg.reason || defaultReasons.includes(this.newReg.reason)) {
         this.newReg.reason = 'Weekend / Day Off';
       }
     }
   }
 
-  protected onRegShiftModeChange(mode: 'FullDay' | 'HalfDay' | 'Weekend'): void {
+  protected onRegShiftModeChange(mode: 'FullDay' | 'HalfDay' | 'Present' | 'Absent' | 'Weekend'): void {
     this.applyRegShiftModeTimings(mode);
   }
 
@@ -4500,10 +4519,10 @@ export class AttendanceComponent implements OnInit, AfterViewInit, OnDestroy {
       return;
     }
 
-    const isWeekend = this.newReg.shiftMode === 'Weekend';
-    const inTime = isWeekend ? '00:00' : normalizeTime24h(this.newReg.inTime);
-    const outTime = isWeekend ? '00:00' : normalizeTime24h(this.newReg.outTime);
-    if (!isWeekend && (!inTime || !outTime)) {
+    const isNoTiming = this.newReg.shiftMode === 'Weekend' || this.newReg.shiftMode === 'Absent';
+    const inTime = isNoTiming ? '00:00' : normalizeTime24h(this.newReg.inTime);
+    const outTime = isNoTiming ? '00:00' : normalizeTime24h(this.newReg.outTime);
+    if (!isNoTiming && (!inTime || !outTime)) {
       this.toast.show('Please select valid Check-In and Check-Out times', 'warning');
       return;
     }

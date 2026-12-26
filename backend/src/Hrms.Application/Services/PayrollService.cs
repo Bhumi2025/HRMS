@@ -69,51 +69,46 @@ public sealed class PayrollService : IPayrollService
     public async Task<IReadOnlyList<PayslipDto>> GetPayslipsForRunAsync(Guid runId, CancellationToken ct = default)
     {
         var payslips = await _uow.Payslips.ListForRunAsync(runId, ct);
-        if (payslips.Count == 0) return Array.Empty<PayslipDto>();
-
-        var first = payslips[0];
-        var daysInMonth = DateTime.DaysInMonth(first.Year, first.Month);
-        var start = new DateOnly(first.Year, first.Month, 1);
-        var end = new DateOnly(first.Year, first.Month, daysInMonth);
-
-        var leaveTypes = await _uow.LeaveTypes.ListAsync(ct);
-        var leaveTypeMap = leaveTypes.ToDictionary(lt => lt.Id, lt => lt.IsPaid);
-        var approvedLeaves = await _uow.LeaveRequests.ToListAsync(
-            _uow.LeaveRequests.Query()
-                .Where(l => l.Status == LeaveStatus.Approved && l.FromDate <= end && l.ToDate >= start),
-            ct);
-
-        return payslips.Select(p =>
-        {
-            var empLeaves = approvedLeaves.Where(l => l.EmployeeId == p.EmployeeId).ToList();
-            var realUnpaid = 0;
-            var realPaid = 0;
-            foreach (var l in empLeaves)
-            {
-                var isUnpaid = (leaveTypeMap.TryGetValue(l.LeaveTypeId, out var isPaid) && !isPaid) ||
-                               (l.Reason != null && l.Reason.Contains("unpaid", StringComparison.OrdinalIgnoreCase));
-                var from = l.FromDate > start ? l.FromDate : start;
-                var to = l.ToDate < end ? l.ToDate : end;
-                var overlap = (to.DayNumber - from.DayNumber) + 1;
-                if (overlap > 0)
-                {
-                    if (isUnpaid) realUnpaid += overlap;
-                    else realPaid += overlap;
-                }
-            }
-            return ToPayslipDto(p, realUnpaid, realPaid);
-        }).ToList();
+        return await ToPayslipDtosAsync(payslips, ct);
     }
 
     public async Task<IReadOnlyList<PayslipDto>> GetPayslipsForEmployeeAsync(Guid employeeId, CancellationToken ct = default)
     {
-        var payslips = await _uow.Payslips.ListForEmployeeAsync(employeeId, ct);
-        return payslips
+        var payslips = (await _uow.Payslips.ListForEmployeeAsync(employeeId, ct))
             .Where(p => p.Status == PayrollStatus.Processed)
             .OrderByDescending(p => p.Year)
             .ThenByDescending(p => p.Month)
-            .Select(p => ToPayslipDto(p))
             .ToList();
+        return await ToPayslipDtosAsync(payslips, ct);
+    }
+
+    /// <summary>
+    /// Payslips carry the leave days used when they were finalized. Slips created before those
+    /// columns existed fall back to counting the approved leave of that month.
+    /// </summary>
+    private async Task<IReadOnlyList<PayslipDto>> ToPayslipDtosAsync(IReadOnlyList<Payslip> payslips, CancellationToken ct)
+    {
+        var periods = new Dictionary<(int Year, int Month), PayrollCycleContext>();
+        var result = new List<PayslipDto>(payslips.Count);
+        foreach (var p in payslips)
+        {
+            if (p.UnpaidDays is { } storedUnpaid)
+            {
+                result.Add(ToPayslipDto(p, storedUnpaid, p.PaidLeaveDays ?? 0m, p.UnpaidDeduction ?? 0m));
+                continue;
+            }
+
+            if (!periods.TryGetValue((p.Year, p.Month), out var ctx))
+            {
+                ctx = await BuildCycleContextAsync(p.Month, p.Year, ct);
+                periods[(p.Year, p.Month)] = ctx;
+            }
+
+            var days = CountEmployeeDays(p.EmployeeId, p.Employee, ctx);
+            var estimated = p.WorkingDays > 0 ? Math.Round(days.UnpaidLeave * p.BasicSalary / p.WorkingDays, 2) : 0m;
+            result.Add(ToPayslipDto(p, days.UnpaidLeave, days.PaidLeave, Math.Min(estimated, p.Deductions)));
+        }
+        return result;
     }
 
     public async Task<PayrollPreflightCheckDto> PreflightCheckAsync(int month, int year, CancellationToken ct = default)
@@ -129,17 +124,10 @@ public sealed class PayrollService : IPayrollService
             ct);
 
         var allEmployees = await _uow.Employees.ListWithDepartmentAsync(ct);
-        var activeEmployees = allEmployees
-            .Where(e => e.Status != EmploymentStatus.Terminated && e.Status != EmploymentStatus.Resigned)
-            .ToList();
+        var activeEmployees = SelectPayableEmployees(allEmployees, await LoadExitsAsync(ct), start, end);
 
         // 2. Check for active employees missing compulsory bank details (Bank A/c No. & IFSC Code)
-        var missingBankEmps = activeEmployees
-            .Where(e =>
-                (string.IsNullOrWhiteSpace(e.AccountNumber) || string.IsNullOrWhiteSpace(e.IfscCode)) &&
-                !e.Banks.Any(b => !string.IsNullOrWhiteSpace(b.AccountNumber) && !string.IsNullOrWhiteSpace(b.IfscOrSwiftCode)))
-            .Select(e => $"{e.FullName} ({e.EmployeeCode})")
-            .ToList();
+        var missingBankEmps = FindMissingBankDetails(activeEmployees);
 
         var pendingNames = new List<string>();
         if (pendingLeaves.Count > 0)
@@ -178,15 +166,81 @@ public sealed class PayrollService : IPayrollService
     private sealed record PayrollCycleContext(
         IReadOnlyList<Employee> ActiveEmployees,
         CompanySettings? Settings,
-        TimeZoneInfo TimeZone,
         DateOnly LocalToday,
+        decimal WorkingDaysPerWeek,
         decimal MonthlyWorkingDays,
         int HolidayCount,
         DateOnly Start,
         DateOnly End,
+        IReadOnlyList<Holiday> Holidays,
         Dictionary<Guid, PayrollGroup> GroupMap,
         Dictionary<Guid, bool> LeaveTypeMap,
-        IReadOnlyList<LeaveRequest> ApprovedLeaves);
+        ILookup<Guid, LeaveRequest> LeavesByEmployee,
+        Dictionary<(Guid EmployeeId, DateOnly Date), AttendanceStatus> Attendance,
+        Dictionary<Guid, OffboardingRecord> Exits);
+
+    /// <summary>Working-day totals for one employee in one month. Half days count as 0.5.</summary>
+    private readonly record struct EmployeeDays(
+        decimal MonthDays,
+        decimal EmployedDays,
+        decimal PaidLeave,
+        decimal UnpaidLeave,
+        decimal Absent,
+        decimal NoRecord)
+    {
+        /// <summary>Share of the month the employee was employed (1 = the whole month).</summary>
+        public decimal EmployedShare => MonthDays > 0m ? EmployedDays / MonthDays : 1m;
+    }
+
+    /// <summary>Everything that decides one employee's pay. Preview and the real run both use this.</summary>
+    private sealed record PayLine(
+        EmployeeDays Days,
+        PayrollGroup? Group,
+        decimal FullBasic,
+        decimal FullAllowances,
+        decimal EarnedBasic,
+        decimal EarnedAllowances,
+        decimal LossOfPayDays,
+        decimal UnpaidDeduction,
+        decimal GroupReduction,
+        decimal ReductionPercent,
+        string DeductionType,
+        decimal DeductionAmount,
+        string PercentageBase,
+        decimal Bonus,
+        decimal ExtraDeductions,
+        decimal TotalDeductions,
+        decimal Net);
+
+    private async Task<Dictionary<Guid, OffboardingRecord>> LoadExitsAsync(CancellationToken ct)
+    {
+        var records = await _uow.OffboardingRecords.ToListAsync(
+            _uow.OffboardingRecords.Query().Where(o => o.Status != OffboardingStatus.Cancelled),
+            ct);
+        return records
+            .GroupBy(o => o.EmployeeId)
+            .ToDictionary(g => g.Key, g => g.OrderByDescending(o => o.FinalWorkingDate).First());
+    }
+
+    /// <summary>
+    /// Who gets a payslip for the period: people who had joined by the end of it and had not left before
+    /// it started. Leavers are paid for their last month unless their final settlement is already done.
+    /// </summary>
+    private static List<Employee> SelectPayableEmployees(
+        IReadOnlyList<Employee> employees,
+        Dictionary<Guid, OffboardingRecord> exits,
+        DateOnly start,
+        DateOnly end) =>
+        employees.Where(e =>
+        {
+            if (e.JoinDate > end) return false;
+            if (e.Status is EmploymentStatus.Active or EmploymentStatus.OnLeave) return true;
+            if (exits.TryGetValue(e.Id, out var exit))
+            {
+                return exit.FinalWorkingDate >= start && !exit.FinalSettlementProcessed;
+            }
+            return e.Status == EmploymentStatus.Offboarding;
+        }).ToList();
 
     private async Task<PayrollCycleContext> BuildCycleContextAsync(int month, int year, CancellationToken ct)
     {
@@ -194,13 +248,11 @@ public sealed class PayrollService : IPayrollService
         if (year < 2000 || year > 2100) throw new ValidationException("Year must be between 2000 and 2100.");
 
         var employees = await _uow.Employees.ListWithDepartmentAsync(ct);
-        var active = employees
-            .Where(e => e.Status != EmploymentStatus.Terminated && e.Status != EmploymentStatus.Resigned)
-            .ToList();
-
         var daysInMonth = DateTime.DaysInMonth(year, month);
         var start = new DateOnly(year, month, 1);
         var end = new DateOnly(year, month, daysInMonth);
+        var exits = await LoadExitsAsync(ct);
+        var active = SelectPayableEmployees(employees, exits, start, end);
 
         var companySettings = (await _uow.CompanySettings.ListAsync(ct)).FirstOrDefault();
         var tz = Formatting.ResolveTimeZone(companySettings?.TimeZone);
@@ -215,25 +267,9 @@ public sealed class PayrollService : IPayrollService
         var holidayDates = OrganizationService.ExpandHolidayDates(holidays, start, end);
 
         decimal monthlyWorkingDays = 0m;
-        for (var day = 1; day <= daysInMonth; day++)
+        for (var date = start; date <= end; date = date.AddDays(1))
         {
-            var curDate = new DateOnly(year, month, day);
-            if (holidayDates.Contains(curDate)) continue;
-
-            var dt = new DateTime(year, month, day);
-            if (dt.DayOfWeek >= DayOfWeek.Monday && dt.DayOfWeek <= DayOfWeek.Friday)
-            {
-                monthlyWorkingDays += 1.0m;
-            }
-            else if (dt.DayOfWeek == DayOfWeek.Saturday)
-            {
-                if (workingDaysPerWeek >= 6.0m) monthlyWorkingDays += 1.0m;
-                else if (workingDaysPerWeek >= 5.5m) monthlyWorkingDays += 0.5m;
-            }
-            else if (dt.DayOfWeek == DayOfWeek.Sunday && workingDaysPerWeek >= 7.0m)
-            {
-                monthlyWorkingDays += 1.0m;
-            }
+            monthlyWorkingDays += WorkingDayUnit(date, workingDaysPerWeek, holidayDates);
         }
         if (monthlyWorkingDays <= 0m) monthlyWorkingDays = 22m;
 
@@ -248,18 +284,140 @@ public sealed class PayrollService : IPayrollService
                 .Where(l => l.Status == LeaveStatus.Approved && l.FromDate <= end && l.ToDate >= start),
             ct);
 
+        var attendance = await _uow.Attendance.ToListAsync(
+            _uow.Attendance.Query()
+                .Where(a => a.Date >= start && a.Date <= end)
+                .Select(a => new { a.EmployeeId, a.Date, a.Status }),
+            ct);
+
         return new PayrollCycleContext(
             active,
             companySettings,
-            tz,
             localToday,
+            workingDaysPerWeek,
             monthlyWorkingDays,
             holidayDates.Count,
             start,
             end,
+            holidays,
             groupMap,
             leaveTypeMap,
-            approvedLeaves);
+            approvedLeaves.ToLookup(l => l.EmployeeId),
+            attendance.GroupBy(a => (a.EmployeeId, a.Date)).ToDictionary(g => g.Key, g => g.First().Status),
+            exits);
+    }
+
+    /// <summary>1 for a working day, 0.5 for a half Saturday, 0 for a week off or holiday.</summary>
+    private static decimal WorkingDayUnit(DateOnly date, decimal workingDaysPerWeek, ICollection<DateOnly> holidayDates)
+    {
+        if (holidayDates.Contains(date)) return 0m;
+        return date.DayOfWeek switch
+        {
+            DayOfWeek.Sunday => workingDaysPerWeek >= 7.0m ? 1m : 0m,
+            DayOfWeek.Saturday => workingDaysPerWeek >= 6.0m ? 1m : workingDaysPerWeek >= 5.5m ? 0.5m : 0m,
+            _ => 1m,
+        };
+    }
+
+    private static EmployeeDays CountEmployeeDays(Guid employeeId, Employee? employee, PayrollCycleContext ctx)
+    {
+        var holidayDates = OrganizationService.ExpandHolidayDates(
+            ctx.Holidays.Where(h => OrganizationService.HolidayAppliesToEmployee(h, employee)), ctx.Start, ctx.End);
+        var lastDay = employee is not null
+                      && employee.Status is not (EmploymentStatus.Active or EmploymentStatus.OnLeave)
+                      && ctx.Exits.TryGetValue(employeeId, out var exit)
+            ? exit.FinalWorkingDate
+            : ctx.End;
+        var leaves = ctx.LeavesByEmployee[employeeId].ToList();
+
+        decimal monthDays = 0m, employed = 0m, paid = 0m, unpaid = 0m, absent = 0m, noRecord = 0m;
+        for (var date = ctx.Start; date <= ctx.End; date = date.AddDays(1))
+        {
+            var unit = WorkingDayUnit(date, ctx.WorkingDaysPerWeek, holidayDates);
+            if (unit == 0m) continue;
+            monthDays += unit;
+            if (employee is not null && (date < employee.JoinDate || date > lastDay)) continue;
+            employed += unit;
+
+            // Overlapping requests can never use up more than the day itself.
+            var uncovered = 1m;
+            foreach (var leave in leaves.Where(l => l.FromDate <= date && l.ToDate >= date))
+            {
+                var part = Math.Min(uncovered, leave.IsHalfDay ? 0.5m : 1m);
+                if (part <= 0m) break;
+                if (ctx.LeaveTypeMap.TryGetValue(leave.LeaveTypeId, out var isPaid) && !isPaid) unpaid += unit * part;
+                else paid += unit * part;
+                uncovered -= part;
+            }
+
+            if (uncovered <= 0m) continue;
+            if (!ctx.Attendance.TryGetValue((employeeId, date), out var status))
+            {
+                if (uncovered == 1m && date < ctx.LocalToday) noRecord += unit;
+            }
+            else if (status == AttendanceStatus.Absent)
+            {
+                absent += unit * uncovered;
+            }
+        }
+
+        return monthDays > 0m
+            ? new EmployeeDays(monthDays, employed, paid, unpaid, absent, noRecord)
+            : new EmployeeDays(ctx.MonthlyWorkingDays, ctx.MonthlyWorkingDays, 0m, 0m, 0m, 0m);
+    }
+
+    private static PayLine CalculatePay(
+        Employee employee,
+        PayrollCycleContext ctx,
+        decimal defaultReductionPercent,
+        bool deductUnrecordedDays,
+        RunPayrollEmployeeOverrideRequest? ov = null)
+    {
+        var group = employee.PayrollGroup
+                    ?? (employee.PayrollGroupId is { } groupId ? ctx.GroupMap.GetValueOrDefault(groupId) : null);
+        var rule = group is { IsActive: true } && (!group.EffectiveFrom.HasValue || group.EffectiveFrom.Value <= ctx.End)
+            ? group
+            : null;
+        var fixedAmount = rule is not null && string.Equals(rule.DeductionType, "Amount", StringComparison.OrdinalIgnoreCase);
+
+        // The run screen sends a row for every employee, so an untouched 0% must not wipe out a
+        // group's fixed deduction. Typing a percentage replaces it.
+        if (fixedAmount && ov is { ReductionPercent: > 0m }) fixedAmount = false;
+
+        var percent = fixedAmount ? 0m : ov?.ReductionPercent ?? rule?.DeductionPercent ?? defaultReductionPercent;
+        var percentageBase = rule?.PercentageBase ?? "Gross";
+        var days = CountEmployeeDays(employee.Id, employee, ctx);
+
+        var fullBasic = Math.Max(0m, ov?.BasicSalary ?? employee.BasicSalary);
+        var fullAllowances = Math.Max(0m, employee.HousingAllowance + employee.TransportAllowance + employee.MobileAllowance + employee.OtherAllowances);
+        var bonus = Math.Max(0m, ov?.Bonus ?? 0m);
+        var extra = Math.Max(0m, ov?.ExtraDeductions ?? 0m);
+
+        var earnedBasic = Math.Round(fullBasic * days.EmployedShare, 2);
+        var earnedAllowances = Math.Round(fullAllowances * days.EmployedShare, 2);
+
+        var lossOfPayDays = days.UnpaidLeave + days.Absent + (deductUnrecordedDays ? days.NoRecord : 0m);
+        var unpaidDeduction = days.MonthDays > 0m
+            ? Math.Min(earnedBasic, Math.Round(lossOfPayDays * fullBasic / days.MonthDays, 2))
+            : 0m;
+        var basicAfterUnpaid = earnedBasic - unpaidDeduction;
+
+        var groupReduction = fixedAmount
+            ? Math.Max(0m, Math.Round(rule!.DeductionAmount, 2))
+            : Math.Round(
+                (string.Equals(percentageBase, "Basic", StringComparison.OrdinalIgnoreCase)
+                    ? basicAfterUnpaid
+                    : basicAfterUnpaid + earnedAllowances) * Math.Clamp(percent, 0m, 100m) / 100m,
+                2);
+
+        // Deductions can never exceed what was earned, so a payslip always adds up to its net pay.
+        var gross = earnedBasic + earnedAllowances + bonus;
+        var totalDeductions = Math.Min(gross, Math.Round(unpaidDeduction + groupReduction + extra, 2));
+
+        return new PayLine(
+            days, group, fullBasic, fullAllowances, earnedBasic, earnedAllowances, lossOfPayDays, unpaidDeduction,
+            groupReduction, percent, fixedAmount ? "Amount" : "Percentage", fixedAmount ? rule!.DeductionAmount : 0m,
+            percentageBase, bonus, extra, totalDeductions, gross - totalDeductions);
     }
 
     private async Task<(bool CanRun, string? BlockReason, bool IsTooRecent, bool IsDuplicate)> CheckPeriodEligibilityAsync(
@@ -292,70 +450,6 @@ public sealed class PayrollService : IPayrollService
         return (true, null, false, false);
     }
 
-    private static (int PaidDays, int UnpaidDays) ComputeEmployeeLeaves(
-        Guid employeeId,
-        DateOnly start,
-        DateOnly end,
-        Dictionary<Guid, bool> leaveTypeMap,
-        IReadOnlyList<LeaveRequest> approvedLeaves)
-    {
-        int paidDays = 0, unpaidDays = 0;
-        foreach (var l in approvedLeaves.Where(x => x.EmployeeId == employeeId))
-        {
-            var from = l.FromDate > start ? l.FromDate : start;
-            var to = l.ToDate < end ? l.ToDate : end;
-            var overlap = (to.DayNumber - from.DayNumber) + 1;
-            if (overlap <= 0) continue;
-
-            var isUnpaid = (leaveTypeMap.TryGetValue(l.LeaveTypeId, out var isPaid) && !isPaid) ||
-                           (l.Reason != null && l.Reason.Contains("unpaid", StringComparison.OrdinalIgnoreCase));
-            if (isUnpaid) unpaidDays += overlap;
-            else paidDays += overlap;
-        }
-        return (paidDays, unpaidDays);
-    }
-
-    private static (decimal UnpaidDeduction, decimal GroupReductionAmount, decimal TotalDeductions, decimal NetSalary) ComputePayAmounts(
-        decimal basicSalary,
-        decimal monthlyWorkingDays,
-        int unpaidDays,
-        decimal reductionPercent,
-        decimal bonus,
-        decimal extraDeductions,
-        string deductionType = "Percentage",
-        decimal deductionAmount = 0m,
-        string percentageBase = "Gross",
-        decimal allowances = 0m)
-    {
-        var safeBasic = Math.Max(0m, basicSalary);
-        var safeAllowances = Math.Max(0m, allowances);
-        var safePct = Math.Clamp(reductionPercent, 0m, 100m);
-        var safeBonus = Math.Max(0m, bonus);
-        var safeExtra = Math.Max(0m, extraDeductions);
-
-        var dailyRate = monthlyWorkingDays > 0m ? (safeBasic / monthlyWorkingDays) : 0m;
-        var unpaidDeduction = Math.Round(unpaidDays * dailyRate, 2);
-        var salaryAfterUnpaid = Math.Max(0m, safeBasic - unpaidDeduction);
-
-        decimal groupReductionAmount;
-        if (string.Equals(deductionType, "Amount", StringComparison.OrdinalIgnoreCase))
-        {
-            groupReductionAmount = Math.Max(0m, Math.Round(deductionAmount, 2));
-        }
-        else
-        {
-            var pctBaseAmount = string.Equals(percentageBase, "Basic", StringComparison.OrdinalIgnoreCase)
-                ? salaryAfterUnpaid
-                : Math.Max(0m, salaryAfterUnpaid + safeAllowances);
-            groupReductionAmount = Math.Round(pctBaseAmount * (safePct / 100m), 2);
-        }
-
-        var totalDeductions = Math.Round(unpaidDeduction + groupReductionAmount + safeExtra, 2);
-        var netSalary = Math.Max(0m, Math.Round(safeBasic + safeAllowances + safeBonus - totalDeductions, 2));
-
-        return (unpaidDeduction, groupReductionAmount, totalDeductions, netSalary);
-    }
-
     private static List<string> FindMissingBankDetails(IEnumerable<Employee> employees) =>
         employees
             .Where(e =>
@@ -368,7 +462,8 @@ public sealed class PayrollService : IPayrollService
         int month,
         int year,
         decimal defaultReductionPercent = 0,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        bool deductUnrecordedDays = false)
     {
         if (defaultReductionPercent < 0m || defaultReductionPercent > 100m)
         {
@@ -398,29 +493,7 @@ public sealed class PayrollService : IPayrollService
 
         foreach (var emp in ctx.ActiveEmployees)
         {
-            var grp = emp.PayrollGroup ?? (emp.PayrollGroupId.HasValue && ctx.GroupMap.TryGetValue(emp.PayrollGroupId.Value, out var g) ? g : null);
-            var ruleActive = grp is { IsActive: true } && (!grp.EffectiveFrom.HasValue || grp.EffectiveFrom.Value <= ctx.End);
-            var effectivePct = ruleActive && !string.Equals(grp!.DeductionType, "Amount", StringComparison.OrdinalIgnoreCase)
-                ? grp.DeductionPercent
-                : (ruleActive ? 0m : defaultReductionPercent);
-            var dedType = ruleActive ? grp!.DeductionType : "Percentage";
-            var dedAmt = ruleActive ? grp!.DeductionAmount : 0m;
-            var pctBase = ruleActive ? grp!.PercentageBase : "Gross";
-            var empAllowances = emp.HousingAllowance + emp.TransportAllowance + emp.MobileAllowance + emp.OtherAllowances;
-            var (paidDays, unpaidDays) = ComputeEmployeeLeaves(emp.Id, ctx.Start, ctx.End, ctx.LeaveTypeMap, ctx.ApprovedLeaves);
-
-            var (unpaidDed, grpRedAmt, totalDed, netSal) = ComputePayAmounts(
-                emp.BasicSalary,
-                ctx.MonthlyWorkingDays,
-                unpaidDays,
-                effectivePct,
-                0m,
-                0m,
-                dedType,
-                dedAmt,
-                pctBase,
-                empAllowances);
-
+            var pay = CalculatePay(emp, ctx, defaultReductionPercent, deductUnrecordedDays);
             var jobTitle = !string.IsNullOrWhiteSpace(emp.Designation?.Name) ? emp.Designation.Name : emp.JobTitle;
 
             rows.Add(new PayrollRunPreviewRowDto(
@@ -429,18 +502,27 @@ public sealed class PayrollService : IPayrollService
                 emp.FullName,
                 string.IsNullOrWhiteSpace(jobTitle) ? "Employee" : jobTitle,
                 emp.Department?.Name ?? "—",
-                grp is { IsActive: true } ? grp.Name : null,
-                emp.BasicSalary,
-                effectivePct,
-                roundedWorkingDays,
-                paidDays,
-                unpaidDays,
-                unpaidDed,
-                grpRedAmt,
+                pay.Group is { IsActive: true } ? pay.Group.Name : null,
+                pay.FullBasic,
+                pay.ReductionPercent,
+                (int)Math.Round(pay.Days.MonthDays),
+                pay.Days.PaidLeave,
+                pay.Days.UnpaidLeave,
+                pay.UnpaidDeduction,
+                pay.GroupReduction,
                 0m,
                 0m,
-                totalDed,
-                netSal));
+                pay.TotalDeductions,
+                pay.Net,
+                pay.FullAllowances,
+                pay.Days.MonthDays,
+                pay.Days.EmployedDays,
+                pay.Days.Absent,
+                pay.Days.NoRecord,
+                pay.LossOfPayDays,
+                pay.DeductionType,
+                pay.DeductionAmount,
+                pay.PercentageBase));
         }
 
         return new PayrollRunPreviewDto(
@@ -498,51 +580,29 @@ public sealed class PayrollService : IPayrollService
         }
 
         var effectivePayDate = request.PayDate ?? ctx.LocalToday;
-        var run = new PayrollRun
+
+        // A reopened month keeps its run (one run per month) and gets fresh payslips.
+        var reopened = await _uow.PayrollRuns.GetByPeriodAsync(request.Year, request.Month, ct);
+        var run = reopened ?? new PayrollRun { Month = request.Month, Year = request.Year };
+        run.PayDate = effectivePayDate;
+        run.PaymentMethod = request.PaymentMethod;
+        run.Status = PayrollStatus.Processed;
+        run.EmployeeCount = ctx.ActiveEmployees.Count;
+        run.ProcessedAtUtc = DateTime.UtcNow;
+        run.ReductionPercent = defaultReductionPct;
+        if (reopened is not null)
         {
-            Month = request.Month,
-            Year = request.Year,
-            PayDate = effectivePayDate,
-            PaymentMethod = request.PaymentMethod,
-            Status = PayrollStatus.Processed,
-            EmployeeCount = ctx.ActiveEmployees.Count,
-            ProcessedAtUtc = DateTime.UtcNow,
-            ReductionPercent = defaultReductionPct,
-        };
+            var oldPayslips = await _uow.Payslips.ToListAsync(
+                _uow.Payslips.Query().Where(p => p.PayrollRunId == run.Id), ct);
+            _uow.Payslips.RemoveRange(oldPayslips);
+        }
 
         var payslips = new List<Payslip>(ctx.ActiveEmployees.Count);
 
         foreach (var employee in ctx.ActiveEmployees)
         {
-            var grp = employee.PayrollGroup ?? (employee.PayrollGroupId.HasValue && ctx.GroupMap.TryGetValue(employee.PayrollGroupId.Value, out var g) ? g : null);
-            var ruleActive = grp is { IsActive: true } && (!grp.EffectiveFrom.HasValue || grp.EffectiveFrom.Value <= ctx.End);
-            var (_, unpaidDays) = ComputeEmployeeLeaves(employee.Id, ctx.Start, ctx.End, ctx.LeaveTypeMap, ctx.ApprovedLeaves);
-
-            var hasOverride = overrideMap.TryGetValue(employee.Id, out var ov);
-            var basic = hasOverride ? ov!.BasicSalary : employee.BasicSalary;
-            var empAllowances = employee.HousingAllowance + employee.TransportAllowance + employee.MobileAllowance + employee.OtherAllowances;
-            var reductionPct = hasOverride
-                ? ov!.ReductionPercent
-                : (ruleActive && !string.Equals(grp!.DeductionType, "Amount", StringComparison.OrdinalIgnoreCase)
-                    ? grp.DeductionPercent
-                    : (ruleActive ? 0m : defaultReductionPct));
-            var dedType = hasOverride ? "Percentage" : (ruleActive ? grp!.DeductionType : "Percentage");
-            var dedAmt = hasOverride ? 0m : (ruleActive ? grp!.DeductionAmount : 0m);
-            var pctBase = ruleActive ? grp!.PercentageBase : "Gross";
-            var bonus = hasOverride ? ov!.Bonus : 0m;
-            var extraDeductions = hasOverride ? ov!.ExtraDeductions : 0m;
-
-            var (_, _, totalDeductions, net) = ComputePayAmounts(
-                basic,
-                ctx.MonthlyWorkingDays,
-                unpaidDays,
-                reductionPct,
-                bonus,
-                extraDeductions,
-                dedType,
-                dedAmt,
-                pctBase,
-                empAllowances);
+            var pay = CalculatePay(
+                employee, ctx, defaultReductionPct, request.DeductUnrecordedDays, overrideMap.GetValueOrDefault(employee.Id));
 
             payslips.Add(new Payslip
             {
@@ -550,23 +610,26 @@ public sealed class PayrollService : IPayrollService
                 EmployeeId = employee.Id,
                 Month = request.Month,
                 Year = request.Year,
-                BasicSalary = basic,
-                Allowances = bonus,
-                Deductions = totalDeductions,
-                NetPay = net,
-                WorkingDays = (int)Math.Round(ctx.MonthlyWorkingDays),
+                BasicSalary = pay.EarnedBasic,
+                Allowances = pay.EarnedAllowances + pay.Bonus,
+                Deductions = pay.TotalDeductions,
+                NetPay = pay.Net,
+                WorkingDays = (int)Math.Round(pay.Days.MonthDays),
+                PaidLeaveDays = pay.Days.PaidLeave,
+                UnpaidDays = pay.LossOfPayDays,
+                UnpaidDeduction = Math.Min(pay.UnpaidDeduction, pay.TotalDeductions),
                 Status = PayrollStatus.Processed,
                 PayDate = effectivePayDate,
-                ReductionPercent = reductionPct,
+                ReductionPercent = pay.ReductionPercent,
             });
         }
 
-        run.TotalGross = payslips.Sum(p => p.BasicSalary);
+        run.TotalGross = payslips.Sum(p => p.BasicSalary + p.Allowances);
         run.TotalAllowances = payslips.Sum(p => p.Allowances);
         run.TotalDeductions = payslips.Sum(p => p.Deductions);
         run.TotalNet = payslips.Sum(p => p.NetPay);
 
-        await _uow.PayrollRuns.AddAsync(run, ct);
+        if (reopened is null) await _uow.PayrollRuns.AddAsync(run, ct);
         await _uow.Payslips.AddRangeAsync(payslips, ct);
 
         // HR Broadcast Notification & Employee Notifications
@@ -643,7 +706,9 @@ public sealed class PayrollService : IPayrollService
             : $"{run.ReopenAuditLog}\n{auditEntry}";
         _uow.PayrollRuns.Update(run);
 
-        var runPayslips = await _uow.Payslips.ListForRunAsync(runId, ct);
+        // Loaded without the employee graph: attaching the same department twice makes the save fail.
+        var runPayslips = await _uow.Payslips.ToListAsync(
+            _uow.Payslips.Query().Where(p => p.PayrollRunId == runId), ct);
         foreach (var ps in runPayslips)
         {
             ps.Status = PayrollStatus.Draft;
@@ -677,7 +742,11 @@ public sealed class PayrollService : IPayrollService
         var daysInMonth = DateTime.DaysInMonth(request.Year, request.Month);
         var periodLabel = $"01-{new DateTime(request.Year, request.Month, 1):MMM-yyyy} to {daysInMonth:D2}-{new DateTime(request.Year, request.Month, 1):MMM-yyyy}";
 
+        var currency = Formatting.CurrencySymbol((await _uow.CompanySettings.ListAsync(ct)).FirstOrDefault()?.PayrollCurrency);
+
         int sentCount = 0;
+        var withoutPayslip = 0;
+        var emailOff = false;
 
         foreach (var empId in request.EmployeeIds)
         {
@@ -685,18 +754,24 @@ public sealed class PayrollService : IPayrollService
             if (employee == null) continue;
 
             var payslip = await _uow.Payslips.FirstOrDefaultAsync(
-                _uow.Payslips.Query().Where(p => p.EmployeeId == empId && p.Month == request.Month && p.Year == request.Year),
+                _uow.Payslips.Query().Where(p => p.EmployeeId == empId && p.Month == request.Month && p.Year == request.Year
+                    && p.Status == PayrollStatus.Processed),
                 ct);
+            if (payslip is null)
+            {
+                // Never email made-up figures for a month that has not been finalized.
+                withoutPayslip++;
+                continue;
+            }
 
-            var basic = payslip?.BasicSalary ?? employee.BasicSalary;
-            var allowances = payslip?.Allowances ?? 0m;
-            var deductions = payslip?.Deductions ?? 0m;
-            var netPay = payslip?.NetPay ?? Math.Max(0m, basic + allowances - deductions);
-            var workingDays = payslip?.WorkingDays > 0 ? payslip.WorkingDays : daysInMonth;
-            var dailyRate = workingDays > 0 ? (basic / workingDays) : 0m;
-            var unpaidDays = dailyRate > 0 ? (int)Math.Round(deductions / dailyRate) : 0;
-            var payableDays = Math.Max(0, workingDays - unpaidDays);
-            var unpaidDeduction = deductions;
+            var basic = payslip.BasicSalary;
+            var allowances = payslip.Allowances;
+            var deductions = payslip.Deductions;
+            var netPay = payslip.NetPay;
+            var unpaidDays = payslip.UnpaidDays ?? 0m;
+            var unpaidDeduction = payslip.UnpaidDeduction ?? 0m;
+            var otherDeductions = Math.Max(0m, deductions - unpaidDeduction);
+            var payableDays = Math.Max(0m, payslip.WorkingDays - unpaidDays);
             var deptName = employee.Department?.Name ?? "General";
             var bankName = employee.BankName ?? "—";
             var accountNum = employee.AccountNumber ?? "—";
@@ -714,7 +789,7 @@ public sealed class PayrollService : IPayrollService
                 UserId = empUser?.Id,
                 IconKey = "card",
                 Title = "Payslip Dispatched",
-                Message = $"Your payslip for {monthName} has been dispatched to {empName}. Net Pay: ₹{netPay:N2}.",
+                Message = $"Your payslip for {monthName} has been dispatched to {empName}. Net Pay: {currency}{netPay:N2}.",
                 TimeLabel = "Just now",
                 IsRead = false,
                 CreatedAtUtc = DateTime.UtcNow,
@@ -785,7 +860,12 @@ public sealed class PayrollService : IPayrollService
         <td>Unpaid Leave (LOP) Deduction</td>
         <td style='text-align: right; font-weight: 600; color: #dc2626;'>{unpaidDeduction:N2}</td>
       </tr>
-      {(allowances > 0 ? $@"<tr><td>Allowances (HRA / Special)</td><td style='text-align: right; font-weight: 600;'>{allowances:N2}</td><td></td><td></td></tr>" : "")}
+      <tr>
+        <td>Allowances &amp; Bonus</td>
+        <td style='text-align: right; font-weight: 600;'>{allowances:N2}</td>
+        <td>Other Deductions</td>
+        <td style='text-align: right; font-weight: 600; color: #dc2626;'>{otherDeductions:N2}</td>
+      </tr>
       <tr style='background: #f8fafc; font-weight: 700;'>
         <td>Total Gross Earnings</td>
         <td style='text-align: right;'>{(basic + allowances):N2}</td>
@@ -796,18 +876,18 @@ public sealed class PayrollService : IPayrollService
   </table>
 
   <div style='margin: 16px 24px; padding: 12px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; font-size: 12px; display: flex; justify-content: space-around; text-align: center;'>
-    <div><span class='lbl'>Total Days:</span> <span class='val'>{daysInMonth}</span></div>
-    <div><span class='lbl'>Payable Days:</span> <span class='val'>{payableDays}</span></div>
-    <div><span class='lbl'>Unpaid Days:</span> <span class='val' style='color: #dc2626;'>{unpaidDays}</span></div>
+    <div><span class='lbl'>Working Days:</span> <span class='val'>{payslip.WorkingDays}</span></div>
+    <div><span class='lbl'>Payable Days:</span> <span class='val'>{payableDays:0.##}</span></div>
+    <div><span class='lbl'>Unpaid Days:</span> <span class='val' style='color: #dc2626;'>{unpaidDays:0.##}</span></div>
   </div>
 
   <div class='net-banner'>
     <div style='font-size: 12px; font-weight: 700; color: #065f46;'>Total Net Payable:</div>
-    <div class='net-val'>₹{netPay:N2}</div>
+    <div class='net-val'>{currency}{netPay:N2}</div>
     <div style='font-size: 11px; color: #047857; margin-top: 4px;'>Total Net Payable = Gross Earnings - Total Deductions</div>
   </div>
 
-  <div class='footer'>This PDF is system-generated, no signature required.</div>
+  <div class='footer'>This payslip is system-generated, no signature required.</div>
 </div>
 </body>
 </html>";
@@ -818,9 +898,10 @@ public sealed class PayrollService : IPayrollService
                     employee.Email,
                     $"Your Payslip for {monthName} - {companyName}",
                     html,
-                    $"Your payslip for {monthName} is ready. Net Payable: ₹{netPay:N2}.");
+                    $"Your payslip for {monthName} is ready. Net Payable: {currency}{netPay:N2}.");
                 var res = await _emailSender.SendAsync(msg, ct);
-                if (res.Delivered || res.Simulated) sentCount++;
+                if (res.Delivered) sentCount++;
+                else if (res.Simulated) emailOff = true;
             }
         }
 
@@ -829,7 +910,9 @@ public sealed class PayrollService : IPayrollService
         return new SendPayslipsResultDto(
             request.EmployeeIds.Count,
             sentCount,
-            $"Payslips successfully emailed to {sentCount} of {request.EmployeeIds.Count} employees.");
+            $"Payslips emailed to {sentCount} of {request.EmployeeIds.Count} employees."
+            + (withoutPayslip > 0 ? $" {withoutPayslip} skipped: payroll for {monthName} is not finalized for them." : "")
+            + (emailOff ? " Email sending is turned off on this server." : ""));
     }
 
     private static PayrollRunDto ToRunDto(PayrollRun run) => new(
@@ -845,14 +928,12 @@ public sealed class PayrollService : IPayrollService
         run.TotalNet,
         run.ReductionPercent);
 
-    private static PayslipDto ToPayslipDto(Payslip p) => ToPayslipDto(p, null, null);
-
-    private static PayslipDto ToPayslipDto(Payslip p, int? actualUnpaid, int? actualPaid = null)
+    private static PayslipDto ToPayslipDto(Payslip p, decimal unpaidDays, decimal paidDays, decimal unpaidDeduction)
     {
         var name = p.Employee is null ? "—" : $"{p.Employee.FirstName} {p.Employee.LastName}".Trim();
-        var unpaidDays = actualUnpaid ?? 0;
-        var paidDays = actualPaid ?? 0;
         var workedDays = p.WorkingDays;
+        var weeklyOffDays = Enumerable.Range(1, DateTime.DaysInMonth(p.Year, p.Month))
+            .Count(d => new DateTime(p.Year, p.Month, d).DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday);
 
         return new PayslipDto(
             p.Id,
@@ -876,9 +957,10 @@ public sealed class PayrollService : IPayrollService
             workedDays,
             paidDays,
             unpaidDays,
-            8,
+            weeklyOffDays,
             p.Employee?.Email,
-            p.ReductionPercent);
+            p.ReductionPercent,
+            unpaidDeduction);
     }
 
     public async Task<bool> DeletePayrollRunAsync(Guid runId, CancellationToken ct = default)

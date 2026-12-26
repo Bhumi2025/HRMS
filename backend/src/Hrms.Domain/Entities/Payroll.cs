@@ -64,6 +64,15 @@ public class Payslip : BaseEntity
 
     public int WorkingDays { get; set; }
 
+    /// <summary>Paid leave days in the month. Null on payslips made before this was recorded.</summary>
+    public decimal? PaidLeaveDays { get; set; }
+
+    /// <summary>Days not paid: unpaid leave plus absence. Null on older payslips.</summary>
+    public decimal? UnpaidDays { get; set; }
+
+    /// <summary>The part of <see cref="Deductions"/> that is for unpaid days. Null on older payslips.</summary>
+    public decimal? UnpaidDeduction { get; set; }
+
     public PayrollStatus Status { get; set; } = PayrollStatus.Processed;
 
     public DateOnly PayDate { get; set; }

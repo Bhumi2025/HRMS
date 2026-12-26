@@ -28,6 +28,12 @@ public sealed class RealHttpPipelineSecurityTests : IClassFixture<WebApplication
             builder.UseEnvironment("Testing");
             builder.UseSetting("ConnectionStrings:MasterConnection", @"Server=(localdb)\MSSQLLocalDB;Database=Hrms_Test_Master;Integrated Security=True;TrustServerCertificate=True;");
             builder.UseSetting("ConnectionStrings:DefaultConnection", @"Server=(localdb)\MSSQLLocalDB;Database=Hrms_Test_Default;Integrated Security=True;TrustServerCertificate=True;");
+            builder.UseSetting("Tenancy:TenantConnectionBase", @"Server=(localdb)\MSSQLLocalDB;Integrated Security=True;TrustServerCertificate=True;");
+            builder.UseSetting("Tenancy:ProvisioningConnectionBase", @"Server=(localdb)\MSSQLLocalDB;Integrated Security=True;TrustServerCertificate=True;");
+            builder.UseSetting("Jwt:Key", "unit-test-only-signing-key-0123456789-abcdefghijklmnop");
+            builder.UseSetting("Email:Enabled", "false");
+            builder.UseSetting("SmtpSettings:SimulationMode", "true");
+            builder.UseSetting("Cloudinary:ApiSecret", "");
         });
     }
 

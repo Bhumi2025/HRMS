@@ -3,12 +3,14 @@ import { inject } from '@angular/core';
 import { Router } from '@angular/router';
 import { catchError, throwError } from 'rxjs';
 import { SessionService } from '../services/session.service';
+import { LoadStatusService } from '../services/load-status.service';
 import { ToastService } from '../services/toast.service';
 
 /** Attaches the JWT access token and company code to every outgoing API request. Handles 403 error distinction. */
 export const authInterceptor: HttpInterceptorFn = (request, next) => {
   const session = inject(SessionService);
   const toast = inject(ToastService);
+  const loadStatus = inject(LoadStatusService);
   const router = inject(Router);
   const token = session.token();
   const companyCode = session.user()?.companyCode;
@@ -34,7 +36,20 @@ export const authInterceptor: HttpInterceptorFn = (request, next) => {
 
   return next(req).pipe(
     catchError((err: HttpErrorResponse) => {
-      if (err.status === 403) {
+      // A rejected session ends here. A 401 from /auth/* means wrong credentials, and requests that bring
+      // their own token (the QR punch terminal) handle expiry themselves.
+      if (request.method === 'GET' && (err.status === 0 || err.status >= 500)) {
+        loadStatus.markFailed();
+      }
+      const sessionRejected =
+        err.status === 401 &&
+        !request.headers.has('Authorization') &&
+        (err.error?.errorCode === 'SESSION_EXPIRED' || !request.url.includes('/auth/'));
+      if (sessionRejected && session.isAuthenticated()) {
+        session.logout();
+        toast.show(err.error?.message || 'Your session has expired. Please sign in again.', 'warning');
+        void router.navigateByUrl('/login');
+      } else if (err.status === 403) {
         const errorCode = err.error?.errorCode || (err.error?.title?.includes('suspended') ? 'COMPANY_SUSPENDED' : 'PERMISSION_DENIED');
         if (errorCode === 'COMPANY_SUSPENDED') {
           toast.show('Your company account is currently suspended. Access has been locked.', 'danger');

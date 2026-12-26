@@ -19,6 +19,7 @@ public sealed class AssetsController : ControllerBase
     }
 
     [HttpGet]
+    [Authorize(Policy = "ManagerOrAbove")]
     [ProducesResponseType(typeof(IReadOnlyList<AssetDto>), StatusCodes.Status200OK)]
     public async Task<ActionResult<IReadOnlyList<AssetDto>>> List(CancellationToken ct) =>
         Ok(await _assets.ListAssetsAsync(ct));

@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Hrms.Api.Security;
+using Hrms.Application.Abstractions.Persistence;
 using Hrms.Application.Abstractions.Security;
 using Hrms.Application.Abstractions.Tenancy;
 using Microsoft.AspNetCore.Authorization;
@@ -23,14 +24,17 @@ public sealed class FilesController : ControllerBase
     private readonly ILogger<FilesController> _logger;
     private readonly ITenantContext? _tenantContext;
     private readonly ICurrentUser? _currentUser;
+    private readonly IUnitOfWork? _uow;
 
     public FilesController(
         IWebHostEnvironment env,
         IConfiguration config,
         ILogger<FilesController> logger,
         ITenantContext? tenantContext = null,
-        ICurrentUser? currentUser = null)
+        ICurrentUser? currentUser = null,
+        IUnitOfWork? uow = null)
     {
+        _uow = uow;
         _env = env;
         _config = config;
         _logger = logger;
@@ -75,15 +79,11 @@ public sealed class FilesController : ControllerBase
             return BadRequest(new { message = "Company logo must be a PNG or JPG image (up to 2MB)." });
         }
 
-        // Determine company code
-        var effectiveCompanyCode = !string.IsNullOrWhiteSpace(companyCode)
-            ? companyCode.Trim()
-            : Request.Headers["X-Company-Code"].FirstOrDefault() ?? _tenantContext?.Tenant?.Code ?? "HRNEXUS";
-        var sanitizedCompanyCode = Regex.Replace(effectiveCompanyCode, @"[^a-zA-Z0-9_\-]", "");
-        if (string.IsNullOrWhiteSpace(sanitizedCompanyCode)) sanitizedCompanyCode = "HRNEXUS";
+        // The folder always comes from the caller's own session; the companyCode query value is ignored.
+        var sanitizedCompanyCode = CompanyFolder();
 
-        // Determine user ID
-        var effectiveUserId = !string.IsNullOrWhiteSpace(userId)
+        // Employees upload into their own folder. HR may name a folder, for example during onboarding.
+        var effectiveUserId = !string.IsNullOrWhiteSpace(userId) && _currentUser?.IsHrOrAdmin() == true
             ? userId.Trim()
             : _currentUser?.UserId?.ToString() ?? User.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? "onboarding";
         var sanitizedUserId = Regex.Replace(effectiveUserId, @"[^a-zA-Z0-9_\-]", "");
@@ -110,9 +110,9 @@ public sealed class FilesController : ControllerBase
         var fileBytes = await System.IO.File.ReadAllBytesAsync(localFilePath, ct);
 
         // Cloudinary upload integration
-        var cloudName = _config["Cloudinary:CloudName"] ?? "dvy7hrlmp";
-        var apiKey = _config["Cloudinary:ApiKey"] ?? "521133217566947";
-        var apiSecret = _config["Cloudinary:ApiSecret"] ?? "wGbQBySQ5Q0xoh3G4eQys7SuU38";
+        var cloudName = _config["Cloudinary:CloudName"];
+        var apiKey = _config["Cloudinary:ApiKey"];
+        var apiSecret = _config["Cloudinary:ApiSecret"];
         var uploadPreset = _config["Cloudinary:UploadPreset"];
 
         string? cloudinaryUrl = null;
@@ -202,68 +202,102 @@ public sealed class FilesController : ControllerBase
         });
     }
 
+    // Browsers cannot attach a token to <img> requests, so images stay readable by their full, unguessable
+    // generated name. Everything else (contracts, IDs, payslips) needs a signed-in user with a right to the file.
     [HttpGet("download/{fileName}")]
     [AllowAnonymous]
-    public IActionResult Download(string fileName)
-    {
-        var sanitized = Path.GetFileName(fileName);
-        var uploadsFolder = Path.Combine(_env.ContentRootPath, "uploads");
-
-        // 1. Direct root uploads match
-        var directPath = Path.Combine(uploadsFolder, sanitized);
-        if (System.IO.File.Exists(directPath))
-        {
-            return ServeFile(directPath, sanitized);
-        }
-
-        // 2. Recursive search in uploads/{CompanyCode}/{UserId}/{fileName}
-        if (Directory.Exists(uploadsFolder))
-        {
-            try
-            {
-                var matches = Directory.GetFiles(uploadsFolder, sanitized, SearchOption.AllDirectories);
-                if (matches.Length > 0 && System.IO.File.Exists(matches[0]))
-                {
-                    return ServeFile(matches[0], sanitized);
-                }
-            }
-            catch { }
-        }
-
-        // 3. Search in wwwroot/uploads
-        var webRoot = _env.WebRootPath ?? Path.Combine(_env.ContentRootPath, "wwwroot");
-        var webrootUploads = Path.Combine(webRoot, "uploads");
-        if (Directory.Exists(webrootUploads))
-        {
-            try
-            {
-                var matches = Directory.GetFiles(webrootUploads, sanitized, SearchOption.AllDirectories);
-                if (matches.Length > 0 && System.IO.File.Exists(matches[0]))
-                {
-                    return ServeFile(matches[0], sanitized);
-                }
-            }
-            catch { }
-        }
-
-        return FallbackPreview(sanitized);
-    }
+    public Task<IActionResult> Download(string fileName, CancellationToken ct) => DownloadCoreAsync(null, null, fileName, ct);
 
     [HttpGet("download/{companyCode}/{userId}/{fileName}")]
     [AllowAnonymous]
-    public IActionResult DownloadTenant(string companyCode, string userId, string fileName)
-    {
-        var sanitizedCompany = Regex.Replace(companyCode, @"[^a-zA-Z0-9_\-]", "");
-        var sanitizedUser = Regex.Replace(userId, @"[^a-zA-Z0-9_\-]", "");
-        var sanitizedFile = Path.GetFileName(fileName);
+    public Task<IActionResult> DownloadTenant(string companyCode, string userId, string fileName, CancellationToken ct) =>
+        DownloadCoreAsync(companyCode, userId, fileName, ct);
 
-        var path = Path.Combine(_env.ContentRootPath, "uploads", sanitizedCompany, sanitizedUser, sanitizedFile);
-        if (System.IO.File.Exists(path))
+    private async Task<IActionResult> DownloadCoreAsync(string? companyCode, string? userId, string fileName, CancellationToken ct)
+    {
+        var name = Path.GetFileName(fileName);
+        if (string.IsNullOrWhiteSpace(name) || !SafeFileName.IsMatch(name))
         {
-            return ServeFile(path, sanitizedFile);
+            return NotFound(new { message = "File not found." });
         }
 
-        return Download(sanitizedFile);
+        var path = FindUpload(companyCode, userId, name);
+        var isPublicImage = GeneratedImageName.IsMatch(name);
+        if (!isPublicImage)
+        {
+            if (User.Identity?.IsAuthenticated != true)
+            {
+                return Unauthorized();
+            }
+
+            if (path is null || !await CanReadAsync(path, name, ct))
+            {
+                return NotFound(new { message = "File not found." });
+            }
+        }
+
+        return path is null ? NotFound(new { message = "File not found." }) : ServeFile(path, name);
+    }
+
+    private static readonly Regex SafeFileName = new(@"^[^*?<>:""|/\\]+$", RegexOptions.Compiled);
+    private static readonly Regex GeneratedImageName = new(@"^[0-9a-f]{32}\.(png|jpg|jpeg)$", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+    private string UploadsRoot => Path.Combine(_env.ContentRootPath, "uploads");
+
+    /// <summary>Finds an upload by exact name: in the given folder, or anywhere for older links that hold only the name.</summary>
+    private string? FindUpload(string? companyCode, string? userId, string name)
+    {
+        if (companyCode is not null && userId is not null)
+        {
+            var exact = Path.Combine(
+                UploadsRoot,
+                Regex.Replace(companyCode, @"[^a-zA-Z0-9_\-]", ""),
+                Regex.Replace(userId, @"[^a-zA-Z0-9_\-]", ""),
+                name);
+            return System.IO.File.Exists(exact) ? exact : null;
+        }
+
+        return Directory.Exists(UploadsRoot)
+            ? Directory.EnumerateFiles(UploadsRoot, name, SearchOption.AllDirectories).FirstOrDefault()
+            : null;
+    }
+
+    private async Task<bool> CanReadAsync(string path, string name, CancellationToken ct)
+    {
+        if (_currentUser is null)
+        {
+            return false;
+        }
+
+        if (User.IsInRole("Super Admin") || User.IsInRole("SuperAdmin"))
+        {
+            return true;
+        }
+
+        // uploads/{companyCode}/{uploaderId}/{file}: never cross companies.
+        var parts = Path.GetRelativePath(UploadsRoot, path).Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        if (parts.Length != 3 || !string.Equals(parts[0], CompanyFolder(), StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        if (_currentUser.IsHrOrAdmin() || string.Equals(parts[1], _currentUser.UserId?.ToString(), StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        var employeeId = _currentUser.EmployeeId ?? Guid.Empty;
+        return _uow is not null && await _uow.Documents.AnyAsync(
+            _uow.Documents.Query().Where(d =>
+                d.FileUrl != null && d.FileUrl.EndsWith(name) &&
+                (d.IsCompanyDocument || (employeeId != Guid.Empty && d.EmployeeId == employeeId))),
+            ct);
+    }
+
+    private string CompanyFolder()
+    {
+        var folder = Regex.Replace(_tenantContext?.Tenant?.Code ?? string.Empty, @"[^a-zA-Z0-9_\-]", "");
+        return string.IsNullOrWhiteSpace(folder) ? "HRNEXUS" : folder;
     }
 
     private IActionResult ServeFile(string filePath, string fileName)
@@ -283,23 +317,5 @@ public sealed class FilesController : ControllerBase
 
         var bytes = System.IO.File.ReadAllBytes(filePath);
         return File(bytes, contentType, fileName);
-    }
-
-    private IActionResult FallbackPreview(string fileName)
-    {
-        var ext = Path.GetExtension(fileName).ToLowerInvariant();
-        if (ext is ".jpg" or ".jpeg" or ".png" or ".svg" or ".webp")
-        {
-            var svg = $@"<svg xmlns='http://www.w3.org/2000/svg' width='600' height='400' viewBox='0 0 600 400'>
-                <rect width='100%' height='100%' fill='#F1F5F9'/>
-                <rect x='40' y='40' width='520' height='320' rx='12' fill='#FFFFFF' stroke='#CBD5E1' stroke-width='2'/>
-                <text x='300' y='180' font-family='sans-serif' font-size='20' font-weight='bold' fill='#1E293B' text-anchor='middle'>{System.Net.WebUtility.HtmlEncode(fileName)}</text>
-                <text x='300' y='220' font-family='sans-serif' font-size='14' fill='#64748B' text-anchor='middle'>HRMS Document Preview</text>
-            </svg>";
-            return Content(svg, "image/svg+xml");
-        }
-
-        var sampleBytes = Encoding.UTF8.GetBytes($"HRMS Employee Document\r\nDocument: {fileName}\r\nTimestamp: {DateTime.UtcNow:yyyy-MM-dd HH:mm:ss} UTC");
-        return File(sampleBytes, "text/plain", fileName.EndsWith(".txt", StringComparison.OrdinalIgnoreCase) ? fileName : $"{fileName}.txt");
     }
 }

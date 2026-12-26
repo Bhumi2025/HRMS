@@ -686,6 +686,8 @@ public static class DbSeeder
         Currency = "INR",
         Country = "India",
         City = "Surat",
+        // Demo data only: hashed into the linked user and erased by the startup account sync.
+        Password = EmployeePassword,
     };
 
     private static User NewUser(string email, string fullName, string initials, Role role, IPasswordHasher hasher, string password) => new()

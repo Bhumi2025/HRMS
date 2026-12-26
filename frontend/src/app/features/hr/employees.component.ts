@@ -74,7 +74,7 @@ interface Employee {
               style="padding-right: 28px; font-size: 13px;"
             />
             @if (search()) {
-              <button
+              <button aria-label="Clear"
                 type="button"
                 (click)="clearSearchInput()"
                 style="position: absolute; right: 8px; top: 50%; transform: translateY(-50%); background: none; border: none; font-size: 13px; cursor: pointer; color: var(--muted); padding: 4px; display: flex; align-items: center; justify-content: center; z-index: 5;"

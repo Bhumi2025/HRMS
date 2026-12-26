@@ -25,7 +25,8 @@ public sealed record TokenSubject(
     string RoleName,
     Guid? EmployeeId,
     Guid? CompanyId,
-    string? CompanyCode);
+    string? CompanyCode,
+    string? CredentialStamp = null);
 
 public sealed record SetPasswordTokenSubject(
     Guid UserId,
@@ -35,7 +36,8 @@ public sealed record SetPasswordTokenSubject(
     string EmployeeName,
     Guid? CompanyId,
     string? CompanyCode,
-    string CompanyName);
+    string CompanyName,
+    string? CredentialStamp = null);
 
 public sealed record SetPasswordTokenPayload(
     Guid UserId,
@@ -45,7 +47,8 @@ public sealed record SetPasswordTokenPayload(
     string EmployeeName,
     Guid? CompanyId,
     string? CompanyCode,
-    string CompanyName);
+    string CompanyName,
+    string? CredentialStamp = null);
 
 /// <summary>Hashes and verifies passwords (implemented with ASP.NET Core Identity's hasher).</summary>
 public interface IPasswordHasher

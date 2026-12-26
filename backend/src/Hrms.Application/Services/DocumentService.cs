@@ -1,5 +1,6 @@
 using Hrms.Application.Abstractions.Persistence;
 using Hrms.Application.Abstractions.Services;
+using Hrms.Application.Abstractions.Security;
 using Hrms.Application.Common;
 using Hrms.Application.DTOs;
 using Hrms.Domain.Entities;
@@ -10,10 +11,12 @@ namespace Hrms.Application.Services;
 public sealed class DocumentService : IDocumentService
 {
     private readonly IUnitOfWork _uow;
+    private readonly ICurrentUser _currentUser;
 
-    public DocumentService(IUnitOfWork uow)
+    public DocumentService(IUnitOfWork uow, ICurrentUser currentUser)
     {
         _uow = uow;
+        _currentUser = currentUser;
     }
 
     public async Task<DocumentSummaryDto> GetSummaryAsync(CancellationToken ct = default)
@@ -22,8 +25,14 @@ public sealed class DocumentService : IDocumentService
         var today = DateOnly.FromDateTime(DateTime.UtcNow);
         var cutoff = today.AddDays(30);
 
+        var documents = _uow.Documents.Query();
+        if (_currentUser.SelfServiceScope() is { } ownId)
+        {
+            documents = documents.Where(d => !d.IsCompanyDocument && d.EmployeeId == ownId);
+        }
+
         var counts = await _uow.Documents.FirstOrDefaultAsync(
-            _uow.Documents.Query().GroupBy(_ => 1).Select(g => new
+            documents.GroupBy(_ => 1).Select(g => new
             {
                 Total = g.Count(),
                 Expired = g.Sum(d => d.ExpiryDate < today ? 1 : 0),
@@ -45,6 +54,13 @@ public sealed class DocumentService : IDocumentService
         DocumentStatus? status,
         CancellationToken ct = default)
     {
+        if (_currentUser.SelfServiceScope() is { } ownId)
+        {
+            if (ownId == Guid.Empty) return Array.Empty<DocumentDto>();
+            if (employeeId is { } requested && requested != Guid.Empty) _currentUser.EnsureCanAccessEmployee(requested);
+            employeeId = ownId;
+        }
+
         var documents = await _uow.Documents.SearchAsync(employeeId, search, type, status, ct);
         if (employeeId.HasValue && employeeId.Value != Guid.Empty)
         {
@@ -67,6 +83,8 @@ public sealed class DocumentService : IDocumentService
 
     public async Task<DocumentDto> CreateAsync(CreateDocumentRequest request, CancellationToken ct = default)
     {
+        EnsureCanModify(request.IsCompanyDocument, request.EmployeeId ?? Guid.Empty);
+
         var document = new EmployeeDocument
         {
             EmployeeId = request.EmployeeId ?? Guid.Empty,
@@ -126,9 +144,20 @@ public sealed class DocumentService : IDocumentService
     {
         var document = await _uow.Documents.GetByIdAsync(id, ct)
                        ?? throw NotFoundException.For("Document", id);
+        EnsureCanModify(document.IsCompanyDocument, document.EmployeeId ?? Guid.Empty);
 
         _uow.Documents.Remove(document);
         await _uow.SaveChangesAsync(ct);
+    }
+
+    private void EnsureCanModify(bool isCompanyDocument, Guid employeeId)
+    {
+        if (isCompanyDocument && _currentUser.IsSelfServiceOnly())
+        {
+            throw new ForbiddenException("Only HR can manage company documents.");
+        }
+
+        _currentUser.EnsureCanAccessEmployee(employeeId);
     }
 
     private static DocumentStatus ResolveStatus(DateOnly? expiry)

@@ -18,9 +18,14 @@ public static class CloudinaryUploader
         string? apiSecret = null,
         CancellationToken ct = default)
     {
-        cloudName = string.IsNullOrWhiteSpace(cloudName) ? "dvy7hrlmp" : cloudName.Trim();
-        apiKey = string.IsNullOrWhiteSpace(apiKey) ? "521133217566947" : apiKey.Trim();
-        apiSecret = string.IsNullOrWhiteSpace(apiSecret) ? "wGbQBySQ5Q0xoh3G4eQys7SuU38" : apiSecret.Trim();
+        if (string.IsNullOrWhiteSpace(cloudName) || string.IsNullOrWhiteSpace(apiKey) || string.IsNullOrWhiteSpace(apiSecret))
+        {
+            return null; // Not configured: callers keep the local copy.
+        }
+
+        cloudName = cloudName.Trim();
+        apiKey = apiKey.Trim();
+        apiSecret = apiSecret.Trim();
 
         try
         {

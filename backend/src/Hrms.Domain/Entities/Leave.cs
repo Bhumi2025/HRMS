@@ -17,7 +17,8 @@ public class LeaveRequest : BaseEntity
 
     public DateOnly ToDate { get; set; }
 
-    public int Days { get; set; }
+    /// <summary>Working days taken; 0.5 for a half day.</summary>
+    public decimal Days { get; set; }
     public bool IsHalfDay { get; set; }
     public string Reason { get; set; } = string.Empty;
 

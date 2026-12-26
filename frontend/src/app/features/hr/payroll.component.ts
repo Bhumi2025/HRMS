@@ -1,9 +1,8 @@
 import { CommonModule } from '@angular/common';
 import { AfterViewInit, Component, ElementRef, OnInit, ViewChild, computed, inject, signal } from '@angular/core';
+import { formatDisplayDate } from '../../core/utils/date.util';
 import { FormsModule } from '@angular/forms';
 import { Router } from '@angular/router';
-import { forkJoin, of } from 'rxjs';
-import { catchError } from 'rxjs/operators';
 import jsPDF from 'jspdf';
 import { ApiService } from '../../core/api/api.service';
 import { CompanySettings, EmployeeListItem, PayrollGroup, PayrollRun, PayrollRunPreview, PayrollRunPreviewRow, Payslip, SavePayrollGroupRequest } from '../../core/api/api.models';
@@ -14,7 +13,7 @@ import { ToastService } from '../../core/services/toast.service';
 import { UiService } from '../../core/services/ui.service';
 import { CurrencyService } from '../../core/services/currency.service';
 import { ConfirmDialogService } from '../../core/services/confirm-dialog.service';
-import { amountInWords } from '../../core/utils/payroll-utils';
+import { amountInWords, payslipDeductions, payslipEarnings, recalculatePreviewRow } from '../../core/utils/payroll-utils';
 import { extractApiError } from '../../core/utils/validation.util';
 import { TablePaginationComponent, paginateSlice } from '../../shared/table-pagination.component';
 import { NoAutofillDirective } from '../../shared/no-autofill.directive';
@@ -27,12 +26,11 @@ export interface ComprehensivePayrollRow {
   department: string;
   designation: string;
   fullDay: number;
-  halfDay: number;
-  offDay: number;
+  workedDays?: number;
+  offDay?: number;
   paidLeave: number;
   unpaidLeave: number;
-  overtimeHours: number;
-  loanAdvance: number;
+  unpaidDeduction: number;
   basicSalary: number;
   allowances: number;
   deductions: number;
@@ -156,7 +154,7 @@ export interface ComprehensivePayrollRow {
               role="searchbox"
             />
             @if (searchKeyword()) {
-              <button 
+              <button aria-label="Clear" 
                 type="button" 
                 (click)="clearSearch()"
                 style="position: absolute; right: 8px; background: none; border: none; font-size: 13px; cursor: pointer; color: var(--muted); padding: 2px 4px; display: flex; align-items: center;"
@@ -169,7 +167,7 @@ export interface ComprehensivePayrollRow {
 
           <app-select
             width="152px"
-            [options]="deptFilterOptions"
+            [options]="deptFilterOptions()"
             [value]="selectedDept()"
             (valueChange)="selectedDept.set($event); payrollPage.set(1)"
           />
@@ -190,10 +188,9 @@ export interface ComprehensivePayrollRow {
               <th style="min-width: 180px; background: inherit;">Employee</th>
               <th style="background: inherit;">Department</th>
               <th style="background: inherit;">Designation</th>
-              <th style="background: inherit;">Full Day</th>
-              <th style="background: inherit;">Half Day</th>
+              <th style="background: inherit;">Working Days</th>
               <th style="background: inherit;">Paid Leave</th>
-              <th style="background: inherit;">Unpaid</th>
+              <th style="background: inherit;">Unpaid Days</th>
               <th style="background: inherit;">Gross</th>
               <th style="background: inherit;">Deductions</th>
               <th style="background: inherit;">Net Pay</th>
@@ -225,7 +222,6 @@ export interface ComprehensivePayrollRow {
                     </span>
                   }
                 </td>
-                <td style="color: var(--warning); font-weight: 600;">{{ r.halfDay }}</td>
                 <td style="color: var(--success); font-weight: 600;">{{ r.paidLeave }}</td>
                 <td style="color: var(--danger); font-weight: 600;">{{ r.unpaidLeave }}</td>
                 <td style="font-weight: 700;">{{ currencySymbol() + r.grossEarnings.toLocaleString() }}</td>
@@ -247,7 +243,7 @@ export interface ComprehensivePayrollRow {
               </tr>
             } @empty {
               <tr>
-                <td colspan="12" style="text-align: center; padding: 24px; color: var(--muted);">
+                <td colspan="11" style="text-align: center; padding: 24px; color: var(--muted);">
                   No payroll records found for this period.
                 </td>
               </tr>
@@ -313,7 +309,7 @@ export interface ComprehensivePayrollRow {
                   <td style="font-weight: 700; color: var(--p);">
                     {{ formatRunMonth(r) }}
                   </td>
-                  <td>{{ r.payDate }}</td>
+                  <td>{{ showDate(r.payDate) }}</td>
                   <td>
                     <span class="badge" style="background: var(--bg); border: 1px solid var(--border);">
                       {{ r.employeeCount }} Staff
@@ -323,7 +319,7 @@ export interface ComprehensivePayrollRow {
                   <td style="color: var(--danger); font-weight: 600;">-{{ currencySymbol() + r.totalDeductions.toLocaleString() }}</td>
                   <td style="color: var(--success); font-weight: 700;">{{ currencySymbol() + r.totalNet.toLocaleString() }}</td>
                   <td>
-                    <span class="badge badge-success">{{ r.status || 'Finalized' }}</span>
+                    <span class="badge" [class]="r.status === 'Draft' ? 'badge-warning' : 'badge-success'">{{ r.status === 'Draft' ? 'Reopened' : r.status || 'Finalized' }}</span>
                   </td>
                   <td style="text-align: right;">
                     <div style="display: inline-flex; gap: 8px; align-items: center;">
@@ -630,6 +626,10 @@ export interface ComprehensivePayrollRow {
                   <strong style="color: #b45309;">Pre-Flight Action Required:</strong>
                   <span style="margin-left: 6px; color: var(--text);">{{ preflightResult()!.message }}</span>
                 </div>
+              } @else if (!preflightResult()) {
+                <div style="background: rgba(245,158,11,0.09); border: 1.5px solid rgba(245,158,11,0.35); border-radius: 8px; padding: 12px 14px; margin-bottom: 14px; font-size: 12.5px;">
+                  {{ isCheckingPreflight() ? 'Checking pending leaves and bank details...' : 'Pending leaves and bank details could not be checked. Close this window and try again.' }}
+                </div>
               } @else {
                 <div style="background: rgba(16,185,129,0.08); border: 1.5px solid rgba(16,185,129,0.3); border-radius: 8px; padding: 10px 14px; margin-bottom: 14px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 12.5px;">
                   <span style="font-weight: 700; color: #065f46;">Ready to finalize {{ previewRows().length }} employee(s) · {{ pv.workingDaysInMonth }} working days</span>
@@ -638,15 +638,24 @@ export interface ComprehensivePayrollRow {
               }
             }
 
+            <label style="display: flex; align-items: flex-start; gap: 8px; margin-bottom: 12px; font-size: 12.5px; cursor: pointer;">
+              <input type="checkbox" style="margin-top: 2px;" [checked]="deductUnrecordedDays()" (change)="toggleUnrecordedDays($any($event.target).checked)" />
+              <span>
+                Also deduct working days with no attendance record
+                <span style="color: var(--muted);">(leave off if some staff do not punch in; days marked Absent are always deducted)</span>
+              </span>
+            </label>
+
             <!-- Editable Employee Preview Table (Name & Designation read-only; salary fields editable) -->
             <div style="border: 1px solid var(--border); border-radius: 10px; overflow: hidden;">
               <div style="max-height: 360px; overflow: auto;">
-                <table style="width: 100%; min-width: 860px; border-collapse: collapse; font-size: 12.5px;">
+                <table style="width: 100%; min-width: 960px; border-collapse: collapse; font-size: 12.5px;">
                   <thead style="position: sticky; top: 0; z-index: 3; background: var(--bg);">
                     <tr style="border-bottom: 1px solid var(--border); text-align: left;">
                       <th style="padding: 10px 12px;">Employee</th>
                       <th style="padding: 10px 12px;">Job Title</th>
                       <th style="padding: 10px 12px; width: 120px;">Base Salary</th>
+                      <th style="padding: 10px 12px; width: 105px;">Allowances</th>
                       <th style="padding: 10px 12px; width: 100px;">Reduction (%)</th>
                       <th style="padding: 10px 12px; width: 110px;">LOP / Unpaid</th>
                       <th style="padding: 10px 12px; width: 115px;">Bonus</th>
@@ -676,7 +685,11 @@ export interface ComprehensivePayrollRow {
                             [ngModel]="row.basicSalary"
                             (ngModelChange)="updatePreviewRow(row.employeeId, 'basicSalary', $event)"
                           />
+                          @if (row.employedDays < row.monthDays) {
+                            <div style="font-size: 10.5px; color: var(--muted); margin-top: 2px;">Paid for {{ row.employedDays }} of {{ row.monthDays }} days</div>
+                          }
                         </td>
+                        <td style="padding: 8px 12px; font-weight: 600;">{{ currencyService.format(row.allowances) }}</td>
                         <td style="padding: 8px 10px;">
                           <input
                             type="number"
@@ -690,11 +703,17 @@ export interface ComprehensivePayrollRow {
                             (input)="onPreviewReductionInput(row.employeeId, $event)"
                             (blur)="onPreviewReductionBlur(row.employeeId, $event)"
                           />
+                          @if (row.deductionType === 'Amount' && !row.reductionPercent) {
+                            <div style="font-size: 10.5px; color: var(--muted); margin-top: 2px;">Fixed {{ currencyService.format(row.deductionAmount) }}</div>
+                          }
                         </td>
                         <td style="padding: 8px 12px; color: #dc2626; font-weight: 600;">
                           -{{ currencySymbol() }}{{ row.unpaidDeduction.toLocaleString(undefined, { maximumFractionDigits: 2 }) }}
-                          @if (row.unpaidLeaveDays > 0) {
-                            <div style="font-size: 10.5px; color: var(--muted);">{{ row.unpaidLeaveDays }} day(s)</div>
+                          @if (row.lossOfPayDays > 0) {
+                            <div style="font-size: 10.5px; color: var(--muted);">{{ row.lossOfPayDays }} day(s)</div>
+                          }
+                          @if (row.noRecordDays > 0 && !deductUnrecordedDays()) {
+                            <div style="font-size: 10.5px; color: #b45309;">{{ row.noRecordDays }} with no record</div>
                           }
                         </td>
                         <td style="padding: 8px 10px;">
@@ -723,7 +742,7 @@ export interface ComprehensivePayrollRow {
                       </tr>
                     } @empty {
                       <tr>
-                        <td colspan="8" style="text-align: center; padding: 24px; color: var(--muted);">
+                        <td colspan="9" style="text-align: center; padding: 24px; color: var(--muted);">
                           No active employees available for preview.
                         </td>
                       </tr>
@@ -745,7 +764,7 @@ export interface ComprehensivePayrollRow {
             <button class="btn btn-outline" [disabled]="runningPayroll()" (click)="showRunModal.set(false)">Cancel</button>
             <button
               class="btn btn-primary"
-              [disabled]="isLoadingPreview() || runningPayroll() || !previewData()?.canRun || (preflightResult()?.pendingLeavesCount || 0) > 0 || (preflightResult()?.missingBankDetailsCount || 0) > 0 || previewRows().length === 0"
+              [disabled]="isLoadingPreview() || runningPayroll() || !preflightResult() || !previewData()?.canRun || (preflightResult()?.pendingLeavesCount || 0) > 0 || (preflightResult()?.missingBankDetailsCount || 0) > 0 || previewRows().length === 0"
               (click)="executeRunPayroll()"
             >
               {{ runningPayroll() ? 'Finalizing Payroll...' : 'Confirm & Finalize Payroll' }}
@@ -833,82 +852,58 @@ export interface ComprehensivePayrollRow {
                 <div style="display: flex; align-items: center; gap: 8px;">
                   <span style="font-weight: 800; font-size: 12px; color: var(--text);">Total Payable Days:</span>
                   <span style="background: var(--p-soft); color: var(--p); padding: 2px 8px; border-radius: 4px; font-weight: 800; font-size: 13px;">
-                    {{ selectedRow()?.fullDay ?? 30 }}
+                    {{ selectedRow()!.fullDay - selectedRow()!.unpaidLeave }}
                   </span>
                 </div>
-                <div style="display: flex; gap: 16px; color: var(--text-2);">
-                  <span>Worked Day: <b>{{ selectedRow()?.fullDay ?? 21 }}</b></span>
-                  <span>Weekly Off: <b>{{ selectedRow()?.offDay ?? 8 }}</b></span>
-                  <span>Holiday: <b>0</b></span>
-                  <span>Unpaid (LOP): <b style="color: var(--danger);">{{ selectedRow()?.unpaidLeave ?? 0 }}</b></span>
-                  <span>Paid Leaves: <b>{{ selectedRow()?.paidLeave ?? 0 }}</b></span>
+                <div style="display: flex; gap: 16px; color: var(--text-2); flex-wrap: wrap;">
+                  <span>Working Days: <b>{{ selectedRow()!.fullDay }}</b></span>
+                  @if (selectedRow()!.offDay !== undefined) {
+                    <span>Weekly Off: <b>{{ selectedRow()!.offDay }}</b></span>
+                  }
+                  <span>Unpaid (LOP): <b style="color: var(--danger);">{{ selectedRow()!.unpaidLeave }}</b></span>
+                  <span>Paid Leaves: <b>{{ selectedRow()!.paidLeave }}</b></span>
                 </div>
               </div>
 
               <!-- Side-by-Side Earnings & Deductions Tables -->
               <div style="display: grid; grid-template-columns: 1fr 1fr; border-bottom: 1.5px solid var(--border);">
-                <!-- Earnings Column -->
                 <div style="border-right: 1.5px solid var(--border);">
                   <div style="background: var(--surface-3); padding: 7px 14px; font-weight: 800; font-size: 12px; color: var(--text); display: flex; justify-content: space-between;">
                     <span>Earnings</span>
                     <span>Amount ({{ currencySymbol() }})</span>
                   </div>
                   <div style="padding: 10px 14px; font-size: 12px; min-height: 85px;">
-                    <div style="display: flex; justify-content: space-between; padding: 4px 0;">
-                      <span>Basic Salary</span>
-                      <span style="font-weight: 600;">{{ currencySymbol() }}{{ selectedRow()?.basicSalary?.toLocaleString() ?? '0' }}.00</span>
-                    </div>
-                    @if ((selectedRow()?.allowances || 0) > 0) {
+                    @for (line of slipEarnings(selectedRow()!); track line[0]) {
                       <div style="display: flex; justify-content: space-between; padding: 4px 0;">
-                        <span>Bonus / Incentives</span>
-                        <span style="font-weight: 600; color: var(--success-text);">+{{ currencySymbol() }}{{ selectedRow()?.allowances?.toLocaleString() }}</span>
+                        <span>{{ line[0] }}</span>
+                        <span style="font-weight: 600;">{{ currencyService.formatWithDecimals(line[1]) }}</span>
                       </div>
                     }
                   </div>
                   <div style="background: var(--surface-2); padding: 8px 14px; border-top: 1px solid var(--border); font-weight: 800; font-size: 12px; display: flex; justify-content: space-between;">
                     <span>Total Gross Earnings</span>
-                    <span style="color: var(--success-text);">{{ currencySymbol() }}{{ selectedRow()?.grossEarnings?.toLocaleString() ?? '0' }}.00</span>
+                    <span style="color: var(--success-text);">{{ currencyService.formatWithDecimals(selectedRow()!.grossEarnings) }}</span>
                   </div>
                 </div>
 
-                <!-- Deductions Column -->
                 <div>
                   <div style="background: var(--surface-3); padding: 7px 14px; font-weight: 800; font-size: 12px; color: var(--text); display: flex; justify-content: space-between;">
                     <span>Deductions</span>
                     <span>Amount ({{ currencySymbol() }})</span>
                   </div>
                   <div style="padding: 10px 14px; font-size: 12px; min-height: 85px;">
-                    @if (selectedRow()?.unpaidLeave && selectedRow()!.unpaidLeave > 0) {
+                    @for (line of slipDeductions(selectedRow()!); track line[0]) {
                       <div style="display: flex; justify-content: space-between; padding: 4px 0;">
-                        <span>Unpaid Leave (LOP) ({{ selectedRow()?.unpaidLeave }} days)</span>
-                        <span style="font-weight: 600; color: var(--danger);">
-                          -{{ currencySymbol() }}{{ ((selectedRow()!.unpaidLeave * selectedRow()!.basicSalary) / (selectedRow()!.fullDay || 22)).toFixed(2) }}
-                        </span>
+                        <span>{{ line[0] }}</span>
+                        <span style="font-weight: 600; color: var(--danger);">-{{ currencyService.formatWithDecimals(line[1]) }}</span>
                       </div>
-                    }
-                    @if (selectedRow()?.reductionPercent && selectedRow()!.reductionPercent! > 0) {
-                      <div style="display: flex; justify-content: space-between; padding: 4px 0;">
-                        <span>Salary Reduction ({{ selectedRow()?.reductionPercent }}%)</span>
-                        <span style="font-weight: 600; color: var(--danger);">
-                          -{{ currencySymbol() }}{{ (selectedRow()!.deductions - ((selectedRow()?.unpaidLeave || 0) * selectedRow()!.basicSalary) / (selectedRow()!.fullDay || 22)).toFixed(2) }}
-                        </span>
-                      </div>
-                    }
-                    @if (!selectedRow()?.unpaidLeave && (!selectedRow()?.reductionPercent || selectedRow()?.reductionPercent === 0)) {
-                      <div style="display: flex; justify-content: space-between; padding: 4px 0; color: var(--muted);">
-                        <span>No deductions applied</span>
-                        <span>{{ currencySymbol() }}0.00</span>
-                      </div>
+                    } @empty {
+                      <div style="padding: 4px 0; color: var(--muted);">No deductions applied</div>
                     }
                   </div>
                   <div style="background: var(--surface-2); padding: 8px 14px; border-top: 1px solid var(--border); font-weight: 800; font-size: 12px; display: flex; justify-content: space-between;">
                     <span>Total Deductions</span>
-                    <span style="color: var(--danger);">
-                      -{{ currencySymbol() }}{{ selectedRow()?.deductions?.toLocaleString() ?? '0' }}.00
-                      @if (selectedRow()?.reductionPercent && selectedRow()!.reductionPercent! > 0) {
-                        <span style="font-size: 11px; margin-left: 3px;">({{ selectedRow()?.reductionPercent }}% cut)</span>
-                      }
-                    </span>
+                    <span style="color: var(--danger);">-{{ currencyService.formatWithDecimals(selectedRow()!.deductions) }}</span>
                   </div>
                 </div>
               </div>
@@ -917,14 +912,14 @@ export interface ComprehensivePayrollRow {
               <div style="background: var(--success-soft); border: 1.5px solid var(--success); margin: 14px; border-radius: 8px; padding: 12px 16px;">
                 <div style="display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 8px;">
                   <div style="font-size: 14px; font-weight: 800; color: var(--success-text);">
-                    Total Net Payable: <span style="font-size: 17px; font-weight: 900; color: var(--success-text);">{{ currencySymbol() }}{{ selectedRow()?.netPay?.toLocaleString() ?? '0' }}.00</span>
+                    Total Net Payable: <span style="font-size: 17px; font-weight: 900; color: var(--success-text);">{{ currencyService.formatWithDecimals(selectedRow()!.netPay) }}</span>
                   </div>
                   <div style="font-size: 11px; color: var(--success-text); font-weight: 600;">
                     Total Net Payable = Gross Earnings - Total Deductions
                   </div>
                 </div>
                 <div style="font-size: 11.5px; color: var(--success-text); margin-top: 6px; font-weight: 600;">
-                  Amount in Words: <i>{{ getNetPayInWords(selectedRow()?.netPay ?? 0) }}</i>
+                  Amount in Words: <i>{{ getNetPayInWords(selectedRow()!.netPay) }}</i>
                 </div>
               </div>
 
@@ -1087,10 +1082,11 @@ export class PayrollComponent implements OnInit, AfterViewInit {
   protected readonly isLoadingPreview = signal(false);
   protected readonly previewData = signal<PayrollRunPreview | null>(null);
   protected readonly previewRows = signal<PayrollRunPreviewRow[]>([]);
+  protected readonly deductUnrecordedDays = signal(false);
   protected readonly previewTotals = computed(() => {
     const rows = this.previewRows();
     return {
-      gross: rows.reduce((s, r) => s + r.basicSalary + r.bonus, 0),
+      gross: rows.reduce((s, r) => s + r.netSalary + r.totalDeductions, 0),
       bonus: rows.reduce((s, r) => s + r.bonus, 0),
       deductions: rows.reduce((s, r) => s + r.totalDeductions, 0),
       net: rows.reduce((s, r) => s + r.netSalary, 0),
@@ -1210,15 +1206,10 @@ export class PayrollComponent implements OnInit, AfterViewInit {
     ...this.historyYears().map((y) => ({ v: y, l: y })),
   ]);
 
-  protected readonly deptFilterOptions: SelectOption[] = [
+  protected readonly deptFilterOptions = computed<SelectOption[]>(() => [
     { v: '', l: 'All Departments' },
-    { v: 'Engineering', l: 'Engineering' },
-    { v: 'Finance', l: 'Finance' },
-    { v: 'HR', l: 'HR' },
-    { v: 'Sales', l: 'Sales' },
-    { v: 'Marketing', l: 'Marketing' },
-    { v: 'Design', l: 'Design' },
-  ];
+    ...[...new Set(this.rows().map((r) => r.department).filter(Boolean))].sort().map((d) => ({ v: d, l: d })),
+  ]);
 
   protected readonly paymentMethodOptions: SelectOption[] = [
     { v: 'wps', l: 'Bank Direct Deposit (WPS)' },
@@ -1310,6 +1301,8 @@ export class PayrollComponent implements OnInit, AfterViewInit {
     this.toast.show(`Loaded payroll register for ${this.activeMonthLabel()}`);
   }
 
+  protected readonly showDate = formatDisplayDate;
+
   protected formatRunMonth(r: PayrollRun): string {
     const d = new Date(r.year, r.month - 1, 1);
     return d.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
@@ -1355,9 +1348,6 @@ export class PayrollComponent implements OnInit, AfterViewInit {
         const monthLabel = this.formatRunMonth(run);
         this.runToDelete.set(null);
         this.toast.show(`Payroll run for ${monthLabel} removed successfully.`, 'success');
-        try {
-          localStorage.removeItem('hrms_payroll_' + `${run.year}-${String(run.month).padStart(2, '0')}`);
-        } catch { }
         this.loadPayrollRuns();
         this.loadBackendPayroll();
       },
@@ -1380,219 +1370,81 @@ export class PayrollComponent implements OnInit, AfterViewInit {
   }
 
   private loadBackendPayroll(): void {
-    const [yearStr, monthStr] = this.selectedMonth().split('-');
-    const year = parseInt(yearStr, 10) || new Date().getFullYear();
-    const month = parseInt(monthStr, 10) || (new Date().getMonth() + 1);
+    const [year, month] = this.selectedMonth().split('-').map(Number);
+    const forMonth = this.selectedMonth();
+    const show = (rows: ComprehensivePayrollRow[]): void => {
+      if (forMonth !== this.selectedMonth()) return; // the user has already moved to another month
+      this.rows.set(rows);
+      this.updateKpisFromRows(rows);
+    };
+    const fail = (err: unknown): void => {
+      show([]);
+      this.toast.show(extractApiError(err, 'Could not load the payroll register.'), 'danger');
+    };
 
-    // Check if payroll runs exist for this selected month
     this.api.payrollRuns().subscribe({
       next: (runs) => {
         this.payrollRuns.set(runs || []);
-        const match = runs.find((r) => r.year === year && r.month === month);
-        if (match) {
-          this.api.payslipsForRun(match.id).subscribe({
-            next: (payslips) => {
-              if (payslips && payslips.length > 0) {
-                this.applyPayslips(payslips);
-              } else {
-                this.loadEmployeesOrFallback('Processed');
-              }
-            },
-            error: () => this.loadEmployeesOrFallback('Processed'),
-          });
+        const run = this.payrollRuns().find((r) => r.year === year && r.month === month && r.status !== 'Draft');
+        if (run) {
+          this.api.payslipsForRun(run.id).subscribe({ next: (slips) => show(slips.map((p) => this.toRow(p))), error: fail });
         } else {
-          // Check localStorage for offline processed run
-          const local = localStorage.getItem('hrms_payroll_' + this.selectedMonth());
-          if (local) {
-            try {
-              const parsed = JSON.parse(local);
-              if (Array.isArray(parsed) && parsed.length > 0) {
-                this.rows.set(parsed);
-                this.updateKpisFromRows(parsed);
-                return;
-              }
-            } catch { }
-          }
-          // Not processed yet -> show active employees with status 'Pending' for this month
-          this.loadEmployeesOrFallback('Pending');
+          // Not finalized yet: show what the server would pay today, marked Pending.
+          this.api.payrollRunPreview(month, year).subscribe({ next: (res) => show(res.rows.map((r) => this.previewToRow(r))), error: fail });
         }
       },
-      error: () => {
-        const local = localStorage.getItem('hrms_payroll_' + this.selectedMonth());
-        if (local) {
-          try {
-            const parsed = JSON.parse(local);
-            if (Array.isArray(parsed) && parsed.length > 0) {
-              this.rows.set(parsed);
-              this.updateKpisFromRows(parsed);
-              return;
-            }
-          } catch { }
-        }
-        this.loadEmployeesOrFallback('Pending');
-      },
+      error: fail,
     });
   }
 
-  private applyPayslips(payslips: Payslip[]): void {
-    const daysInMonth = payslips[0]?.workingDays || 22;
-    const mapped: ComprehensivePayrollRow[] = payslips.map((p, idx) => {
-      const basic = p.basicSalary;
-      const bonus = p.allowances || 0;
-      const unpaidLeave = p.unpaidDays !== undefined ? p.unpaidDays : 0;
-      const paidLeave = p.paidLeaveDays !== undefined ? p.paidLeaveDays : 0;
-      const fullDay = p.workingDays || daysInMonth;
-      const deductions = p.deductions;
-      const netPay = p.netPay !== undefined ? p.netPay : Math.max(0, Math.round((basic + bonus - deductions) * 100) / 100);
-      return {
-        empId: p.employeeCode || (p.employeeId ? p.employeeId.slice(0, 8).toUpperCase() : `EMP-10${idx + 1}`),
-        fullEmpId: p.employeeId,
-        name: p.employeeName || 'Employee',
-        department: p.department || 'Operations',
-        designation: p.designation || 'Specialist',
-        fullDay,
-        halfDay: 0,
-        offDay: 8,
-        paidLeave,
-        unpaidLeave,
-        overtimeHours: 0,
-        loanAdvance: 0,
-        basicSalary: basic,
-        allowances: bonus,
-        deductions,
-        grossEarnings: basic + bonus,
-        netPay,
-        status: 'Processed',
-        bankName: p.bankName,
-        accountNumber: p.accountNumber,
-        ifscCode: p.ifscCode,
-        reductionPercent: p.reductionPercent || 0,
-      };
-    });
-    this.rows.set(mapped);
-    this.updateKpisFromRows(mapped);
+  private toRow(p: Payslip): ComprehensivePayrollRow {
+    return {
+      empId: p.employeeCode || '—',
+      fullEmpId: p.employeeId,
+      name: p.employeeName,
+      department: p.department,
+      designation: p.designation || '—',
+      fullDay: p.workingDays,
+      workedDays: p.workedDays,
+      offDay: p.weeklyOffDays,
+      paidLeave: p.paidLeaveDays ?? 0,
+      unpaidLeave: p.unpaidDays ?? 0,
+      unpaidDeduction: p.unpaidDeduction ?? 0,
+      basicSalary: p.basicSalary,
+      allowances: p.allowances,
+      deductions: p.deductions,
+      grossEarnings: p.basicSalary + p.allowances,
+      netPay: p.netPay,
+      status: 'Processed',
+      bankName: p.bankName,
+      accountNumber: p.accountNumber,
+      ifscCode: p.ifscCode,
+      reductionPercent: p.reductionPercent || 0,
+    };
   }
 
-  private loadEmployeesOrFallback(status: 'Pending' | 'Processed'): void {
-    const [yearStr, monthStr] = this.selectedMonth().split('-');
-    const year = parseInt(yearStr, 10) || new Date().getFullYear();
-    const month = parseInt(monthStr, 10) || (new Date().getMonth() + 1);
-    const daysInMonth = new Date(year, month, 0).getDate();
-    const startStr = `${year}-${String(month).padStart(2, '0')}-01`;
-    const endStr = `${year}-${String(month).padStart(2, '0')}-${String(daysInMonth).padStart(2, '0')}`;
-
-    forkJoin({
-      empRes: this.api.employees({ pageSize: 500 }).pipe(catchError(() => of({ items: [], total: 0 }))),
-      leavesRes: this.api.leaveRequests({ pageSize: 500 }).pipe(catchError(() => of({ items: [], total: 0 }))),
-      typesRes: this.api.leaveTypes().pipe(catchError(() => of([]))),
-      holidaysRes: this.api.holidays().pipe(catchError(() => of([]))),
-      companyRes: this.api.company().pipe(catchError(() => of(null))),
-    }).subscribe({
-      next: ({ empRes, leavesRes, typesRes, holidaysRes, companyRes }) => {
-        if (empRes?.items && empRes.items.length > 0) {
-          const wpw = companyRes?.workingDaysPerWeek ?? 5.0;
-
-          // Calculate monthly working days minus single or multi-day holidays
-          const holidayDates = new Set<string>();
-          for (const h of holidaysRes || []) {
-            if (!h.date) continue;
-            const endIso = h.endDate && h.endDate >= h.date ? h.endDate : h.date;
-            const cur = new Date(h.date + 'T00:00:00');
-            const last = new Date(endIso + 'T00:00:00');
-            while (cur <= last) {
-              holidayDates.add(cur.toISOString().slice(0, 10));
-              cur.setDate(cur.getDate() + 1);
-            }
-          }
-          let monthlyWorkingDays = 0;
-          for (let d = 1; d <= daysInMonth; d++) {
-            const dt = new Date(year, month - 1, d);
-            const dateStr = `${year}-${String(month).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
-            if (holidayDates.has(dateStr)) continue; // Minus holiday in month!
-
-            const dow = dt.getDay();
-            if (dow >= 1 && dow <= 5) monthlyWorkingDays += 1;
-            else if (dow === 6) {
-              if (wpw >= 6.0) monthlyWorkingDays += 1;
-              else if (wpw >= 5.5) monthlyWorkingDays += 0.5;
-            } else if (dow === 0) {
-              if (wpw >= 7.0) monthlyWorkingDays += 1;
-            }
-          }
-          if (monthlyWorkingDays <= 0) monthlyWorkingDays = 21;
-
-          const typePaidMap = new Map((typesRes || []).map((t) => [t.name.toLowerCase(), t.isPaid]));
-          const approvedLeaves = (leavesRes?.items || []).filter(
-            (l) => l.status === 'Approved' && l.fromDate <= endStr && l.toDate >= startStr
-          );
-
-          const mapped: ComprehensivePayrollRow[] = empRes.items.map((e, idx) => {
-            const basic = e.salary || (5000 + (idx % 5) * 800);
-            const dailyRate = monthlyWorkingDays > 0 ? basic / monthlyWorkingDays : 0;
-
-            // Calculate paid and unpaid leaves for this employee
-            const empLeaves = approvedLeaves.filter((l) => l.employeeId === e.id);
-            let paidLeave = 0;
-            let unpaidLeave = 0;
-
-            for (const l of empLeaves) {
-              const isUnpaid =
-                (typePaidMap.has(l.leaveType.toLowerCase()) && !typePaidMap.get(l.leaveType.toLowerCase())) ||
-                (l.leaveType && l.leaveType.toLowerCase().includes('unpaid')) ||
-                (l.reason && l.reason.toLowerCase().includes('unpaid'));
-              const fromD = l.fromDate > startStr ? l.fromDate : startStr;
-              const toD = l.toDate < endStr ? l.toDate : endStr;
-              const d1 = new Date(fromD).getTime();
-              const d2 = new Date(toD).getTime();
-              const days = Math.round((d2 - d1) / (1000 * 60 * 60 * 24)) + 1;
-              if (days > 0) {
-                if (isUnpaid) unpaidLeave += days;
-                else paidLeave += days;
-              }
-            }
-
-            const fullDay = Math.round(monthlyWorkingDays); // Standard monthly working days (not minus leaves taken)
-            const deductions = Math.round(unpaidLeave * dailyRate * 100) / 100;
-            const netPay = Math.round((basic - deductions) * 100) / 100;
-
-            return {
-              empId: e.employeeCode || `EMP-10${idx + 1}`,
-              fullEmpId: e.id,
-              name: e.fullName,
-              department: e.department || 'Engineering',
-              designation: e.jobTitle || 'Software Engineer',
-              fullDay,
-              halfDay: 0,
-              offDay: 8,
-              paidLeave,
-              unpaidLeave,
-              overtimeHours: (idx % 3) * 2,
-              loanAdvance: idx === 2 ? 150 : 0,
-              basicSalary: basic,
-              allowances: 0,
-              deductions,
-              grossEarnings: basic,
-              netPay,
-              status,
-              bankName: '—',
-              accountNumber: '—',
-              ifscCode: '—',
-              reductionPercent: 0,
-            };
-          });
-          this.rows.set(mapped);
-          this.updateKpisFromRows(mapped);
-        } else {
-          this.loadDefaultDemoRows(status);
-        }
-      },
-      error: () => this.loadDefaultDemoRows(status),
-    });
-  }
-
-  private loadDefaultDemoRows(_status: 'Pending' | 'Processed'): void {
-    this.rows.set([]);
-    this.updateKpisFromRows([]);
+  private previewToRow(r: PayrollRunPreviewRow): ComprehensivePayrollRow {
+    const gross = r.netSalary + r.totalDeductions;
+    const share = r.monthDays > 0 ? r.employedDays / r.monthDays : 1;
+    const basic = Math.round(r.basicSalary * share * 100) / 100;
+    return {
+      empId: r.employeeCode,
+      fullEmpId: r.employeeId,
+      name: r.employeeName,
+      department: r.department,
+      designation: r.jobTitle,
+      fullDay: r.workingDays,
+      paidLeave: r.paidLeaveDays,
+      unpaidLeave: r.lossOfPayDays,
+      unpaidDeduction: r.unpaidDeduction,
+      basicSalary: basic,
+      allowances: Math.round((gross - basic) * 100) / 100,
+      deductions: r.totalDeductions,
+      grossEarnings: gross,
+      netPay: r.netSalary,
+      status: 'Pending',
+      reductionPercent: r.reductionPercent,
+    };
   }
 
   protected loadPayrollGroups(): void {
@@ -1784,7 +1636,7 @@ export class PayrollComponent implements OnInit, AfterViewInit {
     this.isLoadingPreview.set(true);
     this.checkPreflight();
 
-    this.api.payrollRunPreview(month, year, 0).subscribe({
+    this.api.payrollRunPreview(month, year, 0, this.deductUnrecordedDays()).subscribe({
       next: (res) => {
         this.isLoadingPreview.set(false);
         this.previewData.set(res);
@@ -1864,26 +1716,19 @@ export class PayrollComponent implements OnInit, AfterViewInit {
       rows.map((r) => {
         if (r.employeeId !== empId) return r;
         const updated = { ...r, [field]: val };
-        const workingDays = updated.workingDays > 0 ? updated.workingDays : 22;
-        const dailyRate = updated.basicSalary / workingDays;
-        const unpaidDeduction = Math.round(updated.unpaidLeaveDays * dailyRate * 100) / 100;
-        const afterUnpaid = Math.max(0, updated.basicSalary - unpaidDeduction);
-        const groupReductionAmount = Math.round(afterUnpaid * (updated.reductionPercent / 100) * 100) / 100;
-        const totalDeductions = Math.round((unpaidDeduction + groupReductionAmount + updated.extraDeductions) * 100) / 100;
-        const netSalary = Math.max(0, Math.round((updated.basicSalary + updated.bonus - totalDeductions) * 100) / 100);
-        return {
-          ...updated,
-          unpaidDeduction,
-          groupReductionAmount,
-          totalDeductions,
-          netSalary,
-        };
+        return recalculatePreviewRow(updated, this.deductUnrecordedDays());
       })
     );
   }
 
+  protected toggleUnrecordedDays(checked: boolean): void {
+    this.deductUnrecordedDays.set(checked);
+    this.previewRows.update((rows) => rows.map((r) => recalculatePreviewRow(r, checked)));
+  }
+
   protected checkPreflight(): void {
     this.isCheckingPreflight.set(true);
+    this.preflightResult.set(null);
     const [yearStr, monthStr] = this.runForm.month.split('-');
     const year = parseInt(yearStr, 10) || new Date().getFullYear();
     const month = parseInt(monthStr, 10) || (new Date().getMonth() + 1);
@@ -1895,13 +1740,13 @@ export class PayrollComponent implements OnInit, AfterViewInit {
       },
       error: () => {
         this.isCheckingPreflight.set(false);
-        this.preflightResult.set({ canRun: true, pendingLeavesCount: 0, message: 'All checks clear.', pendingEmployeeNames: [] });
       },
     });
   }
 
   protected getNetPayInWords(amount: number): string {
-    return amountInWords(amount, 'Rupees');
+    const code = this.currencyService.currencyCode();
+    return amountInWords(amount, code === 'INR' ? 'Rupees' : code);
   }
 
   protected openPayslip(r: ComprehensivePayrollRow): void {
@@ -1983,11 +1828,11 @@ export class PayrollComponent implements OnInit, AfterViewInit {
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(8.5);
     doc.setTextColor(17, 24, 39);
-    doc.text(`Total Payable Days: ${r.fullDay}`, 18, 84.5);
+    doc.text(`Total Payable Days: ${r.fullDay - r.unpaidLeave}`, 18, 84.5);
 
     doc.setFont('helvetica', 'normal');
     doc.setTextColor(75, 85, 99);
-    doc.text(`Worked: ${r.fullDay}  |  Weekly Off: ${r.offDay}  |  Holiday: 0  |  Unpaid: ${r.unpaidLeave}  |  Paid Leave: ${r.paidLeave}`, 75, 84.5);
+    doc.text(`Working Days: ${r.fullDay}  |  Unpaid: ${r.unpaidLeave}  |  Paid Leave: ${r.paidLeave}`, 75, 84.5);
 
     // Earnings & Deductions Tables (Side by Side)
     let y = 94;
@@ -1999,27 +1844,27 @@ export class PayrollComponent implements OnInit, AfterViewInit {
     doc.setFontSize(8.5);
     doc.setTextColor(31, 41, 55);
     doc.text('EARNINGS', 18, y + 5.5);
-    doc.text('AMOUNT (INR)', 101, y + 5.5, { align: 'right' });
+    doc.text(`AMOUNT (${this.currencyService.currencyCode()})`, 101, y + 5.5, { align: 'right' });
     doc.text('DEDUCTIONS', 109, y + 5.5);
-    doc.text('AMOUNT (INR)', 192, y + 5.5, { align: 'right' });
+    doc.text(`AMOUNT (${this.currencyService.currencyCode()})`, 192, y + 5.5, { align: 'right' });
 
     y += 13;
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(8.5);
     doc.setTextColor(75, 85, 99);
 
-    const pdfSym = this.currencyService.currencyPdfSymbol();
-
-    // Row 1 & Bonus row in PDF
-    doc.text('Basic Salary', 18, y);
-    doc.text(`${pdfSym}${r.basicSalary.toLocaleString()}.00`, 101, y, { align: 'right' });
-    doc.text('Total Deductions', 109, y);
-    doc.text(`${pdfSym}${r.deductions.toLocaleString()}.00`, 192, y, { align: 'right' });
-    if ((r.allowances || 0) > 0) {
-      y += 6;
-      doc.text('Bonus / Incentives', 18, y);
-      doc.text(`${pdfSym}${r.allowances.toLocaleString()}.00`, 101, y, { align: 'right' });
-    }
+    const money = (value: number): string => this.currencyService.formatForPdf(value);
+    const earnings = this.slipEarnings(r);
+    const deductions = this.slipDeductions(r);
+    earnings.forEach(([label, value], i) => {
+      doc.text(label, 18, y + i * 6);
+      doc.text(money(value), 101, y + i * 6, { align: 'right' });
+    });
+    deductions.forEach(([label, value], i) => {
+      doc.text(label, 109, y + i * 6);
+      doc.text(money(value), 192, y + i * 6, { align: 'right' });
+    });
+    y += (Math.max(earnings.length, deductions.length, 1) - 1) * 6;
 
     // Totals Box
     y += 14;
@@ -2030,9 +1875,9 @@ export class PayrollComponent implements OnInit, AfterViewInit {
     doc.setFont('helvetica', 'bold');
     doc.setTextColor(17, 24, 39);
     doc.text('Total Gross Earnings', 18, y + 5.5);
-    doc.text(`${pdfSym}${r.grossEarnings.toLocaleString()}.00`, 101, y + 5.5, { align: 'right' });
+    doc.text(money(r.grossEarnings), 101, y + 5.5, { align: 'right' });
     doc.text('Total Deductions', 109, y + 5.5);
-    doc.text(`${pdfSym}${r.deductions.toLocaleString()}.00`, 192, y + 5.5, { align: 'right' });
+    doc.text(money(r.deductions), 192, y + 5.5, { align: 'right' });
 
     // Net Pay Callout (Emerald Green)
     y += 18;
@@ -2045,7 +1890,7 @@ export class PayrollComponent implements OnInit, AfterViewInit {
     doc.setFontSize(10.5);
     doc.text('TOTAL NET PAYABLE:', 20, y + 8);
     doc.setFontSize(13);
-    doc.text(`${pdfSym}${r.netPay.toLocaleString()}.00`, 190, y + 8, { align: 'right' });
+    doc.text(money(r.netPay), 190, y + 8, { align: 'right' });
 
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(8);
@@ -2120,25 +1965,16 @@ export class PayrollComponent implements OnInit, AfterViewInit {
       paymentMethod,
       reductionPercent: 0,
       overrides,
+      deductUnrecordedDays: this.deductUnrecordedDays(),
     }).subscribe({
-      next: (run) => {
+      next: () => {
         this.runningPayroll.set(false);
         this.showRunModal.set(false);
         this.selectedMonth.set(this.runForm.month);
-        this.toast.show(`Payroll for ${this.runForm.month} finalized successfully! Payslips & notifications dispatched.`, 'success');
+        this.toast.show(`Payroll for ${this.runForm.month} finalized. Payslips are ready and employees have been notified in the app.`, 'success');
         this.notifState.refresh();
 
-        this.api.payslipsForRun(run.id).subscribe({
-          next: (slips) => {
-            if (slips && slips.length > 0) {
-              this.applyPayslips(slips);
-            } else {
-              this.markCurrentRowsProcessed();
-            }
-          },
-          error: () => this.markCurrentRowsProcessed(),
-        });
-        this.loadPayrollRuns();
+        this.loadBackendPayroll();
       },
       error: (err) => {
         this.runningPayroll.set(false);
@@ -2154,13 +1990,12 @@ export class PayrollComponent implements OnInit, AfterViewInit {
     });
   }
 
-  private markCurrentRowsProcessed(): void {
-    const updated = this.rows().map((r) => ({ ...r, status: 'Processed' as const }));
-    this.rows.set(updated);
-    this.updateKpisFromRows(updated);
-    try {
-      localStorage.setItem('hrms_payroll_' + this.selectedMonth(), JSON.stringify(updated));
-    } catch { }
+  protected slipEarnings(r: ComprehensivePayrollRow): [string, number][] {
+    return payslipEarnings(r);
+  }
+
+  protected slipDeductions(r: ComprehensivePayrollRow): [string, number][] {
+    return payslipDeductions({ ...r, unpaidDays: r.unpaidLeave });
   }
 
   protected exportCsv(): void {
@@ -2169,12 +2004,11 @@ export class PayrollComponent implements OnInit, AfterViewInit {
       'Name',
       'Department',
       'Designation',
-      'Full Day',
-      'Half Day',
+      'Working Days',
       'Paid Leave',
-      'Unpaid Leave',
+      'Unpaid Days',
       'Basic Salary',
-      'Bonus',
+      'Allowances & Bonus',
       'Deductions',
       'Net Pay',
       'Status',
@@ -2186,7 +2020,6 @@ export class PayrollComponent implements OnInit, AfterViewInit {
         `"${r.department}"`,
         `"${r.designation}"`,
         r.fullDay,
-        r.halfDay,
         r.paidLeave,
         r.unpaidLeave,
         r.basicSalary,

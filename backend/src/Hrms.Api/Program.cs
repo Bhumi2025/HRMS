@@ -19,7 +19,8 @@ var envDict = EnvLoader.Load();
 
 var builder = WebApplication.CreateBuilder(args);
 
-if (envDict.Count > 0)
+// Tests must never pick up a developer's real connection strings.
+if (envDict.Count > 0 && !builder.Environment.IsEnvironment("Testing"))
 {
     builder.Configuration.AddInMemoryCollection(envDict);
 }
@@ -74,6 +75,14 @@ builder.Services.Configure<Microsoft.AspNetCore.Builder.ForwardedHeadersOptions>
 // ── Layers ──
 builder.Services.AddApplication();
 builder.Services.AddInfrastructure(builder.Configuration);
+
+foreach (var required in new[] { "ConnectionStrings:MasterConnection", "ConnectionStrings:DefaultConnection" })
+{
+    if (string.IsNullOrWhiteSpace(builder.Configuration[required]))
+    {
+        throw new InvalidOperationException($"'{required}' is not configured. Copy .env.example to .env and fill it in, or set the matching environment variable.");
+    }
+}
 
 // ── Current user ──
 builder.Services.AddHttpContextAccessor();
@@ -183,7 +192,8 @@ builder.Services.AddCors(options =>
                     return true;
                 }
                 // Allow aviquon.com subdomains
-                if (uri.Host.EndsWith("aviquon.com", StringComparison.OrdinalIgnoreCase))
+                if (uri.Host.Equals("aviquon.com", StringComparison.OrdinalIgnoreCase) ||
+                    uri.Host.EndsWith(".aviquon.com", StringComparison.OrdinalIgnoreCase))
                 {
                     return true;
                 }
@@ -260,12 +270,16 @@ app.UseMiddleware<TenantResolutionMiddleware>();
 
 app.UseAuthorization();
 
-// Swagger UI is enabled in every environment so the API can be exercised by hand.
-app.UseHrmsSwagger();
+// Swagger lists every endpoint, so it is off in production unless Swagger:Enabled is set.
+var swaggerEnabled = !app.Environment.IsProduction() || app.Configuration.GetValue<bool>("Swagger:Enabled");
+if (swaggerEnabled)
+{
+    app.UseHrmsSwagger();
+}
 
 app.MapControllers();
 
-app.MapGet("/", () => Results.Redirect("/swagger"))
+app.MapGet("/", () => swaggerEnabled ? Results.Redirect("/swagger") : Results.Redirect("/health"))
     .ExcludeFromDescription();
 
 app.MapGet("/health", () => Results.Ok(new { status = "healthy", service = "HRMS API", timestamp = DateTime.UtcNow }))

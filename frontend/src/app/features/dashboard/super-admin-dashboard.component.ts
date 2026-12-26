@@ -8,6 +8,7 @@ import { SessionService } from '../../core/services/session.service';
 import { CompanyListItem, CompanyDetail, CreateCompanyRequest, STANDARD_TIMEZONES } from '../../core/api/api.models';
 import { IconDirective } from '../../core/icons/icon.directive';
 import { ToastService } from '../../core/services/toast.service';
+import { ConfirmDialogService } from '../../core/services/confirm-dialog.service';
 import { TablePaginationComponent, paginateSlice } from '../../shared/table-pagination.component';
 import { NoAutofillDirective } from '../../shared/no-autofill.directive';
 import { SelectComponent, SelectOption } from '../../shared/select.component';
@@ -144,7 +145,7 @@ import { SelectComponent, SelectOption } from '../../shared/select.component';
                 (input)="onSearchInput($event)"
               />
               @if (searchQuery()) {
-                <button class="clear-search-btn" (click)="clearSearch()" type="button" title="Clear search">✕</button>
+                <button aria-label="Clear" class="clear-search-btn" (click)="clearSearch()" type="button" title="Clear search">✕</button>
               }
             </div>
           </div>
@@ -1664,6 +1665,7 @@ export class SuperAdminDashboardComponent implements OnInit, OnDestroy, AfterVie
   private readonly api = inject(ApiService);
   private readonly router = inject(Router);
   private readonly toast = inject(ToastService);
+  private readonly confirmDialog = inject(ConfirmDialogService);
   private readonly session = inject(SessionService);
 
   protected readonly standardTimezones = STANDARD_TIMEZONES;
@@ -1948,12 +1950,18 @@ export class SuperAdminDashboardComponent implements OnInit, OnDestroy, AfterVie
     });
   }
 
-  protected suspendCompanyFromModal(detail: CompanyDetail): void {
+  protected async suspendCompanyFromModal(detail: CompanyDetail): Promise<void> {
     if (detail.isDefault) {
       this.toast.show('The primary default company cannot be suspended', 'danger');
       return;
     }
-    if (!confirm(`Are you sure you want to suspend company '${detail.name}'?`)) {
+    const ok = await this.confirmDialog.confirm({
+      title: 'Suspend Company',
+      message: `Are you sure you want to suspend company '${detail.name}'?`,
+      confirmText: 'Suspend',
+      tone: 'danger',
+    });
+    if (!ok) {
       return;
     }
     this.api.suspendTenantCompany(detail.id).subscribe({
@@ -2043,12 +2051,18 @@ export class SuperAdminDashboardComponent implements OnInit, OnDestroy, AfterVie
     });
   }
 
-  protected suspendCompany(company: CompanyListItem): void {
+  protected async suspendCompany(company: CompanyListItem): Promise<void> {
     if (company.isDefault) {
       this.toast.show('The primary default company cannot be suspended', 'danger');
       return;
     }
-    if (!confirm(`Are you sure you want to suspend company '${company.name}'?`)) {
+    const ok = await this.confirmDialog.confirm({
+      title: 'Suspend Company',
+      message: `Are you sure you want to suspend company '${company.name}'?`,
+      confirmText: 'Suspend',
+      tone: 'danger',
+    });
+    if (!ok) {
       return;
     }
 

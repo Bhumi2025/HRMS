@@ -531,27 +531,6 @@ export class FacePunchModalComponent implements OnInit, OnDestroy {
     const empId = this.employeeCode();
     const empName = this.employeeName();
 
-    // Check localStorage first
-    const local = localStorage.getItem('hrms_face_' + empId) || localStorage.getItem('hrms_face_' + empName.toLowerCase());
-    if (local) {
-      try {
-        const parsed: EnrolledFace = JSON.parse(local);
-        if (parsed.faceDescriptor) {
-          const arr = JSON.parse(parsed.faceDescriptor);
-          if (Array.isArray(arr) && arr.length === 128 && !this.faceService.isDummyDescriptor(arr)) {
-            this.referenceFaceFeatures = arr;
-            this.isFaceEnrolled.set(true);
-            this.statusMessage.set(`Ready for ${this.actionLabel()}. Face the camera and click Verify.`);
-            setTimeout(() => void this.startCamera(), 200);
-            return;
-          }
-          localStorage.removeItem('hrms_face_' + empId);
-          localStorage.removeItem('hrms_face_' + empName.toLowerCase());
-        }
-      } catch { }
-    }
-
-    // Try backend enrolled faces
     this.api.enrolledFaces().subscribe({
       next: (faces) => {
         const match = faces.find(
@@ -577,8 +556,7 @@ export class FacePunchModalComponent implements OnInit, OnDestroy {
       },
       error: () => {
         this.isFaceEnrolled.set(false);
-        this.statusMessage.set(`No registered Face ID found for ${empName}. Click "Register Face" below to enroll.`);
-        setTimeout(() => void this.startCamera(), 200);
+        this.statusMessage.set('Your Face ID could not be loaded. Close this window and try again.');
       },
     });
   }
@@ -675,22 +653,8 @@ export class FacePunchModalComponent implements OnInit, OnDestroy {
     const empId = this.employeeCode();
     const empName = this.employeeName();
 
-    const record: EnrolledFace = {
-      employeeId: empId,
-      employeeCode: empId,
-      fullName: empName,
-      department: 'Engineering',
-      avatarUrl: snapshot,
-      faceDescriptor: JSON.stringify(finalDescriptor),
-    };
-
     this.referenceFaceFeatures = finalDescriptor;
     this.isFaceEnrolled.set(true);
-
-    try {
-      localStorage.setItem('hrms_face_' + empId, JSON.stringify(record));
-      localStorage.setItem('hrms_face_' + empName.toLowerCase(), JSON.stringify(record));
-    } catch { }
 
     this.api.enrollFace(empId, {
       faceDescriptor: JSON.stringify(finalDescriptor),
@@ -708,10 +672,6 @@ export class FacePunchModalComponent implements OnInit, OnDestroy {
         this.faceStatus.set('idle');
         this.isFaceEnrolled.set(false);
         this.referenceFaceFeatures = null;
-        try {
-          localStorage.removeItem('hrms_face_' + empId);
-          localStorage.removeItem('hrms_face_' + empName.toLowerCase());
-        } catch { }
         const msg = err?.error?.title ?? err?.error?.detail ?? err?.error?.message ?? 'Could not enroll Face ID.';
         this.statusMessage.set(`❌ ${msg}`);
         this.toast.show(msg, 'danger');

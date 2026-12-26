@@ -153,6 +153,7 @@ export interface LeaveRequest {
   submittedLabel: string;
   decisionNote?: string | null;
   decidedAtUtc?: string | null;
+  isHalfDay?: boolean;
 }
 
 export interface LeaveBalance {
@@ -263,6 +264,7 @@ export interface Payslip {
   workedDays?: number;
   paidLeaveDays?: number;
   unpaidDays?: number;
+  unpaidDeduction?: number;
   weeklyOffDays?: number;
   bankName?: string;
   accountNumber?: string;
@@ -465,6 +467,10 @@ export interface CompanySettings {
   taxNumberLabel?: string | null;
   registrationNumberLabel?: string | null;
   workingDaysPerWeek?: number | null;
+  officeLatitude?: number | null;
+  officeLongitude?: number | null;
+  officeRadiusMeters?: number | null;
+  updateOfficeLocation?: boolean;
 }
 
 export interface SaveCompanySettingsRequest {
@@ -485,6 +491,10 @@ export interface SaveCompanySettingsRequest {
   taxNumberLabel?: string | null;
   registrationNumberLabel?: string | null;
   workingDaysPerWeek?: number | null;
+  officeLatitude?: number | null;
+  officeLongitude?: number | null;
+  officeRadiusMeters?: number | null;
+  updateOfficeLocation?: boolean;
 }
 
 export interface TaskItem {
@@ -694,6 +704,15 @@ export interface PayrollRunPreviewRow {
   extraDeductions: number;
   totalDeductions: number;
   netSalary: number;
+  allowances: number;
+  monthDays: number;
+  employedDays: number;
+  absentDays: number;
+  noRecordDays: number;
+  lossOfPayDays: number;
+  deductionType: string;
+  deductionAmount: number;
+  percentageBase: string;
 }
 
 export interface PayrollRunPreview {
@@ -800,6 +819,7 @@ export interface ShiftDto {
   monthlyWeekOffWeeks?: string | null;
   defaultPayrollGroupId?: string | null;
   defaultPayrollGroupName?: string | null;
+  lateGraceMinutes?: number;
 }
 
 export interface EmployeePunch {

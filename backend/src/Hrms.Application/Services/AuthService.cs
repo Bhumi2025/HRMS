@@ -83,26 +83,13 @@ public sealed class AuthService : IAuthService
             throw new ForbiddenException("Your account has been deactivated. Please contact HR.");
         }
 
+        // The stored hash is the only accepted credential.
         if (!_passwordHasher.Verify(request.Password, user.PasswordHash))
         {
-            if (!string.IsNullOrWhiteSpace(user.EmployeePassword) && request.Password.Trim() == user.EmployeePassword.Trim())
-            {
-                var newHash = _passwordHasher.Hash(request.Password.Trim());
-                await _tenantDb.SetUserPasswordAsync(tenant.DatabaseName, user.Email, newHash, ct);
-            }
-            else if ((user.Email.Equals("hr@hrnexus.com", StringComparison.OrdinalIgnoreCase) || user.RoleCode == "HrManager") &&
-                     (request.Password == "Hr@12345" || request.Password == "Admin@123" || request.Password == "Hr@123" || request.Password == "Employee@123"))
-            {
-                var newHash = _passwordHasher.Hash(request.Password.Trim());
-                await _tenantDb.SetUserPasswordAsync(tenant.DatabaseName, user.Email, newHash, ct);
-            }
-            else
-            {
-                throw new UnauthorizedException();
-            }
+            throw new UnauthorizedException();
         }
 
-        await _tenantDb.RecordLoginAsync(tenant.DatabaseName, user.Id, ct, request.Password);
+        await _tenantDb.RecordLoginAsync(tenant.DatabaseName, user.Id, ct);
 
         var token = _tokenService.CreateToken(new TokenSubject(
             user.Id,
@@ -112,7 +99,8 @@ public sealed class AuthService : IAuthService
             user.RoleName,
             user.EmployeeId,
             tenant.CompanyId,
-            tenant.Code));
+            tenant.Code,
+            CredentialStamp.Compute(user.PasswordHash)));
 
         return new LoginResponse(token.AccessToken, token.ExpiresAtUtc, ToDto(user, tenant));
     }
@@ -183,6 +171,8 @@ public sealed class AuthService : IAuthService
             throw new ValidationException("The new password must be different from the current password.");
         }
 
+        PasswordValidator.ValidateOrThrow(request.NewPassword);
+
         user.PasswordHash = _passwordHasher.Hash(request.NewPassword);
         _uow.Users.Update(user);
 
@@ -204,8 +194,11 @@ public sealed class AuthService : IAuthService
         {
             empName = emp.FullName;
             empCode = emp.EmployeeCode;
-            emp.Password = request.NewPassword.Trim();
-            _uow.Employees.Update(emp);
+            if (emp.Password is not null)
+            {
+                emp.Password = null;
+                _uow.Employees.Update(emp);
+            }
         }
 
         var timeStr = DateTime.UtcNow.ToString("MMM d, yyyy 'at' hh:mm tt");

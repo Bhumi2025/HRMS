@@ -196,7 +196,7 @@ public sealed class EmployeeService : IEmployeeService
             roleName = role?.Name;
         }
 
-        var hasPassword = !string.IsNullOrWhiteSpace(employee.Password) || !string.IsNullOrWhiteSpace(linkedUser?.PasswordHash);
+        var hasPassword = !string.IsNullOrWhiteSpace(linkedUser?.PasswordHash);
 
         return ToDetailDto(employee, roleCode, roleName, hasPassword);
     }
@@ -217,9 +217,9 @@ public sealed class EmployeeService : IEmployeeService
             throw new ValidationException("Basic salary must be non-negative.");
         }
 
-        if (!string.IsNullOrWhiteSpace(request.Password) && request.Password.Trim().Length < 6)
+        if (!string.IsNullOrWhiteSpace(request.Password))
         {
-            throw new ValidationException("Account password must be at least 6 characters.");
+            PasswordValidator.ValidateOrThrow(request.Password.Trim());
         }
 
         var email = request.Email.Trim().ToLowerInvariant();
@@ -336,7 +336,6 @@ public sealed class EmployeeService : IEmployeeService
             AccountNumber = string.IsNullOrWhiteSpace(request.AccountNumber) ? null : request.AccountNumber.Trim(),
             IfscCode = string.IsNullOrWhiteSpace(request.IfscCode) ? null : request.IfscCode.Trim(),
             PaymentMode = request.PaymentMode ?? PaymentMode.BankTransfer,
-            Password = string.IsNullOrWhiteSpace(request.Password) ? null : request.Password.Trim(),
         };
 
         await _uow.Employees.AddAsync(employee, ct);
@@ -347,11 +346,7 @@ public sealed class EmployeeService : IEmployeeService
 
         var role = await ResolveRoleAsync(request.RoleCode, ct);
 
-        if (role is null && (request.JobTitle.Contains("HR", StringComparison.OrdinalIgnoreCase) || department.Name.Contains("HR", StringComparison.OrdinalIgnoreCase)))
-        {
-            role = await ResolveRoleAsync("HrManager", ct);
-        }
-
+        // Elevated roles are only ever granted explicitly, never inferred from a job title or department name.
         role ??= await ResolveRoleAsync("Employee", ct) ?? (await _uow.Roles.ListAsync(ct)).First();
 
         var firstInitial = firstName.Length > 0 ? firstName[0] : 'E';
@@ -441,6 +436,36 @@ public sealed class EmployeeService : IEmployeeService
                 }
             }
 
+            if (_currentUser.IsSelfServiceOnly())
+            {
+                // Employees edit personal details only; job, pay, status and role stay as HR set them.
+                _currentUser.EnsureCanAccessEmployee(employee.Id);
+                request = request with
+                {
+                    DepartmentId = employee.DepartmentId,
+                    DesignationId = employee.DesignationId,
+                    BranchId = employee.BranchId,
+                    ReportingManagerId = employee.ReportingManagerId,
+                    JobTitle = employee.JobTitle,
+                    Grade = employee.Grade,
+                    EmploymentType = employee.EmploymentType,
+                    Status = employee.Status,
+                    JoinDate = employee.JoinDate,
+                    NoticePeriodDays = employee.NoticePeriodDays,
+                    BasicSalary = employee.BasicSalary,
+                    HousingAllowance = employee.HousingAllowance,
+                    TransportAllowance = employee.TransportAllowance,
+                    MobileAllowance = employee.MobileAllowance,
+                    OtherAllowances = employee.OtherAllowances,
+                    Currency = employee.Currency,
+                    PayrollGroupId = employee.PayrollGroupId,
+                    ProbationDays = employee.ProbationDays,
+                    ProbationEndDate = employee.ProbationEndDate,
+                    RoleCode = null,
+                    RoleName = null,
+                };
+            }
+
             var department = await _uow.Departments.GetByIdAsync(request.DepartmentId, ct)
                 ?? throw NotFoundException.For("Department", request.DepartmentId);
             if (!department.IsActive)
@@ -518,7 +543,8 @@ public sealed class EmployeeService : IEmployeeService
         if (request.EmergencyContactPhone != null) employee.EmergencyContactPhone = string.IsNullOrWhiteSpace(request.EmergencyContactPhone) ? null : request.EmergencyContactPhone.Trim();
         if (!string.IsNullOrWhiteSpace(request.Password))
         {
-            employee.Password = request.Password.Trim();
+            PasswordValidator.ValidateOrThrow(request.Password.Trim());
+            employee.Password = null;
             var userToUpdate = await _uow.Users.FirstOrDefaultAsync(
                 _uow.Users.Query().Where(u => u.EmployeeId == employee.Id || u.Email == employee.Email), ct);
             if (userToUpdate != null)
@@ -709,6 +735,7 @@ public sealed class EmployeeService : IEmployeeService
     {
         if (explicitEmployeeId is { } id && id != Guid.Empty)
         {
+            _currentUser.EnsureCanAccessEmployee(id);
             return id;
         }
 
@@ -716,6 +743,9 @@ public sealed class EmployeeService : IEmployeeService
         {
             return own;
         }
+
+        // The "first employee" fallback is only for admins without an employee record.
+        _currentUser.EnsureCanAccessEmployee(Guid.Empty);
 
         var first = await _uow.Employees.FirstOrDefaultAsync(
             _uow.Employees.Query().OrderBy(e => e.EmployeeCode).Select(e => (Guid?)e.Id),
@@ -801,8 +831,8 @@ public sealed class EmployeeService : IEmployeeService
         e.FacePhotoUrl,
         e.EmergencyContactName,
         e.EmergencyContactPhone,
-        e.Password,
-        hasPassword || !string.IsNullOrWhiteSpace(e.Password),
+        null, // Passwords are never returned to any client.
+        hasPassword,
         e.PayrollGroupId,
         e.PayrollGroup?.Name,
         ProbationDays: e.ProbationDays,
@@ -845,7 +875,7 @@ public sealed class EmployeeService : IEmployeeService
         }, ct);
 
         await _uow.SaveChangesAsync(ct);
-        return ToDetailDto(employee, hasPassword: !string.IsNullOrWhiteSpace(employee.Password));
+        return ToDetailDto(employee, hasPassword: !string.IsNullOrWhiteSpace(targetUser?.PasswordHash));
     }
 
     public async Task<IReadOnlyList<ProbationCompletedAlertDto>> CheckAndNotifyCompletedProbationsAsync(DateOnly? asOfDate = null, CancellationToken ct = default)
@@ -1115,18 +1145,6 @@ public sealed class EmployeeService : IEmployeeService
                 linkedUser.RoleId = role.Id;
             }
         }
-        else if (request.JobTitle.Contains("HR", StringComparison.OrdinalIgnoreCase))
-        {
-            var currentRole = await _uow.Roles.GetByIdAsync(linkedUser.RoleId, ct);
-            if (currentRole is not null && NormalizeRoleToken(currentRole.Code) is "emp" or "employee")
-            {
-                var hrRole = await ResolveRoleAsync("HrManager", ct);
-                if (hrRole is not null)
-                {
-                    linkedUser.RoleId = hrRole.Id;
-                }
-            }
-        }
 
         if (employee.Status == EmploymentStatus.Active)
         {
@@ -1168,6 +1186,7 @@ public sealed class EmployeeService : IEmployeeService
                 ? "http://localhost:4200"
                 : _appOptions.FrontendBaseUrl.TrimEnd('/');
 
+            var account = await _uow.Users.GetByIdAsync(userId, ct);
             var token = _tokenService?.CreateSetPasswordToken(
                 new SetPasswordTokenSubject(
                     userId,
@@ -1177,7 +1196,8 @@ public sealed class EmployeeService : IEmployeeService
                     employeeName,
                     _tenantContext?.CompanyId,
                     _tenantContext?.Tenant?.Code,
-                    companyName),
+                    companyName,
+                    CredentialStamp.Compute(account?.PasswordHash)),
                 TimeSpan.FromHours(expiryHours)) ?? string.Empty;
 
             setPasswordUrl = string.IsNullOrEmpty(token)
@@ -1256,7 +1276,9 @@ public sealed class EmployeeService : IEmployeeService
                 return (false, result.Error ?? "Email delivery failed.", setPasswordUrl);
             }
 
-            return (true, null, setPasswordUrl);
+            return result.Delivered
+                ? (true, null, setPasswordUrl)
+                : (false, "Email sending is turned off, so no email was sent. Share the set-password link with the employee.", setPasswordUrl);
         }
         catch (Exception ex)
         {

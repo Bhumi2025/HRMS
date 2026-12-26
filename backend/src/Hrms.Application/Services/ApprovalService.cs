@@ -168,6 +168,11 @@ public sealed class ApprovalService : IApprovalService
                 throw new ConflictException("This leave request has already been decided.");
             }
 
+            if (approved)
+            {
+                await LeaveService.EnsureNoOverlapAsync(_uow, leave.EmployeeId, leave.FromDate, leave.ToDate, leave.IsHalfDay, leave.Id, false, ct);
+            }
+
             leave.Status = approved ? LeaveStatus.Approved : LeaveStatus.Rejected;
             leave.DecidedAtUtc = DateTime.UtcNow;
             leave.DecidedByUserId = _currentUser.UserId;
@@ -268,40 +273,25 @@ public sealed class ApprovalService : IApprovalService
         var pendingLeaves = await _uow.LeaveRequests.ToListAsync(
             _uow.LeaveRequests.Query().Where(l => l.Status == LeaveStatus.Pending),
             ct);
-        foreach (var leave in pendingLeaves)
-        {
-            leave.Status = LeaveStatus.Approved;
-            leave.DecidedAtUtc = DateTime.UtcNow;
-            leave.DecidedByUserId = _currentUser.UserId;
-            _uow.LeaveRequests.Update(leave);
-
-            var empUser = await _uow.Users.FirstOrDefaultAsync(_uow.Users.Query().Where(u => u.EmployeeId == leave.EmployeeId), ct);
-            var emp = await _uow.Employees.GetByIdAsync(leave.EmployeeId, ct);
-            var empName = emp != null ? $"{emp.FirstName} {emp.LastName}".Trim() : "Employee";
-            await _uow.Notifications.AddAsync(new Notification
-            {
-                UserId = empUser?.Id,
-                IconKey = "check",
-                Title = "Leave Request Approved",
-                Message = $"Leave request for {empName} was approved.",
-                TimeLabel = "Just now",
-                IsRead = false,
-                CreatedAtUtc = DateTime.UtcNow,
-            }, ct);
-        }
-
         var pendingRegs = await _uow.Regularizations.ToListAsync(
             _uow.Regularizations.Query().Where(r => r.Status == ApprovalStatus.Pending),
             ct);
-        foreach (var regItem in pendingRegs)
-        {
-            await _attendance.DecideRegularizationAsync(regItem.Id, true, ct);
-        }
 
-        var total = pendingApprovals.Count(a => a.Type != ApprovalType.Leave) + pendingLeaves.Count + pendingRegs.Count;
-        if (total > 0)
+        var total = pendingApprovals.Count(a => a.Type != ApprovalType.Leave);
+        await _uow.SaveChangesAsync(ct);
+
+        // Same checks as approving one by one. A request that can't be approved (it clashes with other
+        // leave, or its payroll month is finalized) stays pending instead of stopping the rest.
+        foreach (var id in pendingLeaves.Select(l => l.Id).Concat(pendingRegs.Select(r => r.Id)))
         {
-            await _uow.SaveChangesAsync(ct);
+            try
+            {
+                await DecideAsync(id, true, null, ct);
+                total++;
+            }
+            catch (ConflictException)
+            {
+            }
         }
 
         return total;
@@ -309,8 +299,13 @@ public sealed class ApprovalService : IApprovalService
 
     private async Task<Guid> ResolveEmployeeIdAsync(Guid? explicitId, CancellationToken ct)
     {
-        if (explicitId is { } id && id != Guid.Empty) return id;
+        if (explicitId is { } id && id != Guid.Empty)
+        {
+            _currentUser.EnsureCanAccessEmployee(id);
+            return id;
+        }
         if (_currentUser.EmployeeId is { } own) return own;
+        _currentUser.EnsureCanAccessEmployee(Guid.Empty);
 
         var first = await _uow.Employees.FirstOrDefaultAsync(
             _uow.Employees.Query().OrderBy(e => e.EmployeeCode).Select(e => (Guid?)e.Id),
@@ -341,7 +336,7 @@ public sealed class ApprovalService : IApprovalService
         var name = l.Employee is null ? "—" : $"{l.Employee.FirstName} {l.Employee.LastName}".Trim();
         var typeName = l.LeaveType?.Name ?? "Leave";
         var reason = string.IsNullOrWhiteSpace(l.Reason) ? "" : $" ({l.Reason})";
-        var details = $"{l.Days} day(s) · {l.FromDate:dd/MM/yyyy} - {l.ToDate:dd/MM/yyyy}{reason}";
+        var details = $"{l.Days:0.#} day(s) · {l.FromDate:dd/MM/yyyy} - {l.ToDate:dd/MM/yyyy}{reason}";
         return new ApprovalDto(
             l.Id,
             l.EmployeeId,

@@ -169,6 +169,11 @@ export class ApiService {
     return this.http.get<SetPasswordInfo>(this.url('/auth/set-password'), { params: toParams({ token }) });
   }
 
+  /** Asks for a password reset email. The answer is the same whether or not the account exists. */
+  forgotPassword(email: string, companyCode?: string): Observable<void> {
+    return this.http.post<void>(this.url('/auth/forgot-password'), { email, companyCode: companyCode || null });
+  }
+
   /** Sets an onboarded employee's password from their email token and signs them in. */
   setPassword(token: string, newPassword: string): Observable<LoginResponse> {
     return this.http.post<LoginResponse>(this.url('/auth/set-password'), { token, newPassword });
@@ -359,9 +364,9 @@ export class ApiService {
     return this.http.get<Payslip[]>(this.url('/payroll/me/payslips'), { params: toParams({ employeeId }) });
   }
 
-  payrollRunPreview(month: number, year: number, reductionPercent = 0): Observable<PayrollRunPreview> {
+  payrollRunPreview(month: number, year: number, reductionPercent = 0, deductUnrecordedDays = false): Observable<PayrollRunPreview> {
     return this.http.get<PayrollRunPreview>(this.url('/payroll/run-preview'), {
-      params: toParams({ month, year, reductionPercent }),
+      params: toParams({ month, year, reductionPercent, deductUnrecordedDays }),
     });
   }
 

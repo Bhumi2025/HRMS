@@ -65,7 +65,7 @@
               [readOnly]="passwordReadOnly()"
               (focus)="passwordReadOnly.set(false)"
             />
-            <button type="button" class="eye" (click)="togglePassword()">
+            <button type="button" class="eye" [attr.aria-label]="showPassword() ? 'Hide password' : 'Show password'" (click)="togglePassword()">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#94A3B8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z" />
                 <circle cx="12" cy="12" r="3" />
@@ -112,7 +112,7 @@
         <!-- Dots -->
         <div class="slider-dots">
           @for (dot of dots; track dot) {
-            <button class="sdot" [class.active]="activeSlide() === dot" (click)="goSlide(dot)"></button>
+            <button type="button" class="sdot" [attr.aria-label]="'Show slide ' + (dot + 1)" [class.active]="activeSlide() === dot" (click)="goSlide(dot)"></button>
           }
         </div>
       </div>

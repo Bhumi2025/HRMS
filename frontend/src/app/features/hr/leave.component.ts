@@ -1,5 +1,6 @@
 import { CommonModule } from '@angular/common';
 import { AfterViewInit, Component, ElementRef, OnInit, ViewChild, computed, inject, signal } from '@angular/core';
+import { formatDisplayDate, localIsoDate } from '../../core/utils/date.util';
 import { ActivatedRoute } from '@angular/router';
 import { FormsModule } from '@angular/forms';
 import { ApiService } from '../../core/api/api.service';
@@ -224,7 +225,7 @@ interface LeaveType {
               role="searchbox"
             />
             @if (search()) {
-              <button 
+              <button aria-label="Clear" 
                 type="button" 
                 (click)="clearSearch()"
                 style="position: absolute; right: 8px; background: none; border: none; font-size: 13px; cursor: pointer; color: var(--muted); padding: 2px 4px; display: flex; align-items: center;"
@@ -523,15 +524,20 @@ interface LeaveType {
                 class="form-control" 
                 type="date" 
                 [value]="applyFrom()" 
-                [min]="todayIso"
+                [min]="isAdmin() ? '' : earliestIso"
                 (input)="onFromDateChange($any($event.target).value)" 
               />
             </div>
             <div class="form-group">
               <label class="form-label">To Date <span style="color: var(--danger)">*</span></label>
-              <input class="form-control" type="date" [value]="applyTo()" [min]="applyFrom() || todayIso" (input)="applyTo.set($any($event.target).value)" />
+              <input class="form-control" type="date" [value]="applyTo()" [min]="applyFrom()" (input)="applyTo.set($any($event.target).value)" />
             </div>
           </div>
+            @if (applyFrom() === applyTo() && holidaySummary().leaveDays > 0) {
+              <label style="display: flex; align-items: center; gap: 8px; margin-bottom: 12px; font-size: 13px; cursor: pointer;">
+                <input type="checkbox" [checked]="halfDay()" (change)="halfDay.set($any($event.target).checked)" /> Half day only
+              </label>
+            }
           @if (holidaySummary().allHolidays) {
             <div style="background: rgba(239,68,68,0.08); border: 1px solid rgba(239,68,68,0.35); border-radius: 8px; padding: 10px 12px; margin-bottom: 12px; font-size: 12px; color: var(--danger-text, #b91c1c); font-weight: 600;">
               Cannot apply: All selected dates are already company holiday(s) ({{ holidaySummary().overlappingHolidayLabels.join(', ') }}).
@@ -539,7 +545,10 @@ interface LeaveType {
           } @else if (calculatedDays() > 0) {
             <div style="font-size: 12px; color: var(--p); font-weight: 600; margin-bottom: 12px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
               <span [appIcon]="'clock'"></span>
-              <span>Duration: {{ calculatedDays() }} day(s)</span>
+              <span>Duration: {{ calculatedDays() }} working day(s)</span>
+              @if (holidaySummary().weekOffDays > 0) {
+                <span style="color: var(--muted); font-weight: 500;">({{ holidaySummary().weekOffDays }} weekly off(s) not counted)</span>
+              }
               @if (holidaySummary().holidayDays > 0) {
                 <span style="color: var(--muted); font-weight: 500;">({{ holidaySummary().holidayDays }} holiday day(s) excluded: {{ holidaySummary().overlappingHolidayLabels.join(', ') }})</span>
               }
@@ -642,7 +651,7 @@ interface LeaveType {
             @for (h of holidays(); track h.id) {
               <tr>
                 <td style="font-weight: 600;">{{ h.name }}</td>
-                <td>{{ h.dayLabel }} ({{ h.date }})</td>
+                <td>{{ h.dayLabel }} ({{ showDate(h.date) }})</td>
                 <td>
                   @if (h.departmentName || h.location || h.branchName) {
                     <span class="badge badge-info">
@@ -683,7 +692,7 @@ interface LeaveType {
         <div class="modal" style="max-width: 500px; width: 100%;" (click)="$event.stopPropagation()">
           <div class="modal-header">
             <div class="modal-title">{{ editingHolidayId() ? 'Edit Holiday' : 'Add Holiday' }}</div>
-            <button type="button" class="btn btn-ghost btn-sm" (click)="showHolidayModal.set(false)">✕</button>
+            <button aria-label="Close" type="button" class="btn btn-ghost btn-sm" (click)="showHolidayModal.set(false)">✕</button>
           </div>
           <div class="modal-body">
             <div class="form-group" style="margin-bottom: 12px;">
@@ -909,7 +918,8 @@ export class LeaveComponent implements OnInit, AfterViewInit {
   protected readonly rejectionReasonError = signal('');
   protected readonly isRejecting = signal(false);
 
-  protected readonly todayIso = new Date().toISOString().split('T')[0];
+  protected readonly todayIso = localIsoDate();
+  protected readonly earliestIso = localIsoDate(-30);
   protected readonly applyType = signal('Annual Leave');
   protected readonly applyEmployeeId = signal('');
   protected readonly applyFrom = signal(this.todayIso);
@@ -924,7 +934,8 @@ export class LeaveComponent implements OnInit, AfterViewInit {
   }
 
   protected openApplyModal(): void {
-    const today = new Date().toISOString().split('T')[0];
+    const today = localIsoDate();
+    this.api.company().subscribe({ next: (c) => this.workingDaysPerWeek.set(c.workingDaysPerWeek ?? 5), error: () => {} });
     this.applyFrom.set(today);
     if (!this.applyTo() || this.applyTo() < today) {
       this.applyTo.set(today);
@@ -968,9 +979,13 @@ export class LeaveComponent implements OnInit, AfterViewInit {
 
   // Duration & holiday calculation for leave application
   protected readonly holidaySummary = computed(() =>
-    summarizeLeaveHolidays(this.applyFrom(), this.applyTo(), this.holidays()),
+    summarizeLeaveHolidays(this.applyFrom(), this.applyTo(), this.holidays(), this.workingDaysPerWeek()),
   );
-  protected readonly calculatedDays = computed(() => this.holidaySummary().leaveDays);
+  protected readonly workingDaysPerWeek = signal(5);
+  protected readonly halfDay = signal(false);
+  protected readonly isHalfDay = computed(() => this.halfDay() && this.applyFrom() === this.applyTo());
+  protected readonly calculatedDays = computed(() => (this.isHalfDay() ? 0.5 : this.holidaySummary().leaveDays));
+  protected readonly showDate = formatDisplayDate;
 
   protected readonly filtered = computed(() => {
     const q = this.search().toLowerCase().trim();
@@ -1490,7 +1505,7 @@ export class LeaveComponent implements OnInit, AfterViewInit {
       return;
     }
 
-    const days = summary.leaveDays;
+    const days = this.calculatedDays();
     const matchedBal = this.selectedApplyBalances().find((b) => b.type.toLowerCase() === type.name.toLowerCase());
     const isUnlimited = !type.paid || type.name.toLowerCase().includes('unpaid') || !!matchedBal?.isUnlimited;
     if (!isUnlimited && matchedBal && days > matchedBal.balance) {
@@ -1512,6 +1527,7 @@ export class LeaveComponent implements OnInit, AfterViewInit {
         leaveTypeId: type.id,
         fromDate: from,
         toDate: to,
+        isHalfDay: this.isHalfDay(),
         reason: this.applyReason().trim() || 'Personal',
       })
       .subscribe({
@@ -1524,6 +1540,7 @@ export class LeaveComponent implements OnInit, AfterViewInit {
           );
           this.notifState.refresh();
           this.applyReason.set('');
+          this.halfDay.set(false);
           this.applyFrom.set(this.todayIso);
           this.applyTo.set(this.todayIso);
           this.loadRequests();

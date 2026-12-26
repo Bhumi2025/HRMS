@@ -23,6 +23,26 @@ public interface ICurrentUser
 
 public static class CurrentUserExtensions
 {
+    /// <summary>True when the caller is signed in but may only see their own records.</summary>
+    public static bool IsSelfServiceOnly(this ICurrentUser currentUser) =>
+        currentUser.IsAuthenticated && !currentUser.IsHrOrAdmin();
+
+    /// <summary>Rejects a self-service caller who targets anyone other than themselves.</summary>
+    public static void EnsureCanAccessEmployee(this ICurrentUser currentUser, Guid employeeId)
+    {
+        if (currentUser.IsSelfServiceOnly() && currentUser.EmployeeId != employeeId)
+        {
+            throw new Hrms.Application.Common.ForbiddenException("You can only access your own records.");
+        }
+    }
+
+    /// <summary>
+    /// The employee id a list query must be limited to: the caller's own id for self-service users
+    /// (Guid.Empty, matching nothing, when they have no employee record), or null for HR and admins.
+    /// </summary>
+    public static Guid? SelfServiceScope(this ICurrentUser currentUser) =>
+        currentUser.IsSelfServiceOnly() ? currentUser.EmployeeId ?? Guid.Empty : null;
+
     public static bool IsHrOrAdmin(this ICurrentUser currentUser)
     {
         if (currentUser.IsInRole("Admin") ||

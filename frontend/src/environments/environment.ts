@@ -4,4 +4,6 @@ export const environment = {
   apiUrl: '/api',
   /** Disallow demo dummy data fallback. */
   allowOfflineFallback: false,
+  /** Skip mandatory profile photo & face biometrics during local dev testing. */
+  requireFaceBiometricsOnOnboarding: false,
 };

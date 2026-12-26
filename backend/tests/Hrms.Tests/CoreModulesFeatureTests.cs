@@ -72,7 +72,7 @@ public sealed class CoreModulesFeatureTests
         {
             Issuer = "Hrms.Api",
             Audience = "Hrms.Client",
-            Key = "hrms-super-secret-development-signing-key-change-in-production-2026",
+            Key = "unit-test-only-signing-key-0123456789-abcdefghijklmnop",
             ExpiryMinutes = 480,
         });
 
@@ -192,25 +192,25 @@ public sealed class CoreModulesFeatureTests
         Assert.Equal(13, bal.Balance);
         Assert.False(bal.IsUnlimited);
 
-        // Applying 14 days of Paid Annual Leave against 13 remaining -> blocked with ValidationException
+        // Applying 14 working days (weekends are not charged) of Paid Annual Leave against 13 remaining -> blocked with ValidationException
         await Assert.ThrowsAsync<ValidationException>(() =>
             leaveSvc.CreateAsync(new CreateLeaveRequest(
-                emp.Id, lt.Id, new DateOnly(2026, 6, 1), new DateOnly(2026, 6, 14), "Extended trip")));
+                emp.Id, lt.Id, new DateOnly(2026, 6, 1), new DateOnly(2026, 6, 18), "Extended trip")));
 
-        // Applying 13 days succeeds and brings remaining + pending down to 0
+        // Applying 13 working days succeeds and brings remaining + pending down to 0
         await leaveSvc.CreateAsync(new CreateLeaveRequest(
-            emp.Id, lt.Id, new DateOnly(2026, 6, 1), new DateOnly(2026, 6, 13), "Planned leave"));
+            emp.Id, lt.Id, new DateOnly(2026, 6, 1), new DateOnly(2026, 6, 17), "Planned leave"));
 
         // Second paid request of 1 day against exhausted quota (allocated 15 - 2 approved - 13 pending = 0) -> blocked
         await Assert.ThrowsAsync<ValidationException>(() =>
             leaveSvc.CreateAsync(new CreateLeaveRequest(
                 emp.Id, lt.Id, new DateOnly(2026, 7, 1), new DateOnly(2026, 7, 1), "Extra day")));
 
-        // Unpaid Leave (IsPaid = false) is unlimited even when requesting 40 consecutive days
+        // Unpaid Leave (IsPaid = false) is unlimited even for a long absence: Aug 1 - Sep 9 has 28 working days
         var unpaidLt = await leaveSvc.CreateLeaveTypeAsync(new SaveLeaveTypeRequest("Unpaid Leave", 0, false, "#9333ea", "LOP"));
         var unpaidReq = await leaveSvc.CreateAsync(new CreateLeaveRequest(
             emp.Id, unpaidLt.Id, new DateOnly(2026, 8, 1), new DateOnly(2026, 9, 9), "Long unpaid leave"));
-        Assert.Equal(40, unpaidReq.Days);
+        Assert.Equal(28, unpaidReq.Days);
 
         var updatedBalances = await leaveSvc.GetBalancesAsync(emp.Id);
         var unpaidBal = Assert.Single(updatedBalances, b => b.Type == "Unpaid Leave");

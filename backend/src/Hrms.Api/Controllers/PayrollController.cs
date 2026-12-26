@@ -77,8 +77,9 @@ public sealed class PayrollController : ControllerBase
         [FromQuery] int month,
         [FromQuery] int year,
         [FromQuery] decimal reductionPercent = 0,
+        [FromQuery] bool deductUnrecordedDays = false,
         CancellationToken ct = default) =>
-        Ok(await _payroll.GetRunPreviewAsync(month, year, reductionPercent, ct));
+        Ok(await _payroll.GetRunPreviewAsync(month, year, reductionPercent, ct, deductUnrecordedDays));
 
     /// <summary>Processes payroll for a month. Fails with 409 if that period already exists.</summary>
     [HttpPost("run")]

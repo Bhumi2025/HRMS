@@ -84,7 +84,7 @@ public sealed class OnboardingEmailTests
         {
             Issuer = "Hrms.Api",
             Audience = "Hrms.Client",
-            Key = "hrms-super-secret-development-signing-key-change-in-production-2026",
+            Key = "unit-test-only-signing-key-0123456789-abcdefghijklmnop",
             ExpiryMinutes = 480,
         });
 

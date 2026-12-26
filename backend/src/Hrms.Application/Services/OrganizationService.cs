@@ -628,7 +628,8 @@ public sealed class OrganizationService : IOrganizationService
             s.Id, s.Name, s.StartTime.ToString(), s.EndTime.ToString(),
             s.DailyHours, s.WorkingDays, s.MonthlyWeekOffDay, s.MonthlyWeekOffWeeks,
             s.DefaultPayrollGroupId,
-            s.DefaultPayrollGroupId.HasValue && groups.TryGetValue(s.DefaultPayrollGroupId.Value, out var gn) ? gn : null)).ToList();
+            s.DefaultPayrollGroupId.HasValue && groups.TryGetValue(s.DefaultPayrollGroupId.Value, out var gn) ? gn : null,
+            s.LateGraceMinutes)).ToList();
     }
 
     private async Task<PayrollGroup?> ValidateDefaultPayrollGroupAsync(Guid? payrollGroupId, CancellationToken ct)
@@ -696,6 +697,7 @@ public sealed class OrganizationService : IOrganizationService
             MonthlyWeekOffDay = weekOffDay,
             MonthlyWeekOffWeeks = weekOffWeeks,
             DefaultPayrollGroupId = defaultGroup?.Id,
+            LateGraceMinutes = request.LateGraceMinutes ?? 15,
         };
 
         await _uow.Shifts.AddAsync(shift, ct);
@@ -703,7 +705,7 @@ public sealed class OrganizationService : IOrganizationService
         return new ShiftDto(
             shift.Id, shift.Name, shift.StartTime.ToString(), shift.EndTime.ToString(),
             shift.DailyHours, shift.WorkingDays, shift.MonthlyWeekOffDay, shift.MonthlyWeekOffWeeks,
-            defaultGroup?.Id, defaultGroup?.Name);
+            defaultGroup?.Id, defaultGroup?.Name, shift.LateGraceMinutes);
     }
 
     public async Task<ShiftDto> UpdateShiftAsync(Guid id, SaveShiftRequest request, CancellationToken ct = default)
@@ -727,13 +729,17 @@ public sealed class OrganizationService : IOrganizationService
         shift.MonthlyWeekOffDay = weekOffDay;
         shift.MonthlyWeekOffWeeks = weekOffWeeks;
         shift.DefaultPayrollGroupId = defaultGroup?.Id;
+        if (request.LateGraceMinutes.HasValue)
+        {
+            shift.LateGraceMinutes = request.LateGraceMinutes.Value;
+        }
 
         _uow.Shifts.Update(shift);
         await _uow.SaveChangesAsync(ct);
         return new ShiftDto(
             shift.Id, shift.Name, shift.StartTime.ToString(), shift.EndTime.ToString(),
             shift.DailyHours, shift.WorkingDays, shift.MonthlyWeekOffDay, shift.MonthlyWeekOffWeeks,
-            defaultGroup?.Id, defaultGroup?.Name);
+            defaultGroup?.Id, defaultGroup?.Name, shift.LateGraceMinutes);
     }
 
     public async Task DeleteShiftAsync(Guid id, CancellationToken ct = default)

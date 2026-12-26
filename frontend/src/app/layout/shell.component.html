@@ -96,6 +96,12 @@
     </header>
 
     <main class="page-content" id="pageContent">
+      @if (loadStatus.failed()) {
+        <div role="alert" style="display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; padding: 10px 14px; border-radius: 8px; border: 1px solid rgba(245, 158, 11, 0.45); background: var(--warning-soft); color: var(--warning-text); font-size: 13px; font-weight: 600;">
+          <span>Some information could not be loaded. Figures on this page may be missing or show 0.</span>
+          <button type="button" class="btn btn-outline btn-sm" (click)="reloadPage()">Try again</button>
+        </div>
+      }
       <router-outlet />
     </main>
   </div>

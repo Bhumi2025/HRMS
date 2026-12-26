@@ -4,6 +4,7 @@ import { ActivatedRoute, Router, RouterModule } from '@angular/router';
 import { ApiService } from '../../core/api/api.service';
 import { EmployeeDetail, EmployeeListItem } from '../../core/api/api.models';
 import { IconDirective } from '../../core/icons/icon.directive';
+import { validatePasswordStrength } from '../../core/utils/password-validation';
 import { SessionService } from '../../core/services/session.service';
 import { ToastService } from '../../core/services/toast.service';
 import { UiService } from '../../core/services/ui.service';
@@ -357,7 +358,7 @@ interface ProfileData {
                     [type]="showContactPassword() ? 'text' : 'password'"
                     [value]="contact().password"
                     (input)="patchContact('password', $any($event.target).value)"
-                    [placeholder]="hasStoredPassword() && !contact().password ? 'Password set (re-enter to show/update)' : 'Password'"
+                    [placeholder]="hasStoredPassword() && !contact().password ? 'Password set (enter a new one to change it)' : 'Password'"
                   />
                   <button
                     type="button"
@@ -1143,8 +1144,9 @@ export class EmployeeProfileComponent implements OnInit {
       this.toast.show('Please enter your current password.', 'warning');
       return;
     }
-    if (!next || next.length < 8) {
-      this.toast.show('New password must be at least 8 characters long.', 'warning');
+    const strength = validatePasswordStrength(next);
+    if (!strength.valid) {
+      this.toast.show(strength.error!, 'warning');
       return;
     }
     if (next !== conf) {
@@ -1159,7 +1161,9 @@ export class EmployeeProfileComponent implements OnInit {
         this.currentPwd.set('');
         this.newPwd.set('');
         this.confirmPwd.set('');
-        this.toast.show('Password changed successfully!', 'success');
+        this.toast.show('Password changed. Please sign in with your new password.', 'success');
+        this.session.logout();
+        void this.router.navigateByUrl('/login');
       },
       error: (err) => {
         this.changingPwd.set(false);

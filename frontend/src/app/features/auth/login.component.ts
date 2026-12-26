@@ -50,14 +50,8 @@ export class LoginComponent implements OnInit, OnDestroy {
   protected readonly resolvedTenantLogo = signal<string | null>(null);
   protected readonly resolvingTenant = signal<boolean>(false);
 
-  /** Seeded backend accounts used to prefill credentials. */
-  protected readonly demoAccounts: { role: Role; label: string; email: string; password: string; companyCode?: string }[] = [
-    { role: 'Super Admin', label: 'Super Admin', email: 'admin@hrnexus.com', password: 'Admin@12345' },
-    { role: 'Company Admin', label: 'Company Admin', email: 'companyadmin@hrnexus.com', password: 'Admin@123' },
-    { role: 'HR Manager', label: 'HR Manager', email: 'hr@hrnexus.com', password: 'Hr@12345' },
-    { role: 'Employee', label: 'James Okafor', email: 'james@hrnexus.com', password: 'Employee@123' },
-    { role: 'Employee', label: 'Sarah Mitchell', email: 'sarah@hrnexus.com', password: 'Employee@123' },
-  ];
+  /** Never list real credentials here: this file ships to every visitor. */
+  protected readonly demoAccounts: { role: Role; label: string; email: string; password: string; companyCode?: string }[] = [];
 
   protected selectDemo(acc: { email: string; password: string; companyCode?: string }): void {
     this.emailReadOnly.set(false);
@@ -295,30 +289,6 @@ export class LoginComponent implements OnInit, OnDestroy {
     // Do NOT establish the session yet. Face calls carry this token explicitly, so
     // tenant scoping still works without authenticating the user before verification.
 
-    // 1. Check local storage first for quick local registration persistence
-    let localSaved: EnrolledFace | null = null;
-    try {
-      const raw = localStorage.getItem('hrms_face_' + empId) || localStorage.getItem('hrms_face_' + empName.toLowerCase());
-      if (raw) localSaved = JSON.parse(raw);
-    } catch {}
-
-    if (localSaved && localSaved.faceDescriptor) {
-      try {
-        const parsed = JSON.parse(localSaved.faceDescriptor);
-        if (Array.isArray(parsed) && parsed.length === this.faceDescriptorLength && !this.faceService.isDummyDescriptor(parsed)) {
-          this.enrolledFaceForUser = localSaved;
-          this.referenceFaceFeatures = parsed;
-          this.isFaceEnrolled.set(true);
-          this.openFaceModal();
-          return;
-        }
-        // Older/incompatible/dummy template — discard it so the user re-registers cleanly.
-        localStorage.removeItem('hrms_face_' + empId);
-        localStorage.removeItem('hrms_face_' + empName.toLowerCase());
-      } catch {}
-    }
-
-    // 2. Query backend enrolled faces
     this.api.enrolledFaces(this.pendingToken ?? undefined).subscribe({
       next: (faces) => {
         const match = faces?.find(f => 
@@ -354,19 +324,7 @@ export class LoginComponent implements OnInit, OnDestroy {
         };
         this.openFaceModal();
       },
-      error: () => {
-        // Offline or backend unavailable -> allow local enrollment
-        this.isFaceEnrolled.set(false);
-        this.referenceFaceFeatures = null;
-        this.enrolledFaceForUser = {
-          employeeId: empId,
-          employeeCode: '',
-          fullName: empName,
-          department: 'Engineering',
-          faceDescriptor: '',
-        };
-        this.openFaceModal();
-      },
+      error: () => this.cancelFaceVerification('Your face profile could not be checked. Please try signing in again.'),
     });
   }
 
@@ -537,12 +495,6 @@ export class LoginComponent implements OnInit, OnDestroy {
     this.referenceFaceFeatures = finalDescriptor;
     this.isFaceEnrolled.set(true);
 
-    // Persist locally so the template survives a reload / re-login attempt.
-    try {
-      localStorage.setItem('hrms_face_' + empId, JSON.stringify(enrolledRecord));
-      localStorage.setItem('hrms_face_' + empName.toLowerCase(), JSON.stringify(enrolledRecord));
-    } catch {}
-
     // Persist to the backend as well.
     this.api.enrollFace(empId, {
       faceDescriptor: JSON.stringify(finalDescriptor),
@@ -560,10 +512,6 @@ export class LoginComponent implements OnInit, OnDestroy {
         this.faceStatus.set('idle');
         this.isFaceEnrolled.set(false);
         this.referenceFaceFeatures = null;
-        try {
-          localStorage.removeItem('hrms_face_' + empId);
-          localStorage.removeItem('hrms_face_' + empName.toLowerCase());
-        } catch {}
         const msg = err?.error?.title ?? err?.error?.detail ?? err?.error?.message ?? 'Could not enroll Face ID.';
         this.faceStatusMessage.set(`❌ ${msg}`);
         this.toast.show(msg, 'danger');
@@ -704,7 +652,7 @@ export class LoginComponent implements OnInit, OnDestroy {
   }
 
   /** Cancel face verification — logs out the pending session. */
-  protected cancelFaceVerification(): void {
+  protected cancelFaceVerification(message = 'Face verification cancelled. Login aborted.'): void {
     this.stopFaceCamera();
     this.showFaceModal.set(false);
     this.session.logout();
@@ -712,7 +660,7 @@ export class LoginComponent implements OnInit, OnDestroy {
     this.pendingLoginResponse = null;
     this.pendingToken = null;
     this.enrolledFaceForUser = null;
-    this.toast.show('Face verification cancelled. Login aborted.', 'warning');
+    this.toast.show(message, 'warning');
   }
 
   /** Skip face verification and sign in directly to dashboard. */

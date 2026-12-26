@@ -3,6 +3,7 @@ import { HolidayDto } from '../core/api/api.models';
 export interface LeaveHolidaySummary {
   totalDays: number;
   holidayDays: number;
+  weekOffDays: number;
   leaveDays: number;
   allHolidays: boolean;
   overlappingHolidayLabels: string[];
@@ -28,22 +29,20 @@ export function summarizeLeaveHolidays(
   fromIso: string,
   toIso: string,
   holidays: readonly HolidayDto[],
+  workingDaysPerWeek = 5,
 ): LeaveHolidaySummary {
   const fromDay = toUtcDayNumber(fromIso);
   const toDay = toUtcDayNumber(toIso);
   if (fromDay === null || toDay === null || toDay < fromDay) {
-    return { totalDays: 0, holidayDays: 0, leaveDays: 0, allHolidays: false, overlappingHolidayLabels: [] };
+    return { totalDays: 0, holidayDays: 0, weekOffDays: 0, leaveDays: 0, allHolidays: false, overlappingHolidayLabels: [] };
   }
 
   const totalDays = toDay - fromDay + 1;
-  if (!holidays || holidays.length === 0) {
-    return { totalDays, holidayDays: 0, leaveDays: totalDays, allHolidays: false, overlappingHolidayLabels: [] };
-  }
 
   const holidayDaySet = new Set<number>();
   const matchedLabels = new Map<string, string>();
 
-  for (const h of holidays) {
+  for (const h of holidays ?? []) {
     const hStart = toUtcDayNumber(h.date);
     const hEndRaw = h.endDate ? toUtcDayNumber(h.endDate) : hStart;
     if (hStart === null || hEndRaw === null) continue;
@@ -67,12 +66,20 @@ export function summarizeLeaveHolidays(
   }
 
   const holidayDays = holidayDaySet.size;
-  const leaveDays = Math.max(0, totalDays - holidayDays);
+  // Weekly offs are not charged either. Day 0 (1 Jan 1970) was a Thursday, so +4 puts Sunday at 0.
+  let weekOffDays = 0;
+  for (let d = fromDay; d <= toDay; d++) {
+    const weekday = (d + 4) % 7;
+    const off = (weekday === 6 && workingDaysPerWeek < 5.5) || (weekday === 0 && workingDaysPerWeek < 7);
+    if (off && !holidayDaySet.has(d)) weekOffDays++;
+  }
+  const leaveDays = Math.max(0, totalDays - holidayDays - weekOffDays);
   return {
     totalDays,
     holidayDays,
+    weekOffDays,
     leaveDays,
-    allHolidays: totalDays > 0 && leaveDays === 0,
+    allHolidays: totalDays > 0 && holidayDays === totalDays,
     overlappingHolidayLabels: Array.from(matchedLabels.values()),
   };
 }

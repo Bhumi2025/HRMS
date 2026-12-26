@@ -68,8 +68,7 @@ public sealed record TenantUserRecord(
     string RoleName,
     string RoleCode,
     EmploymentStatus? EmployeeStatus = null,
-    bool IsOffboarded = false,
-    string? EmployeePassword = null);
+    bool IsOffboarded = false);
 
 /// <summary>The minimal defaults written into a freshly provisioned tenant database.</summary>
 public sealed record TenantBootstrap(
@@ -97,7 +96,8 @@ public sealed record TenantFaceCandidate(
     string? UserInitials,
     bool UserIsActive,
     string RoleName,
-    string RoleCode);
+    string RoleCode,
+    string? CredentialStamp = null);
 
 /// <summary>Performs the EF Core work required to create and initialize a tenant database.</summary>
 public interface ITenantDatabaseService
@@ -114,9 +114,9 @@ public interface ITenantDatabaseService
 
     Task<IReadOnlyList<TenantFaceCandidate>> GetFaceLoginCandidatesAsync(string databaseName, CancellationToken ct = default);
 
-    Task RecordLoginAsync(string databaseName, Guid userId, CancellationToken ct = default, string? verifiedPlainPassword = null);
+    Task RecordLoginAsync(string databaseName, Guid userId, CancellationToken ct = default);
 
-    Task SetUserPasswordAsync(string databaseName, string email, string passwordHash, CancellationToken ct = default, string? plainPassword = null);
+    Task SetUserPasswordAsync(string databaseName, string email, string passwordHash, CancellationToken ct = default);
 
     Task<bool> EmailExistsAsync(string databaseName, string email, CancellationToken ct = default);
 
