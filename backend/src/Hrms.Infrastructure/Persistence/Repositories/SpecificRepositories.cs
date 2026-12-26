@@ -234,12 +234,14 @@ public sealed class PayslipRepository : Repository<Payslip>, IPayslipRepository
     public async Task<IReadOnlyList<Payslip>> ListForEmployeeAsync(Guid employeeId, CancellationToken ct = default) =>
         await Set.AsNoTracking()
             .Include(p => p.Employee)!.ThenInclude(e => e!.Department)
+            .Include(p => p.Employee)!.ThenInclude(e => e!.Shift)
             .Where(p => p.EmployeeId == employeeId)
             .ToListAsync(ct);
 
     public async Task<IReadOnlyList<Payslip>> ListForRunAsync(Guid runId, CancellationToken ct = default) =>
         await Set.AsNoTracking()
             .Include(p => p.Employee)!.ThenInclude(e => e!.Department)
+            .Include(p => p.Employee)!.ThenInclude(e => e!.Shift)
             .Where(p => p.PayrollRunId == runId)
             .OrderBy(p => p.Employee!.EmployeeCode)
             .ToListAsync(ct);

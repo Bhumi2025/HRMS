@@ -546,7 +546,7 @@ export class SitecoreDashboardComponent implements OnInit {
       tiles: [
         tile('attendance', 'Attendance', '/attendance', 'ic-teal', 'Daily check-in/out'),
         tile('leave', 'Leave', '/leave', 'ic-green', 'Apply & track leave'),
-        tile('holiday', 'Holiday Calendar', '/company', 'ic-orange', 'Public & optional', undefined, { tab: 'holiday' }),
+        tile('holiday', 'Holiday Calendar', '/leave', 'ic-orange', 'Public & optional', undefined, { section: 'holidays' }),
         tile('shift', 'Shift Management', '/shift', 'ic-blue', 'Rosters & timings'),
       ],
     },

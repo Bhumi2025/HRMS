@@ -28,6 +28,7 @@ import { ToastService } from '../../core/services/toast.service';
           <input
             class="form-control"
             type="password"
+            autocomplete="current-password"
             placeholder="Enter current password"
             style="width: 100%; height: 42px;"
             [(ngModel)]="currentPassword"
@@ -38,6 +39,7 @@ import { ToastService } from '../../core/services/toast.service';
           <input
             class="form-control"
             type="password"
+            autocomplete="new-password"
             placeholder="Enter new password"
             style="width: 100%; height: 42px;"
             [(ngModel)]="newPassword"
@@ -48,6 +50,7 @@ import { ToastService } from '../../core/services/toast.service';
           <input
             class="form-control"
             type="password"
+            autocomplete="new-password"
             placeholder="Confirm new password"
             style="width: 100%; height: 42px;"
             [(ngModel)]="confirmPassword"

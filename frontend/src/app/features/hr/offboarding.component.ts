@@ -1,8 +1,9 @@
+import { switchMap } from 'rxjs';
 import { CommonModule } from '@angular/common';
 import { Component, OnInit, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ApiService } from '../../core/api/api.service';
-import { EmployeeListItem, OffboardingRecord, OffboardingSummary } from '../../core/api/api.models';
+import { EmployeeListItem, OffboardingRecord, OffboardingSummary, UpdateOffboardingRequest } from '../../core/api/api.models';
 import { IconDirective } from '../../core/icons/icon.directive';
 import { ToastService } from '../../core/services/toast.service';
 import { UiService } from '../../core/services/ui.service';
@@ -144,33 +145,33 @@ import { NoAutofillDirective } from '../../shared/no-autofill.directive';
                 </td>
                 <td>
                   <div style="font-weight: 600; font-size: 13px;">{{ rec.department }}</div>
-                  <div style="font-size: 11px; color: var(--muted);">{{ rec.jobTitle }}</div>
+                  <div style="font-size: 11px; color: var(--muted);">{{ rec.designation }}</div>
                 </td>
                 <td style="font-size: 13px;">{{ rec.resignationDate }}</td>
                 <td style="font-size: 13px; font-weight: 600;">{{ rec.finalWorkingDate }}</td>
-                <td style="font-size: 13px; color: var(--text); max-width: 180px;">{{ rec.reason }}</td>
+                <td style="font-size: 13px; color: var(--text); max-width: 180px;">{{ rec.reason }}<div style="font-size: 11px; color: var(--muted);">{{ rec.exitStatus || 'Left' }}</div></td>
                 <td>
                   <div style="display: flex; gap: 6px; flex-wrap: wrap;">
                     <span 
                       class="badge" 
-                      [class]="rec.isAssetReturned ? 'badge-success' : 'badge-warning'" 
-                      [title]="rec.isAssetReturned ? 'Assets Returned' : 'Assets Pending'"
+                      [class]="rec.companyAssetsReturned ? 'badge-success' : 'badge-warning'" 
+                      [title]="rec.companyAssetsReturned ? 'Assets Returned' : 'Assets Pending'"
                     >
-                      {{ rec.isAssetReturned ? '✓ Assets' : '⏳ Assets' }}
+                      {{ rec.companyAssetsReturned ? '✓ Assets' : '⏳ Assets' }}
                     </span>
                     <span 
                       class="badge" 
-                      [class]="rec.isAccessRevoked ? 'badge-success' : 'badge-warning'" 
-                      [title]="rec.isAccessRevoked ? 'Access Revoked' : 'Access Active'"
+                      [class]="rec.accessRevoked ? 'badge-success' : 'badge-warning'" 
+                      [title]="rec.accessRevoked ? 'Access Revoked' : 'Access Active'"
                     >
-                      {{ rec.isAccessRevoked ? '✓ Access' : '⏳ Access' }}
+                      {{ rec.accessRevoked ? '✓ Access' : '⏳ Access' }}
                     </span>
                     <span 
                       class="badge" 
-                      [class]="rec.isFinalSettlementDone ? 'badge-success' : 'badge-warning'" 
-                      [title]="rec.isFinalSettlementDone ? 'Settled' : 'Settlement Pending'"
+                      [class]="rec.finalSettlementProcessed ? 'badge-success' : 'badge-warning'" 
+                      [title]="rec.finalSettlementProcessed ? 'Settled' : 'Settlement Pending'"
                     >
-                      {{ rec.isFinalSettlementDone ? '✓ Settled' : '⏳ Settlement' }}
+                      {{ rec.finalSettlementProcessed ? '✓ Settled' : '⏳ Settlement' }}
                     </span>
                   </div>
                 </td>
@@ -332,8 +333,8 @@ import { NoAutofillDirective } from '../../shared/no-autofill.directive';
                 <input 
                   type="checkbox" 
                   style="width: 18px; height: 18px; accent-color: var(--p); cursor: pointer;"
-                  [checked]="manageForm.isAssetReturned"
-                  (change)="manageForm.isAssetReturned = $any($event.target).checked"
+                  [checked]="manageForm.companyAssetsReturned"
+                  (change)="manageForm.companyAssetsReturned = $any($event.target).checked; clearSettlementIfNeeded()"
                 />
                 <div>
                   <div style="font-size: 13px; font-weight: 600; color: var(--text);">Company Assets Returned</div>
@@ -345,8 +346,8 @@ import { NoAutofillDirective } from '../../shared/no-autofill.directive';
                 <input 
                   type="checkbox" 
                   style="width: 18px; height: 18px; accent-color: var(--p); cursor: pointer;"
-                  [checked]="manageForm.isAccessRevoked"
-                  (change)="manageForm.isAccessRevoked = $any($event.target).checked"
+                  [checked]="manageForm.accessRevoked"
+                  (change)="manageForm.accessRevoked = $any($event.target).checked; clearSettlementIfNeeded()"
                 />
                 <div>
                   <div style="font-size: 13px; font-weight: 600; color: var(--text);">System Access Revoked</div>
@@ -358,9 +359,9 @@ import { NoAutofillDirective } from '../../shared/no-autofill.directive';
                 <input 
                   type="checkbox" 
                   style="width: 18px; height: 18px; accent-color: var(--p); cursor: pointer;"
-                  [checked]="manageForm.isFinalSettlementDone"
-                  [disabled]="!manageForm.isAssetReturned || !manageForm.isAccessRevoked"
-                  (change)="manageForm.isFinalSettlementDone = $any($event.target).checked"
+                  [checked]="manageForm.finalSettlementProcessed"
+                  [disabled]="!manageForm.companyAssetsReturned || !manageForm.accessRevoked"
+                  (change)="manageForm.finalSettlementProcessed = $any($event.target).checked"
                 />
                 <div>
                   <div style="font-size: 13px; font-weight: 600; color: var(--text);">Final Settlement &amp; Payroll Clearance</div>
@@ -457,9 +458,9 @@ export class OffboardingComponent implements OnInit {
   };
 
   protected readonly manageForm = {
-    isAssetReturned: false,
-    isAccessRevoked: false,
-    isFinalSettlementDone: false,
+    companyAssetsReturned: false,
+    accessRevoked: false,
+    finalSettlementProcessed: false,
     notes: '',
   };
 
@@ -577,7 +578,7 @@ export class OffboardingComponent implements OnInit {
         finalWorkingDate: this.initiateForm.finalWorkingDate,
         reason: this.initiateForm.reason,
         exitStatus: this.initiateForm.exitStatus,
-        notes: this.initiateForm.notes || undefined,
+        handoverNotes: this.initiateForm.notes || null,
       })
       .subscribe({
         next: () => {
@@ -598,11 +599,29 @@ export class OffboardingComponent implements OnInit {
   protected openManageModal(rec: OffboardingRecord): void {
     this.activeRecord.set(rec);
     this.manageError.set('');
-    this.manageForm.isAssetReturned = rec.isAssetReturned;
-    this.manageForm.isAccessRevoked = rec.isAccessRevoked;
-    this.manageForm.isFinalSettlementDone = rec.isFinalSettlementDone;
-    this.manageForm.notes = rec.notes || '';
+    this.manageForm.companyAssetsReturned = rec.companyAssetsReturned;
+    this.manageForm.accessRevoked = rec.accessRevoked;
+    this.manageForm.finalSettlementProcessed = rec.finalSettlementProcessed;
+    this.manageForm.notes = rec.handoverNotes || '';
     this.ui.open('manageOffboardingModal');
+  }
+
+  protected clearSettlementIfNeeded(): void {
+    if (!this.manageForm.companyAssetsReturned || !this.manageForm.accessRevoked) this.manageForm.finalSettlementProcessed = false;
+  }
+
+  /** The server replaces the whole record, so unchanged fields are sent back as they were. */
+  private clearanceBody(rec: OffboardingRecord): UpdateOffboardingRequest {
+    return {
+      finalWorkingDate: rec.finalWorkingDate,
+      reason: rec.reason,
+      reasonDetails: rec.reasonDetails ?? null,
+      handoverNotes: this.manageForm.notes || null,
+      companyAssetsReturned: this.manageForm.companyAssetsReturned,
+      accessRevoked: this.manageForm.accessRevoked,
+      finalSettlementProcessed: this.manageForm.finalSettlementProcessed,
+      status: rec.status === 'Pending' ? 'InProgress' : rec.status,
+    };
   }
 
   protected saveProgress(): void {
@@ -613,13 +632,7 @@ export class OffboardingComponent implements OnInit {
     this.manageError.set('');
 
     this.api
-      .updateOffboarding(rec.id, {
-        isAssetReturned: this.manageForm.isAssetReturned,
-        isAccessRevoked: this.manageForm.isAccessRevoked,
-        isFinalSettlementDone: this.manageForm.isFinalSettlementDone,
-        notes: this.manageForm.notes,
-        status: rec.status === 'Pending' ? 'InProgress' : rec.status,
-      })
+      .updateOffboarding(rec.id, this.clearanceBody(rec))
       .subscribe({
         next: () => {
           this.isSubmitting.set(false);
@@ -638,17 +651,18 @@ export class OffboardingComponent implements OnInit {
   protected completeExit(): void {
     const rec = this.activeRecord();
     if (!rec) return;
+    const f = this.manageForm;
+    if (!f.companyAssetsReturned || !f.accessRevoked || !f.finalSettlementProcessed) {
+      this.manageError.set('Tick all three checklist items before completing the exit.');
+      return;
+    }
 
     this.isSubmitting.set(true);
     this.manageError.set('');
 
     this.api
-      .completeOffboarding(rec.id, {
-        isAssetReturned: this.manageForm.isAssetReturned,
-        isAccessRevoked: this.manageForm.isAccessRevoked,
-        isFinalSettlementDone: this.manageForm.isFinalSettlementDone,
-        notes: this.manageForm.notes,
-      })
+      .updateOffboarding(rec.id, this.clearanceBody(rec))
+      .pipe(switchMap(() => this.api.completeOffboarding(rec.id, { revokeSystemAccess: true })))
       .subscribe({
         next: () => {
           this.isSubmitting.set(false);

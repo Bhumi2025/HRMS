@@ -90,11 +90,12 @@ public sealed class PayrollService : IPayrollService
     {
         var periods = new Dictionary<(int Year, int Month), PayrollCycleContext>();
         var result = new List<PayslipDto>(payslips.Count);
+        var workingDaysPerWeek = (await _uow.CompanySettings.ListAsync(ct)).FirstOrDefault()?.WorkingDaysPerWeek ?? 5.0m;
         foreach (var p in payslips)
         {
             if (p.UnpaidDays is { } storedUnpaid)
             {
-                result.Add(ToPayslipDto(p, storedUnpaid, p.PaidLeaveDays ?? 0m, p.UnpaidDeduction ?? 0m));
+                result.Add(ToPayslipDto(p, storedUnpaid, p.PaidLeaveDays ?? 0m, p.UnpaidDeduction ?? 0m, workingDaysPerWeek));
                 continue;
             }
 
@@ -106,7 +107,7 @@ public sealed class PayrollService : IPayrollService
 
             var days = CountEmployeeDays(p.EmployeeId, p.Employee, ctx);
             var estimated = p.WorkingDays > 0 ? Math.Round(days.UnpaidLeave * p.BasicSalary / p.WorkingDays, 2) : 0m;
-            result.Add(ToPayslipDto(p, days.UnpaidLeave, days.PaidLeave, Math.Min(estimated, p.Deductions)));
+            result.Add(ToPayslipDto(p, days.UnpaidLeave, days.PaidLeave, Math.Min(estimated, p.Deductions), workingDaysPerWeek));
         }
         return result;
     }
@@ -269,7 +270,7 @@ public sealed class PayrollService : IPayrollService
         decimal monthlyWorkingDays = 0m;
         for (var date = start; date <= end; date = date.AddDays(1))
         {
-            monthlyWorkingDays += WorkingDayUnit(date, workingDaysPerWeek, holidayDates);
+            monthlyWorkingDays += WorkingDayUnit(null, date, workingDaysPerWeek, holidayDates);
         }
         if (monthlyWorkingDays <= 0m) monthlyWorkingDays = 22m;
 
@@ -307,16 +308,14 @@ public sealed class PayrollService : IPayrollService
             exits);
     }
 
-    /// <summary>1 for a working day, 0.5 for a half Saturday, 0 for a week off or holiday.</summary>
-    private static decimal WorkingDayUnit(DateOnly date, decimal workingDaysPerWeek, ICollection<DateOnly> holidayDates)
+    /// <summary>
+    /// 1 for a working day, 0.5 for a half Saturday, 0 for a week off or holiday. Uses the employee's shift
+    /// (including rules such as "3rd Saturday off"), so payroll counts the same days as attendance and leave.
+    /// </summary>
+    private static decimal WorkingDayUnit(Employee? employee, DateOnly date, decimal workingDaysPerWeek, ICollection<DateOnly> holidayDates)
     {
-        if (holidayDates.Contains(date)) return 0m;
-        return date.DayOfWeek switch
-        {
-            DayOfWeek.Sunday => workingDaysPerWeek >= 7.0m ? 1m : 0m,
-            DayOfWeek.Saturday => workingDaysPerWeek >= 6.0m ? 1m : workingDaysPerWeek >= 5.5m ? 0.5m : 0m,
-            _ => 1m,
-        };
+        if (holidayDates.Contains(date) || AttendanceService.IsEmployeeWeekOff(employee, date, workingDaysPerWeek)) return 0m;
+        return date.DayOfWeek == DayOfWeek.Saturday && workingDaysPerWeek is >= 5.5m and < 6.0m ? 0.5m : 1m;
     }
 
     private static EmployeeDays CountEmployeeDays(Guid employeeId, Employee? employee, PayrollCycleContext ctx)
@@ -333,7 +332,7 @@ public sealed class PayrollService : IPayrollService
         decimal monthDays = 0m, employed = 0m, paid = 0m, unpaid = 0m, absent = 0m, noRecord = 0m;
         for (var date = ctx.Start; date <= ctx.End; date = date.AddDays(1))
         {
-            var unit = WorkingDayUnit(date, ctx.WorkingDaysPerWeek, holidayDates);
+            var unit = WorkingDayUnit(employee, date, ctx.WorkingDaysPerWeek, holidayDates);
             if (unit == 0m) continue;
             monthDays += unit;
             if (employee is not null && (date < employee.JoinDate || date > lastDay)) continue;
@@ -928,12 +927,12 @@ public sealed class PayrollService : IPayrollService
         run.TotalNet,
         run.ReductionPercent);
 
-    private static PayslipDto ToPayslipDto(Payslip p, decimal unpaidDays, decimal paidDays, decimal unpaidDeduction)
+    private static PayslipDto ToPayslipDto(Payslip p, decimal unpaidDays, decimal paidDays, decimal unpaidDeduction, decimal workingDaysPerWeek)
     {
         var name = p.Employee is null ? "—" : $"{p.Employee.FirstName} {p.Employee.LastName}".Trim();
         var workedDays = p.WorkingDays;
         var weeklyOffDays = Enumerable.Range(1, DateTime.DaysInMonth(p.Year, p.Month))
-            .Count(d => new DateTime(p.Year, p.Month, d).DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday);
+            .Count(d => AttendanceService.IsEmployeeWeekOff(p.Employee, new DateOnly(p.Year, p.Month, d), workingDaysPerWeek));
 
         return new PayslipDto(
             p.Id,

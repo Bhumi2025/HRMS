@@ -1333,16 +1333,18 @@ export interface OffboardingRecord {
   employeeName: string;
   employeeCode: string;
   department: string;
-  jobTitle: string;
+  designation: string;
   resignationDate: string;
   finalWorkingDate: string;
   reason: string;
-  notes?: string | null;
+  reasonDetails?: string | null;
+  handoverNotes?: string | null;
+  exitStatus?: string;
   status: 'Pending' | 'InProgress' | 'Completed' | 'Cancelled' | string;
-  isAssetReturned: boolean;
-  isAccessRevoked: boolean;
-  isFinalSettlementDone: boolean;
-  initiatedAtUtc: string;
+  companyAssetsReturned: boolean;
+  accessRevoked: boolean;
+  finalSettlementProcessed: boolean;
+  createdAtUtc: string;
   completedAtUtc?: string | null;
 }
 
@@ -1360,22 +1362,23 @@ export interface InitiateOffboardingRequest {
   finalWorkingDate: string;
   reason: string;
   exitStatus?: string;
-  notes?: string | null;
+  handoverNotes?: string | null;
 }
 
 export interface UpdateOffboardingRequest {
+  finalWorkingDate: string;
+  reason: string;
+  reasonDetails?: string | null;
+  handoverNotes?: string | null;
+  companyAssetsReturned: boolean;
+  accessRevoked: boolean;
+  finalSettlementProcessed: boolean;
   status?: string | null;
-  notes?: string | null;
-  isAssetReturned?: boolean | null;
-  isAccessRevoked?: boolean | null;
-  isFinalSettlementDone?: boolean | null;
 }
 
 export interface CompleteOffboardingRequest {
-  notes?: string | null;
-  isAssetReturned?: boolean;
-  isAccessRevoked?: boolean;
-  isFinalSettlementDone?: boolean;
+  revokeSystemAccess: boolean;
+  finalRemarks?: string | null;
 }
 
 

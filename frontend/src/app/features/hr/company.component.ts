@@ -1,7 +1,7 @@
 import { CommonModule } from '@angular/common';
 import { Component, HostListener, OnInit, OnDestroy, computed, inject, signal, ViewChild, ElementRef } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { ActivatedRoute } from '@angular/router';
+import { ActivatedRoute, Router } from '@angular/router';
 import { ApiService } from '../../core/api/api.service';
 import {
   CompanyDetail,
@@ -1907,6 +1907,7 @@ export class CompanyComponent implements OnInit, OnDestroy, CanComponentDeactiva
   private readonly toast = inject(ToastService);
   private readonly session = inject(SessionService);
   private readonly route = inject(ActivatedRoute);
+  private readonly router = inject(Router);
   private readonly confirmDialog = inject(ConfirmDialogService);
   protected readonly perms = inject(PermissionService);
   protected readonly currencyService = inject(CurrencyService);
@@ -2297,7 +2298,10 @@ export class CompanyComponent implements OnInit, OnDestroy, CanComponentDeactiva
     } else {
       this.route.queryParams.subscribe((params) => {
         const tab = params['tab'] as CompanyTab | undefined;
-        if (tab && ['profile', 'departments', 'designations', 'holiday'].includes(tab)) {
+        if (params['tab'] === 'holiday') {
+          // Holidays moved to the Leave page; keep old links and bookmarks working.
+          void this.router.navigate(['/leave'], { queryParams: { section: 'holidays' }, replaceUrl: true });
+        } else if (tab && ['profile', 'departments', 'designations'].includes(tab)) {
           this.selectTab(tab);
         } else {
           this.activeTab.set('profile');

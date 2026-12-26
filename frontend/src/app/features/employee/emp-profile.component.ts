@@ -175,7 +175,10 @@ import { ACCEPT_IMG_TYPES, validateImageFile } from '../../core/utils/file-valid
                 <span class="profile-pwd-icon" [appIcon]="'lock'"></span>
                 <input
                   class="form-control profile-pwd-input"
-                  [type]="showContactPassword() ? 'text' : 'password'"
+                  type="text"
+                    name="employee-access-code"
+                    autocomplete="off"
+                    [class.masked-input]="!showContactPassword()"
                   [value]="personal().password"
                   (input)="patchPersonal('password', $any($event.target).value)"
                   [placeholder]="hasStoredPassword() && !personal().password ? 'Enter new password to change' : 'Password'"
@@ -359,6 +362,10 @@ import { ACCEPT_IMG_TYPES, validateImageFile } from '../../core/utils/file-valid
       .profile-pwd-icon svg {
         width: 16px;
         height: 16px;
+      }
+      /* Hidden with CSS instead of type="password", so browsers do not offer to save it as a login. */
+      .masked-input {
+        -webkit-text-security: disc;
       }
       .profile-pwd-input {
         width: 100%;

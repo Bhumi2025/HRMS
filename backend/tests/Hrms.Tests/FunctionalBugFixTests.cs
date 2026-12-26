@@ -119,6 +119,32 @@ public sealed class FunctionalBugFixTests
         AssertAddsUp(slip);
     }
 
+    [Theory]
+    [InlineData("Mon-Sat", null, 26)]   // works Saturdays although the company works 5 days
+    [InlineData("Mon-Sat", "3", 25)]    // ... with the 3rd Saturday off
+    [InlineData("Mon-Fri", null, 22)]
+    public async Task C03_PayrollUsesTheShiftsOwnDaysOff(string workingDays, string? monthlyWeeks, int expectedDays)
+    {
+        var (db, uow, emp) = Setup();
+        var shift = new Shift
+        {
+            Name = "S", StartTime = new TimeOnly(9, 0), EndTime = new TimeOnly(18, 0), DailyHours = 8, WorkingDays = workingDays,
+            MonthlyWeekOffDay = monthlyWeeks is null ? null : 6, MonthlyWeekOffWeeks = monthlyWeeks,
+        };
+        db.Add(shift);
+        emp.ShiftId = shift.Id;
+        await db.SaveChangesAsync();
+        AddLeave(db, emp, paid: false, from: 21, to: 21); // the 3rd Saturday
+
+        var slip = await RunAsync(db, uow);
+
+        Assert.Equal(expectedDays, slip.WorkingDays);
+        Assert.Equal(expectedDays == 26 ? 1m : 0m, slip.UnpaidDays);
+        AssertAddsUp(slip);
+        var shown = (await new PayrollService(uow).GetPayslipsForRunAsync(slip.PayrollRunId)).Single();
+        Assert.Equal(31 - expectedDays, shown.WeeklyOffDays);
+    }
+
     [Fact]
     public async Task F05_MidMonthJoinerIsPaidForDaysEmployed_LaterJoinerIsNotPaid()
     {

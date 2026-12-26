@@ -603,13 +603,13 @@
             <span class="badge badge-warning">{{ upcomingHolidays().length }} Scheduled</span>
             }
           </div>
-          <a routerLink="/company" [queryParams]="{ tab: 'holiday' }" class="view-link">Calendar ›</a>
+          <a routerLink="/leave" [queryParams]="{ section: 'holidays' }" class="view-link">Calendar ›</a>
         </div>
 
         <div class="widget-body widget-scroll-list">
           <div class="holiday-list">
             @for (h of upcomingHolidays(); track h.id) {
-            <a routerLink="/company" [queryParams]="{ tab: 'holiday' }" class="holiday-card"
+            <a routerLink="/leave" [queryParams]="{ section: 'holidays' }" class="holiday-card"
               style="text-decoration: none; color: inherit; cursor: pointer; display: flex;">
               <div class="holiday-date-badge">
                 <span class="month">{{ h.date | date:'MMM' }}</span>

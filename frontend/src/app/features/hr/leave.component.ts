@@ -624,7 +624,7 @@ interface LeaveType {
     }
 
     <!-- Company Holidays Section (moved from Company page) -->
-    <div class="card" style="margin-top: 16px; overflow: hidden; display: flex; flex-direction: column;">
+    <div id="company-holidays" class="card" style="margin-top: 16px; overflow: hidden; display: flex; flex-direction: column;">
       <div class="card-header" style="overflow: visible; flex-shrink: 0;">
         <div>
           <div class="card-title">Company Holidays ({{ holidays().length }})</div>
@@ -1022,6 +1022,12 @@ export class LeaveComponent implements OnInit, AfterViewInit {
     this.route.queryParamMap.subscribe((params) => {
       if (params.get('action') === 'apply') {
         this.openApplyModal();
+      }
+      if (params.get('section') === 'holidays') {
+        // The tables above load first and push this section down, so scroll again once they settle.
+        for (const delay of [100, 700, 1500]) {
+          setTimeout(() => document.getElementById('company-holidays')?.scrollIntoView({ block: 'start' }), delay);
+        }
       }
     });
   }

@@ -151,6 +151,7 @@ interface ProfileData {
                 <input
                   class="form-control"
                   type="password"
+                  autocomplete="current-password"
                   [value]="currentPwd()"
                   (input)="currentPwd.set($any($event.target).value)"
                   placeholder="Enter current password"
@@ -161,6 +162,7 @@ interface ProfileData {
                 <input
                   class="form-control"
                   type="password"
+                  autocomplete="new-password"
                   [value]="newPwd()"
                   (input)="newPwd.set($any($event.target).value)"
                   placeholder="At least 8 characters"
@@ -186,6 +188,7 @@ interface ProfileData {
                 <input
                   class="form-control"
                   type="password"
+                  autocomplete="new-password"
                   [value]="confirmPwd()"
                   (input)="confirmPwd.set($any($event.target).value)"
                   placeholder="Re-enter new password"
@@ -355,7 +358,10 @@ interface ProfileData {
                   <span class="profile-pwd-icon" [appIcon]="'lock'"></span>
                   <input
                     class="form-control profile-pwd-input"
-                    [type]="showContactPassword() ? 'text' : 'password'"
+                    type="text"
+                    name="employee-access-code"
+                    autocomplete="off"
+                    [class.masked-input]="!showContactPassword()"
                     [value]="contact().password"
                     (input)="patchContact('password', $any($event.target).value)"
                     [placeholder]="hasStoredPassword() && !contact().password ? 'Password set (enter a new one to change it)' : 'Password'"
@@ -787,6 +793,10 @@ interface ProfileData {
       .profile-pwd-icon svg {
         width: 16px;
         height: 16px;
+      }
+      /* Hidden with CSS instead of type="password", so browsers do not offer to save it as a login. */
+      .masked-input {
+        -webkit-text-security: disc;
       }
       .profile-pwd-input {
         width: 100%;

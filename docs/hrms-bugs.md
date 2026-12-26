@@ -77,3 +77,16 @@ Details are in [hrms-e2e-report.md](hrms-e2e-report.md). Mark Done only after a 
 | U18 | Long sidebar | Open, low priority |
 | S1 | Exposed passwords and keys | Open: change them, make the repo private, clean the history |
 | S2 to S17 | Security | Ready for testing |
+
+## Notebook recheck (26 December 2026)
+
+Each notebook item was checked again. These four had been marked ready too early and are now fixed:
+
+| ID | What was wrong | Status |
+|---|---|---|
+| B09 | Profile pages used a real password box, and a hidden one was on every page | Ready for testing: confirm in Chrome with a saved login |
+| C02 | Dashboard holiday links opened an empty Company page | Ready for testing |
+| C03 | Payroll ignored the days off set on the shift, such as the 3rd Saturday | Ready for testing |
+| C14 | The clearance checklist could not be saved from the screen | Ready for testing |
+
+Still unclear: B10 (was it the holiday links?) and C10 (which button?).
