@@ -94,7 +94,11 @@ public sealed record EmployeeDetailDto(
     int ProbationDays = 60,
     DateOnly? ProbationEndDate = null,
     bool MobilePunchAllowed = false,
-    string? MobilePunchAuditLog = null);
+    string? MobilePunchAuditLog = null,
+    Guid? ReportingManagerId = null,
+    string? ReportsToRole = null,
+    Guid? ShiftId = null,
+    string? ShiftName = null);
 
 public sealed record ProbationCompletedAlertDto(
     Guid EmployeeId,
@@ -155,7 +159,8 @@ public sealed record CreateEmployeeRequest(
     int ProbationDays = 60,
     DateOnly? ProbationEndDate = null,
     bool MobilePunchAllowed = false,
-    string? MobilePunchAuditLog = null);
+    string? MobilePunchAuditLog = null,
+    string? ReportsToRole = null);
 
 public sealed record UpdateEmployeeRequest(
     string? Salutation,
@@ -208,4 +213,6 @@ public sealed record UpdateEmployeeRequest(
     string? Password = null,
     Guid? PayrollGroupId = null,
     int? ProbationDays = null,
-    DateOnly? ProbationEndDate = null);
+    DateOnly? ProbationEndDate = null,
+    string? ReportsToRole = null,
+    Guid? ShiftId = null);

@@ -350,6 +350,145 @@ public sealed class FunctionalBugFixTests
         public string BuildDefault() => throw new NotSupportedException();
     }
 
+    [Fact]
+    public async Task DashboardChart_DoesNotMarkDaysOffAsMissing()
+    {
+        // Joined Mon 2 March; Mon-Sat shift; holiday on the 10th; leave on the 12th; worked Saturday the 14th.
+        var (db, uow, emp) = Setup(e =>
+        {
+            e.JoinDate = new DateOnly(Year, Month, 3);
+            e.Shift = new Shift { Name = "Six day", StartTime = new TimeOnly(9, 0), EndTime = new TimeOnly(18, 0), DailyHours = 9, WorkingDays = "Mon - Sat" };
+        });
+        AddLeave(db, emp, paid: true, 12, 12);
+        db.Add(new Holiday { Name = "Festival", Date = new DateOnly(Year, Month, 10) });
+        db.Add(new AttendanceRecord { EmployeeId = emp.Id, Date = new DateOnly(Year, Month, 14), Status = AttendanceStatus.Present, WorkHours = 8 });
+        await db.SaveChangesAsync();
+
+        var days = await new DashboardService(uow).GetAttendanceTrendAsync(Year, Month, emp.Id);
+        AttendanceTrendPointDto Day(int d) => days[d - 1];
+
+        foreach (var off in new[] { 2, 8, 10, 12 })
+        {
+            Assert.Equal(0m, Day(off).MissingHours);
+        }
+        Assert.True(Day(7).MissingHours > 0);      // a Saturday they should have worked
+        Assert.True(Day(14).BeforeBreakHours > 0); // a Saturday they did work
+        Assert.True(Day(11).MissingHours > 0);
+    }
+
+    [Theory]
+    [InlineData("Casual Leave", 38)] // no annual type: every paid type counts (20 + 20 - 2)
+    [InlineData("Annual Leave", 18)] // with one, only that type counts
+    public async Task LeaveReport_ShowsABalance_WithoutAnAnnualLeaveType(string typeName, int expected)
+    {
+        var (db, uow, emp) = Setup();
+        AddLeave(db, emp, paid: true, 3, 4).Name = typeName;
+        AddLeave(db, emp, paid: false, 5, 5);
+        db.Add(new LeaveType { Name = "Sick Leave", IsPaid = true, MaxDaysPerYear = 20, Color = "#000" });
+        await db.SaveChangesAsync();
+        Assert.Equal(expected, (await new ReportService(uow).LeaveAsync(default, Year)).Single().Balance);
+    }
+
+    [Fact]
+    public async Task Dashboard_CountsPeopleOnLongLeave_LikeTheAttendancePage()
+    {
+        var (_, uow, _) = Setup(e => e.Status = EmploymentStatus.OnLeave);
+        var today = (await new DashboardService(uow).GetTemplateDataAsync(null)).TodayAttendance;
+        Assert.Equal(1, today.OnLeaveCount);
+        Assert.Equal(0, today.AbsentCount);
+    }
+
+    [Fact]
+    public async Task NoticePeriod_AccessLastsUntilTheFinalWorkingDay()
+    {
+        var name = $"Hrms_FuncTest_{Guid.NewGuid():N}";
+        var factory = new LocalDbFactory();
+        var tenants = new TenantDatabaseService(factory, NullLogger<TenantDatabaseService>.Instance);
+        await using var db = new HrmsDbContext(new DbContextOptionsBuilder<HrmsDbContext>().UseSqlServer(factory.BuildTenant(name)).Options);
+        try
+        {
+            await tenants.ProvisionSchemaAsync(name);
+            await tenants.BootstrapAsync(name, new TenantBootstrap("Co", "admin@co.test", "Ad Min", "hash"));
+            var emp = new Employee
+            {
+                FirstName = "Asha", LastName = "Rao", EmployeeCode = "EMP-1", Email = "asha@co.test", JobTitle = "Clerk",
+                DepartmentId = (await db.Departments.FirstAsync()).Id, Status = EmploymentStatus.Active, JoinDate = new DateOnly(2025, 1, 1),
+            };
+            db.AddRange(emp, new User
+            {
+                Email = emp.Email, NormalizedEmail = "ASHA@CO.TEST", FullName = "Asha Rao", PasswordHash = "hash", IsActive = true,
+                EmployeeId = emp.Id, RoleId = (await db.Roles.FirstAsync(r => r.Code == "Employee")).Id,
+            });
+            await db.SaveChangesAsync();
+
+            var uow = new UnitOfWork(db);
+            var offboarding = new OffboardingService(uow, Hr);
+            var attendance = new AttendanceService(uow, Hr);
+            var today = await EmployeeAccess.CompanyTodayAsync(uow);
+            async Task<bool> CanSignIn()
+            {
+                var user = (await tenants.FindUserByEmailAsync(name, emp.Email))!;
+                var blocked = await EmployeeAccess.IsBlockedAsync(uow, await db.Employees.AsNoTracking().SingleAsync());
+                Assert.Equal(user.IsOffboarded, blocked); // sign-in and the per-request check must agree
+                return user.IsActive && !user.IsOffboarded;
+            }
+            async Task<int> Tracked() => (await attendance.GetTodayOverviewAsync(today)).TotalEmployees;
+
+            var record = await offboarding.InitiateAsync(new InitiateOffboardingRequest(emp.Id, today, today, "Resignation", null, null, null));
+            Assert.True(await CanSignIn()); // the final day itself still counts
+            Assert.Equal(1, await Tracked());
+
+            Task Save(DateOnly lastDay, bool revoked, string? status = null) => offboarding.UpdateAsync(record.Id, new UpdateOffboardingRequest(
+                lastDay, "Resignation", null, null, CompanyAssetsReturned: false, AccessRevoked: revoked, FinalSettlementProcessed: false, Remarks: null, Status: status));
+
+            await Save(today.AddDays(10), revoked: true);
+            Assert.False(await CanSignIn());
+            await Save(today.AddDays(10), revoked: false);
+            Assert.True(await CanSignIn());
+
+            // The day passes with nobody touching anything: only the date decides.
+            await db.OffboardingRecords.ExecuteUpdateAsync(s => s.SetProperty(o => o.FinalWorkingDate, today.AddDays(-1)));
+            db.ChangeTracker.Clear();
+            Assert.False(await CanSignIn());
+            Assert.Equal(0, await Tracked());
+
+            await Save(today.AddDays(5), revoked: true, "Cancelled");
+            Assert.True(await CanSignIn());
+        }
+        finally
+        {
+            await db.Database.EnsureDeletedAsync();
+        }
+    }
+
+    [Fact]
+    public async Task NewCompany_EmployeesCanUseSelfService_AndLeaveTypesExist_WithoutARestart()
+    {
+        var name = $"Hrms_FuncTest_{Guid.NewGuid():N}";
+        var factory = new LocalDbFactory();
+        var tenants = new TenantDatabaseService(factory, NullLogger<TenantDatabaseService>.Instance);
+        await using var db = new HrmsDbContext(new DbContextOptionsBuilder<HrmsDbContext>().UseSqlServer(factory.BuildTenant(name)).Options);
+        try
+        {
+            await tenants.ProvisionSchemaAsync(name);
+            var bootstrap = new TenantBootstrap("Co", "admin@co.test", "Ad Min", "hash");
+            await tenants.BootstrapAsync(name, bootstrap);
+            await tenants.BootstrapAsync(name, bootstrap); // a provisioning retry must not duplicate anything
+
+            var access = await db.RoleNavigations.Where(p => p.Role!.Code == "Employee")
+                .Select(p => new { p.NavigationItem!.Code, p.IsFull, p.IsView, p.IsCreate, p.IsDelete }).ToListAsync();
+            Assert.Equal(["ATTD", "DASH", "LEAV", "PAYS", "PROF"], access.Select(p => p.Code).Order());
+            Assert.All(access, p => Assert.True(p.IsView && !p.IsFull && !p.IsDelete));
+            Assert.Equal(["ATTD", "LEAV"], access.Where(p => p.IsCreate).Select(p => p.Code).Order());
+
+            Assert.Equal(["Casual Leave", "Sick Leave", "Unpaid Leave"], (await db.LeaveTypes.Select(t => t.Name).ToListAsync()).Order());
+        }
+        finally
+        {
+            await db.Database.EnsureDeletedAsync();
+        }
+    }
+
     /// <summary>F1, F2, F7 and F16 only show up on a real SQL Server database, so this creates one and drops it again.</summary>
     [Fact]
     public async Task F01_F07_F16_NewCompanyDatabaseIsComplete_AndPayrollCanBeReopenedAndRerun()

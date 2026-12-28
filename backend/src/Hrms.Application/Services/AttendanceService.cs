@@ -1796,7 +1796,11 @@ public sealed class AttendanceService : IAttendanceService
         var onLeaveList = new List<AttendancePersonDto>();
         var lateList = new List<AttendancePersonDto>();
 
-        foreach (var emp in employees.Where(e => e.Status == EmploymentStatus.Active || e.Status == EmploymentStatus.OnLeave))
+        var servingNotice = await EmployeeAccess.ServingNoticeIdsAsync(_uow, target, ct);
+        bool IsTracked(Employee e) => e.Status is EmploymentStatus.Active or EmploymentStatus.OnLeave
+            || (e.Status == EmploymentStatus.Offboarding && servingNotice.Contains(e.Id));
+
+        foreach (var emp in employees.Where(IsTracked))
         {
             var name = $"{emp.FirstName} {emp.LastName}".Trim();
             var dept = emp.Department?.Name ?? "General";
@@ -1903,7 +1907,7 @@ public sealed class AttendanceService : IAttendanceService
             }
         }
 
-        var totalActiveTracked = employees.Count(e => (e.Status == EmploymentStatus.Active || e.Status == EmploymentStatus.OnLeave) && e.JoinDate <= target);
+        var totalActiveTracked = employees.Count(e => IsTracked(e) && e.JoinDate <= target);
         var totalPresentCount = presentList.Count;
         var totalAbsentCount = absentList.Count;
         var totalOnLeaveCount = onLeaveList.Count;
@@ -2260,21 +2264,17 @@ public sealed class AttendanceService : IAttendanceService
             _uow.Employees.Query().Where(e =>
                 (scope == null || e.Id == scope) &&
                 !string.IsNullOrEmpty(e.FaceDescriptor) &&
-                e.Status != EmploymentStatus.Offboarding &&
                 e.Status != EmploymentStatus.Terminated &&
                 e.Status != EmploymentStatus.Resigned),
             ct);
 
-        var revokedEmployeeIds = (await _uow.OffboardingRecords.ToListAsync(
-                _uow.OffboardingRecords.Query().Where(o => o.Status == OffboardingStatus.Completed || o.AccessRevoked),
-                ct))
-            .Select(o => o.EmployeeId)
-            .ToHashSet();
+        var exitRecords = (await _uow.OffboardingRecords.ListAsync(ct)).ToLookup(o => o.EmployeeId);
+        var today = await EmployeeAccess.CompanyTodayAsync(_uow, ct);
 
         var enrolled = new List<EnrolledFaceDto>(employees.Count);
         foreach (var e in employees)
         {
-            if (revokedEmployeeIds.Contains(e.Id))
+            if (EmployeeAccess.IsBlocked(e.Status, exitRecords[e.Id].ToList(), today))
             {
                 continue;
             }
@@ -2320,7 +2320,7 @@ public sealed class AttendanceService : IAttendanceService
         var employee = await _uow.Employees.GetByIdAsync(employeeId, ct)
             ?? throw NotFoundException.For("Employee", employeeId);
 
-        if (employee.Status is EmploymentStatus.Offboarding or EmploymentStatus.Terminated or EmploymentStatus.Resigned)
+        if (await EmployeeAccess.IsBlockedAsync(_uow, employee, ct))
         {
             throw new ForbiddenException("Cannot enroll face biometric for an inactive or offboarded employee.");
         }
@@ -2548,14 +2548,15 @@ public sealed class AttendanceService : IAttendanceService
 
         // 2. Fetch all active employees and hydrate their Shift
         var activeEmployeesRaw = await _uow.Employees.ToListAsync(
-            _uow.Employees.Query().Where(e => e.Status == EmploymentStatus.Active),
+            _uow.Employees.Query().Where(e => e.Status == EmploymentStatus.Active || e.Status == EmploymentStatus.Offboarding),
             ct);
+        var servingNotice = await EmployeeAccess.ServingNoticeIdsAsync(_uow, effectiveTargetDate, ct);
 
         var allShifts = await _uow.Shifts.ToListAsync(_uow.Shifts.Query(), ct);
         var shiftsById = allShifts.ToDictionary(s => s.Id);
 
         var activeEmployees = activeEmployeesRaw
-            .Where(e => e.JoinDate <= effectiveTargetDate && e.Status == EmploymentStatus.Active)
+            .Where(e => e.JoinDate <= effectiveTargetDate && (e.Status == EmploymentStatus.Active || servingNotice.Contains(e.Id)))
             .Select(e =>
             {
                 if (e.Shift == null && e.ShiftId.HasValue && shiftsById.TryGetValue(e.ShiftId.Value, out var s))
@@ -2811,7 +2812,8 @@ public sealed class AttendanceService : IAttendanceService
                        ?? await _uow.Employees.GetByIdAsync(request.EmployeeId, ct)
                        ?? throw NotFoundException.For("Employee", request.EmployeeId);
 
-        if (employee.Status != EmploymentStatus.Active)
+        if (employee.Status != EmploymentStatus.Active &&
+            (employee.Status != EmploymentStatus.Offboarding || await EmployeeAccess.IsBlockedAsync(_uow, employee, ct)))
         {
             throw new ValidationException($"Employee {employee.FullName} is not active ({employee.Status}) and is not eligible for attendance recording.");
         }

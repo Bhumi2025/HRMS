@@ -114,11 +114,18 @@ public sealed class OffboardingService : IOffboardingService
             _uow.Users.Query().Where(u => u.EmployeeId == employee.Id || (employee.Email != null && u.Email == employee.Email)), ct);
         if (linkedUser != null)
         {
-            linkedUser.IsActive = false;
+            // People keep access while serving notice; it ends by itself after the final working day.
+            linkedUser.IsActive = request.FinalWorkingDate >= await EmployeeAccess.CompanyTodayAsync(_uow, ct);
             _uow.Users.Update(linkedUser);
         }
 
         var exitStatus = NormalizeExitStatus(request.ExitStatus);
+
+        // A Super Admin working inside this company has no user row here, so there is nobody to link to.
+        var currentUserId = _currentUser.UserId;
+        var initiatedBy = currentUserId.HasValue && await _uow.Users.AnyAsync(_uow.Users.Query().Where(u => u.Id == currentUserId.Value), ct)
+            ? currentUserId
+            : null;
 
         var record = new OffboardingRecord
         {
@@ -131,7 +138,7 @@ public sealed class OffboardingService : IOffboardingService
             HandoverNotes = request.HandoverNotes?.Trim(),
             Remarks = request.Remarks?.Trim(),
             Status = OffboardingStatus.Pending,
-            InitiatedByUserId = _currentUser.UserId,
+            InitiatedByUserId = initiatedBy,
             CreatedAtUtc = DateTime.UtcNow
         };
 
@@ -230,6 +237,18 @@ public sealed class OffboardingService : IOffboardingService
                     user.IsActive = true;
                     _uow.Users.Update(user);
                 }
+            }
+        }
+
+        if (record.Status is OffboardingStatus.Pending or OffboardingStatus.InProgress)
+        {
+            // Follows a changed final date, or access revoked (or given back) before it.
+            var user = await _uow.Users.FirstOrDefaultAsync(
+                _uow.Users.Query().Where(u => u.EmployeeId == record.EmployeeId || (employee != null && u.Email == employee.Email)), ct);
+            if (user != null)
+            {
+                user.IsActive = !record.AccessRevoked && record.FinalWorkingDate >= await EmployeeAccess.CompanyTodayAsync(_uow, ct);
+                _uow.Users.Update(user);
             }
         }
 

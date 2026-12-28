@@ -90,3 +90,28 @@ Each notebook item was checked again. These four had been marked ready too early
 | C14 | The clearance checklist could not be saved from the screen | Ready for testing |
 
 Still unclear: B10 (was it the holiday links?) and C10 (which button?).
+
+## Employee profile and global setup (28 December 2026)
+
+| Item | What was wrong | Status |
+|---|---|---|
+| Reporting To | Choosing "HR Manager" in onboarding was never saved, and the profile showed "Company Admin" instead | Ready for testing |
+| Reporting To | Editing someone from the Employees list erased their manager | Ready for testing |
+| Bank name | A list of UAE banks, with "Emirates NBD" filled in by default | Ready for testing: now a text box |
+| One-country fields | Emirates ID, WPS, UAE defaults, and Indian-only phone numbers | Ready for testing |
+
+## Demo company screen check (28 December 2026)
+
+| Item | What was wrong | Status |
+|---|---|---|
+| New company | Employees could not request leave or corrections until the backend was restarted | Ready for testing |
+| New company | It started with no leave types | Ready for testing |
+| Dashboard chart | Holidays, approved leave, own days off and days before joining were shown as "Missing" | Ready for testing |
+| Dashboard | People on long leave were not counted in "On Leave Today" | Ready for testing |
+| HR dashboard | The punch box stayed on "Clocked Out" after HR recorded a punch on another page | Ready for testing |
+| Dashboards | The punch box always said "Standard Shift" | Ready for testing |
+| Leave Taken report | Showed 0 days allocated and left when there was no "Annual" leave type | Ready for testing |
+| Login | Text typed very early could be cleared | Ready for testing |
+| Notice period | Login was blocked as soon as offboarding started. It now lasts until the final working day, or until HR ticks "System Access Revoked" | Ready for testing |
+| Offboarding | Starting one failed for a Super Admin working inside a company | Ready for testing |
+| Tasks and Performance | Unfinished employee pages, not in the menu | Open |

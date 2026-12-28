@@ -5,7 +5,7 @@ import { EmployeeDetail } from '../../core/api/api.models';
 import { IconDirective } from '../../core/icons/icon.directive';
 import { ToastService } from '../../core/services/toast.service';
 import { UiService } from '../../core/services/ui.service';
-import { CurrencyService } from '../../core/services/currency.service';
+import { CurrencyService, SUPPORTED_CURRENCIES } from '../../core/services/currency.service';
 import { SelectComponent, SelectOption } from '../../shared/select.component';
 import { KeyGroupSelectComponent } from '../../shared/key-select.component';
 import { SessionService } from '../../core/services/session.service';
@@ -149,6 +149,10 @@ import { ACCEPT_IMG_TYPES, validateImageFile } from '../../core/utils/file-valid
               <label class="form-label">Join Date</label>
               <input class="form-control" type="date" [value]="job().joinDate" disabled />
             </div>
+            <div class="form-group">
+              <label class="form-label">Shift</label>
+              <input class="form-control" [value]="detail()?.shiftName || 'Not Assigned'" disabled style="background: var(--bg); color: var(--muted)" />
+            </div>
           </div>
         </div>
       </div>
@@ -208,17 +212,17 @@ import { ACCEPT_IMG_TYPES, validateImageFile } from '../../core/utils/file-valid
 
           <div class="form-group">
             <label class="form-label">Address Line 1 (House No. / Street Name & City)</label>
-            <input class="form-control" [value]="contact().addressLine1" (input)="patchContact('addressLine1', $any($event.target).value)" placeholder="House / Flat No., Street, City (e.g., Surat, Ahmedabad, Mumbai)" />
+            <input class="form-control" [value]="contact().addressLine1" (input)="patchContact('addressLine1', $any($event.target).value)" placeholder="House / Flat No., Street, City" />
           </div>
 
           <div class="form-group">
-            <label class="form-label">Address Line 2 (PIN / Zip Code)</label>
-            <input class="form-control" [value]="contact().addressLine2" (input)="patchContact('addressLine2', $any($event.target).value)" placeholder="PIN code or Zip code (e.g., 395007)" />
+            <label class="form-label">Address Line 2 (Postal / ZIP Code)</label>
+            <input class="form-control" [value]="contact().addressLine2" (input)="patchContact('addressLine2', $any($event.target).value)" placeholder="Postal or ZIP code" />
           </div>
 
           <div class="form-group">
             <label class="form-label">Address Line 3 (State & Country)</label>
-            <input class="form-control" [value]="contact().addressLine3" (input)="patchContact('addressLine3', $any($event.target).value)" placeholder="State, Country (e.g., Gujarat, India)" />
+            <input class="form-control" [value]="contact().addressLine3" (input)="patchContact('addressLine3', $any($event.target).value)" placeholder="State, Country" />
           </div>
         </div>
       </div>
@@ -237,7 +241,7 @@ import { ACCEPT_IMG_TYPES, validateImageFile } from '../../core/utils/file-valid
           <div class="card-body" style="overflow: visible">
             <div class="form-group">
               <label class="form-label">Bank Name</label>
-              <app-select [options]="bankOptions" [value]="bank().bankName" (valueChange)="patchBank('bankName', $event)" width="100%" />
+              <input class="form-control" maxlength="120" placeholder="Enter bank name" [value]="bank().bankName" (input)="patchBank('bankName', $any($event.target).value)" />
             </div>
             <div class="form-group">
               <label class="form-label">Bank Account Name</label>
@@ -248,7 +252,7 @@ import { ACCEPT_IMG_TYPES, validateImageFile } from '../../core/utils/file-valid
               <input class="form-control" [value]="bank().accountNo" (input)="patchBank('accountNo', $any($event.target).value)" />
             </div>
             <div class="form-group">
-              <label class="form-label">IFSC Code</label>
+              <label class="form-label">IFSC / SWIFT Code</label>
               <input class="form-control" [value]="bank().ifsc" (input)="patchBank('ifsc', $any($event.target).value)" />
             </div>
             <div class="form-group">
@@ -547,21 +551,14 @@ export class EmpProfileComponent implements OnInit {
         this.job.set({
           title: employee.jobTitle,
           dept: employee.department,
-          reportsTo: (!employee.reportingManager || employee.reportingManager === 'Manager') ? 'Company Admin' : employee.reportingManager,
+          reportsTo: employee.reportingManager ?? '',
           joinDate: employee.joinDate,
         });
-
-        if (employee.reportingManager && employee.reportingManager !== 'Manager' && !this.reportingOptions.some((o) => o.v.toLowerCase() === employee.reportingManager?.toLowerCase())) {
-          this.reportingOptions = [
-            ...this.reportingOptions,
-            { v: employee.reportingManager, l: employee.reportingManager },
-          ];
-        }
 
         const rawAddr = employee.address ?? '';
         let line1 = rawAddr;
         let line2 = '';
-        const pinMatch = rawAddr.match(/(?:,\s*|\s*\[|\s*-\s*|\s+)PIN(?::\s*|\s+)(\d+)/i) || rawAddr.match(/\b(\d{6})\b/);
+        const pinMatch = rawAddr.match(/,?\s*PIN:\s*([A-Za-z\d][A-Za-z\d\s-]{1,14})$/i) || rawAddr.match(/(?:,\s*|\s*\[|\s*-\s*|\s+)PIN(?::\s*|\s+)(\d+)/i) || rawAddr.match(/\b(\d{6})\b/);
         if (pinMatch) {
           line2 = pinMatch[1] || '';
           line1 = rawAddr.replace(pinMatch[0], '').replace(/[\[\]]/g, '').trim().replace(/,\s*$/, '');
@@ -589,11 +586,11 @@ export class EmpProfileComponent implements OnInit {
         });
 
         this.bank.set({
-          bankName: employee.bankName || 'Emirates NBD',
+          bankName: employee.bankName ?? '',
           accountName: employee.accountName || employee.fullName || '',
           accountNo: employee.accountNumber ?? '',
           ifsc: employee.ifscCode ?? '',
-          currency: employee.currency || 'AED',
+          currency: employee.currency || this.currencyService.currencyCode(),
           paymentMode: employee.paymentMode || 'Bank Transfer',
         });
       },
@@ -695,8 +692,8 @@ export class EmpProfileComponent implements OnInit {
         transportAllowance: detail.transportAllowance,
         mobileAllowance: detail.mobileAllowance,
         otherAllowances: detail.otherAllowances,
-        currency: bank.currency || detail.currency || 'AED',
-        bankName: bank.bankName || detail.bankName || 'Emirates NBD',
+        currency: bank.currency || detail.currency,
+        bankName: bank.bankName.trim(),
         accountName: bank.accountName || detail.accountName || `${firstName} ${lastName}`.trim() || detail.fullName,
         accountNumber: bank.accountNo || detail.accountNumber,
         ifscCode: bank.ifsc.trim(),
@@ -793,7 +790,7 @@ export class EmpProfileComponent implements OnInit {
   });
 
   protected readonly bank = signal({
-    bankName: 'Emirates NBD',
+    bankName: '',
     accountName: '',
     accountNo: '',
     ifsc: '',
@@ -836,25 +833,9 @@ export class EmpProfileComponent implements OnInit {
   });
 
   protected deptOptions: SelectOption[] = ['General', 'Engineering', 'Finance', 'HR', 'Sales', 'Marketing', 'Design'].map((d) => ({ v: d, l: d }));
-  protected reportingOptions: SelectOption[] = [
-    { v: 'Company Admin', l: 'Company Admin' },
-    { v: 'HR Manager', l: 'HR Manager' },
-    { v: 'Sarah Mitchell', l: 'Sarah Mitchell (HR Manager)' },
-    { v: 'Priya Sharma', l: 'Priya Sharma (HR Executive)' },
-    { v: 'David Vance', l: 'David Vance (Company Admin)' },
-  ];
-  protected readonly countryOptions: SelectOption[] = ['UAE', 'Saudi Arabia', 'Qatar', 'United Kingdom', 'United States', 'India'].map((c) => ({ v: c, l: c }));
-  protected readonly bankOptions: SelectOption[] = [
-    { v: 'Emirates NBD', l: 'Emirates NBD' },
-    { v: 'First Abu Dhabi Bank', l: 'First Abu Dhabi Bank' },
-    { v: 'ADCB', l: 'ADCB' },
-    { v: 'HSBC', l: 'HSBC' },
-    { v: 'Other', l: 'Other' },
-  ];
-  protected readonly currencyOptions: SelectOption[] = ['INR', 'USD', 'AED', 'SAR', 'EUR', 'GBP'].map((c) => ({ v: c, l: c }));
+  protected readonly currencyOptions: SelectOption[] = SUPPORTED_CURRENCIES.map((c) => ({ v: c.code, l: `${c.code} - ${c.name}` }));
   protected readonly paymentOptions: SelectOption[] = [
     { v: 'Bank Transfer', l: 'Bank Transfer' },
-    { v: 'WPS', l: 'WPS' },
     { v: 'Cheque', l: 'Cheque' },
     { v: 'Cash', l: 'Cash' },
   ];

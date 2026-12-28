@@ -65,6 +65,9 @@ public class Employee : BaseEntity
 
     public Employee? ReportingManager { get; set; }
 
+    /// <summary>"HrManager" or "CompanyAdmin" when the employee reports to a role instead of a named person.</summary>
+    public string? ReportsToRole { get; set; }
+
     public string JobTitle { get; set; } = string.Empty;
 
     public string Grade { get; set; } = string.Empty;

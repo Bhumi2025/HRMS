@@ -355,7 +355,7 @@ export class EmpDocumentsComponent implements OnInit {
     'Passport',
     'Visa',
     'Work Permit',
-    'Emirates ID',
+    'National ID',
     'Medical Insurance',
     'Driving License',
     'Degree Certificate',

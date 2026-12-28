@@ -334,15 +334,7 @@ public sealed class PermissionAuthorizationFilter : IAsyncActionFilter
         }
 
         var employee = await uow.Employees.GetByIdAsync(employeeId.Value);
-        if (employee is { Status: EmploymentStatus.Offboarding or EmploymentStatus.Terminated or EmploymentStatus.Resigned })
-        {
-            return Deactivated();
-        }
-
-        var accessRevoked = await uow.OffboardingRecords.AnyAsync(
-            uow.OffboardingRecords.Query().Where(o =>
-                o.EmployeeId == employeeId.Value && (o.Status == Domain.Entities.OffboardingStatus.Completed || o.AccessRevoked)));
-        return accessRevoked ? Deactivated() : null;
+        return await EmployeeAccess.IsBlockedAsync(uow, employee) ? Deactivated() : null;
     }
 
     private static ObjectResult Deactivated() => new(new

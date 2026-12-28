@@ -832,7 +832,7 @@ export interface ComprehensivePayrollRow {
                     <span style="color: var(--muted);">Bank A/c No.</span>
                     <span style="font-weight: 600; color: var(--text);">: {{ selectedRow()?.accountNumber || '—' }}</span>
 
-                    <span style="color: var(--muted);">IFSC Code</span>
+                    <span style="color: var(--muted);">IFSC / SWIFT</span>
                     <span style="font-weight: 600; color: var(--text);">: {{ selectedRow()?.ifscCode || '—' }}</span>
 
                     <span style="color: var(--muted);">Branch Name</span>
@@ -1121,7 +1121,7 @@ export class PayrollComponent implements OnInit, AfterViewInit {
 
   protected runForm = {
     month: previousMonthIso(),
-    method: 'wps',
+    method: 'bank',
   };
 
   protected readonly company = signal<CompanySettings | null>(null);
@@ -1212,8 +1212,7 @@ export class PayrollComponent implements OnInit, AfterViewInit {
   ]);
 
   protected readonly paymentMethodOptions: SelectOption[] = [
-    { v: 'wps', l: 'Bank Direct Deposit (WPS)' },
-    { v: 'bank', l: 'Direct Bank Transfer (NEFT/RTGS)' },
+    { v: 'bank', l: 'Bank Transfer' },
     { v: 'cheque', l: 'Corporate Cheque' },
     { v: 'cash', l: 'Petty Cash Disbursement' },
   ];
@@ -1807,7 +1806,7 @@ export class PayrollComponent implements OnInit, AfterViewInit {
 
     doc.text('Bank Name:', 110, 48);
     doc.text('Bank A/c No:', 110, 54);
-    doc.text('IFSC Code:', 110, 60);
+    doc.text('IFSC / SWIFT:', 110, 60);
     doc.text('Work Location:', 110, 66);
 
     doc.setTextColor(17, 24, 39);
@@ -1944,12 +1943,11 @@ export class PayrollComponent implements OnInit, AfterViewInit {
     const month = parseInt(monthStr, 10) || (new Date().getMonth() + 1);
 
     const modeMap: Record<string, string> = {
-      wps: 'Wps',
       bank: 'BankTransfer',
       cheque: 'Cheque',
       cash: 'Cash',
     };
-    const paymentMethod = modeMap[this.runForm.method.toLowerCase()] || 'Wps';
+    const paymentMethod = modeMap[this.runForm.method.toLowerCase()] || 'BankTransfer';
 
     const overrides = this.previewRows().map((row) => ({
       employeeId: row.employeeId,

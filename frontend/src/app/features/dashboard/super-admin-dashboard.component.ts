@@ -5,7 +5,7 @@ import { FormsModule } from '@angular/forms';
 import { of, catchError } from 'rxjs';
 import { ApiService } from '../../core/api/api.service';
 import { SessionService } from '../../core/services/session.service';
-import { CompanyListItem, CompanyDetail, CreateCompanyRequest, STANDARD_TIMEZONES } from '../../core/api/api.models';
+import { CompanyListItem, CompanyDetail, CreateCompanyRequest, STANDARD_TIMEZONES, defaultTimeZone } from '../../core/api/api.models';
 import { IconDirective } from '../../core/icons/icon.directive';
 import { ToastService } from '../../core/services/toast.service';
 import { ConfirmDialogService } from '../../core/services/confirm-dialog.service';
@@ -1688,7 +1688,7 @@ export class SuperAdminDashboardComponent implements OnInit, OnDestroy, AfterVie
     adminEmail: '',
     contactName: '',
     contactEmail: '',
-    timeZone: 'Asia/Dubai',
+    timeZone: defaultTimeZone(),
   };
 
   protected readonly companies = signal<CompanyListItem[]>([]);
@@ -1997,7 +1997,7 @@ export class SuperAdminDashboardComponent implements OnInit, OnDestroy, AfterVie
       adminEmail: '',
       contactName: '',
       contactEmail: '',
-      timeZone: 'Asia/Dubai',
+      timeZone: defaultTimeZone(),
     };
     this.showCreateOrgModal.set(true);
   }

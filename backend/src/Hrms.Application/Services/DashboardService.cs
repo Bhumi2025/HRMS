@@ -92,15 +92,7 @@ public sealed class DashboardService : IDashboardService
         var employee = await _uow.Employees.GetWithDepartmentAsync(employeeId, ct)
                        ?? throw NotFoundException.For("Employee", employeeId);
 
-        if (employee.Status is EmploymentStatus.Offboarding or EmploymentStatus.Terminated or EmploymentStatus.Resigned)
-        {
-            throw new ForbiddenException("Your account has been deactivated. Please contact HR.");
-        }
-
-        var isOffboarded = await _uow.OffboardingRecords.AnyAsync(
-            _uow.OffboardingRecords.Query().Where(o => o.EmployeeId == employeeId && (o.Status == OffboardingStatus.Completed || o.AccessRevoked)),
-            ct);
-        if (isOffboarded)
+        if (await EmployeeAccess.IsBlockedAsync(_uow, employee, ct))
         {
             throw new ForbiddenException("Your account has been deactivated. Please contact HR.");
         }
@@ -414,15 +406,31 @@ public sealed class DashboardService : IDashboardService
                 .OrderBy(p => p.PunchTime),
             ct);
 
-        var trendShift = employeeId is { } trendEmployeeId
-            ? await _uow.Employees.FirstOrDefaultAsync(
-                _uow.Employees.Query().Where(e => e.Id == trendEmployeeId).Select(e => e.Shift), ct)
+        var trendEmployee = employeeId is { } trendEmployeeId
+            ? await _uow.Employees.GetWithDetailsAsync(trendEmployeeId, ct)
             : null;
+        var trendShift = trendEmployee?.Shift;
+
+        // Days nobody expected this person at work must not be drawn as missing.
+        var trendHolidays = (await _uow.Holidays.ToListAsync(
+                _uow.Holidays.Query().Where(h => h.Date <= monthEnd && (h.EndDate ?? h.Date) >= monthStart), ct))
+            .Where(h => OrganizationService.HolidayAppliesToEmployee(h, trendEmployee));
+        var holidayDates = OrganizationService.ExpandHolidayDates(trendHolidays, monthStart, monthEnd);
+        var trendLeaves = trendEmployee is null
+            ? []
+            : await _uow.LeaveRequests.ToListAsync(
+                _uow.LeaveRequests.Query().Where(l => l.EmployeeId == trendEmployee.Id && l.Status == LeaveStatus.Approved
+                    && l.FromDate <= monthEnd && l.ToDate >= monthStart), ct);
+        var trendWorkingDays = (await _uow.CompanySettings.FirstOrDefaultAsync(
+            _uow.CompanySettings.Query().OrderBy(c => c.CreatedAtUtc), ct))?.WorkingDaysPerWeek ?? 5.0m;
 
         for (var day = 1; day <= maxDay; day++)
         {
             var date = new DateOnly(targetYear, targetMonth, day);
-            var isWeekend = date.DayOfWeek == DayOfWeek.Saturday || date.DayOfWeek == DayOfWeek.Sunday;
+            var isDayOff = AttendanceService.IsEmployeeWeekOff(trendEmployee, date, trendWorkingDays)
+                || holidayDates.Contains(date)
+                || (trendEmployee is not null && date < trendEmployee.JoinDate)
+                || trendLeaves.Any(l => l.FromDate <= date && l.ToDate >= date);
 
             byDate.TryGetValue(date, out var rec);
 
@@ -555,7 +563,7 @@ public sealed class DashboardService : IDashboardService
                     missing = 0m;
                 }
             }
-            else if (date < today && !isWeekend)
+            else if (date < today)
             {
                 if (rec != null)
                 {
@@ -596,7 +604,7 @@ public sealed class DashboardService : IDashboardService
                         missing = 0m;
                     }
                 }
-                else
+                else if (!isDayOff)
                 {
                     curAbsent = 1;
                     missing = 1.0m;
@@ -841,7 +849,11 @@ public sealed class DashboardService : IDashboardService
         var onLeaveList = new List<AttendancePersonDto>();
         var lateList = new List<AttendancePersonDto>();
 
-        foreach (var emp in employees.Where(e => e.Status == EmploymentStatus.Active))
+        var servingNotice = await EmployeeAccess.ServingNoticeIdsAsync(_uow, today, ct);
+        bool IsTracked(Employee e) => e.Status is EmploymentStatus.Active or EmploymentStatus.OnLeave
+            || (e.Status == EmploymentStatus.Offboarding && servingNotice.Contains(e.Id));
+
+        foreach (var emp in employees.Where(IsTracked))
         {
             var name = $"{emp.FirstName} {emp.LastName}".Trim();
             var dept = emp.Department?.Name ?? "General";
@@ -892,6 +904,10 @@ public sealed class DashboardService : IDashboardService
             {
                 onLeaveList.Add(new AttendancePersonDto(emp.Id, name, emp.EmployeeCode, dept, desig, null, leave.Reason));
             }
+            else if (emp.Status == EmploymentStatus.OnLeave)
+            {
+                onLeaveList.Add(new AttendancePersonDto(emp.Id, name, emp.EmployeeCode, dept, desig, null, "On long leave"));
+            }
             else if (emp.JoinDate <= today
                      && !todayHolidays.Any(h => OrganizationService.HolidayAppliesToEmployee(h, emp))
                      && !AttendanceService.IsEmployeeWeekOff(emp, today, workingDaysPerWeek))
@@ -901,7 +917,7 @@ public sealed class DashboardService : IDashboardService
         }
 
         var todayOverview = new TodayAttendanceOverviewDto(
-            employees.Count(e => (e.Status == EmploymentStatus.Active || e.Status == EmploymentStatus.OnLeave) && e.JoinDate <= today),
+            employees.Count(e => IsTracked(e) && e.JoinDate <= today),
             presentList.Count,
             absentList.Count,
             onLeaveList.Count,

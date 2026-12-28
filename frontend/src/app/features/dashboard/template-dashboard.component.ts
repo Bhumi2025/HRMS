@@ -393,11 +393,17 @@ export class TemplateDashboardComponent implements OnInit, OnDestroy {
       }, 1000);
 
       this.refreshInterval = setInterval(() => {
-        this.zone.run(() => this.loadData());
+        this.zone.run(() => this.refresh());
       }, 15000);
     });
 
+    this.refresh();
+  }
+
+  /** HR can record punches on another page, so the punch box is reloaded together with the rest. */
+  private refresh(): void {
     this.loadData();
+    if (!this.isCompanyAdmin()) this.punchService.loadTodayPunches();
   }
 
   ngOnDestroy(): void {

@@ -307,6 +307,7 @@ public sealed class EmployeeService : IEmployeeService
             BranchId = request.BranchId,
             ShiftId = normalizedShiftId,
             ReportingManagerId = request.ReportingManagerId,
+            ReportsToRole = NormalizeReportsToRole(request.ReportingManagerId, request.ReportsToRole),
             PayrollGroupId = request.PayrollGroupId,
             JobTitle = request.JobTitle.Trim(),
             Grade = string.IsNullOrWhiteSpace(request.Grade) ? string.Empty : request.Grade.Trim(),
@@ -446,6 +447,7 @@ public sealed class EmployeeService : IEmployeeService
                     DesignationId = employee.DesignationId,
                     BranchId = employee.BranchId,
                     ReportingManagerId = employee.ReportingManagerId,
+                    ReportsToRole = employee.ReportsToRole,
                     JobTitle = employee.JobTitle,
                     Grade = employee.Grade,
                     EmploymentType = employee.EmploymentType,
@@ -489,9 +491,26 @@ public sealed class EmployeeService : IEmployeeService
             employee.DesignationId = normalizedDesignationId;
             employee.BranchId = request.BranchId;
             employee.ReportingManagerId = request.ReportingManagerId;
+            employee.ReportsToRole = NormalizeReportsToRole(request.ReportingManagerId, request.ReportsToRole);
             employee.PayrollGroupId = (request.PayrollGroupId is null || request.PayrollGroupId == Guid.Empty)
                 ? null
                 : request.PayrollGroupId.Value;
+            if (request.ShiftId.HasValue)
+            {
+                if (request.ShiftId.Value == Guid.Empty)
+                {
+                    employee.ShiftId = null;
+                }
+                else
+                {
+                    var shiftExists = await _uow.Shifts.GetByIdAsync(request.ShiftId.Value, ct);
+                    if (shiftExists is null)
+                    {
+                        throw new ValidationException("Selected shift does not exist.");
+                    }
+                    employee.ShiftId = request.ShiftId.Value;
+                }
+            }
             employee.JobTitle = request.JobTitle.Trim();
             employee.Grade = string.IsNullOrWhiteSpace(request.Grade) ? string.Empty : request.Grade.Trim();
 
@@ -516,7 +535,7 @@ public sealed class EmployeeService : IEmployeeService
             employee.MobileAllowance = request.MobileAllowance;
             employee.OtherAllowances = request.OtherAllowances;
             employee.Currency = request.Currency;
-            employee.BankName = !string.IsNullOrWhiteSpace(request.BankName) ? request.BankName.Trim() : (employee.BankName ?? "Emirates NBD");
+            employee.BankName = request.BankName is null ? employee.BankName : (string.IsNullOrWhiteSpace(request.BankName) ? null : request.BankName.Trim());
             employee.AccountName = !string.IsNullOrWhiteSpace(request.AccountName) ? request.AccountName.Trim() : (employee.AccountName ?? $"{employee.FirstName} {employee.LastName}".Trim());
             employee.AccountNumber = !string.IsNullOrWhiteSpace(request.AccountNumber) ? request.AccountNumber.Trim() : employee.AccountNumber;
             employee.Iban = null;
@@ -577,7 +596,7 @@ public sealed class EmployeeService : IEmployeeService
                     _uow.EmployeeBanks.Query().Where(b => b.EmployeeId == employee.Id), ct);
             }
 
-            var resolvedBankName = !string.IsNullOrWhiteSpace(employee.BankName) ? employee.BankName : "Emirates NBD";
+            var resolvedBankName = !string.IsNullOrWhiteSpace(employee.BankName) ? employee.BankName : "Not Set";
             var resolvedAccountHolder = !string.IsNullOrWhiteSpace(employee.AccountName) ? employee.AccountName : $"{employee.FirstName} {employee.LastName}".Trim();
             var resolvedAccountNo = !string.IsNullOrWhiteSpace(employee.AccountNumber) ? employee.AccountNumber : "Not Set";
             var resolvedIfsc = employee.IfscCode;
@@ -801,7 +820,7 @@ public sealed class EmployeeService : IEmployeeService
         e.Designation?.Name,
         e.BranchId,
         e.Branch?.Name,
-        e.ReportingManager is null ? null : $"{e.ReportingManager.FirstName} {e.ReportingManager.LastName}".Trim(),
+        e.ReportingManager is null ? ReportsToRoleLabel(e.ReportsToRole) : $"{e.ReportingManager.FirstName} {e.ReportingManager.LastName}".Trim(),
         e.JobTitle,
         e.Grade,
         e.EmploymentType.ToString(),
@@ -838,7 +857,31 @@ public sealed class EmployeeService : IEmployeeService
         ProbationDays: e.ProbationDays,
         ProbationEndDate: e.ProbationEndDate,
         MobilePunchAllowed: e.MobilePunchAllowed,
-        MobilePunchAuditLog: e.MobilePunchAuditLog);
+        MobilePunchAuditLog: e.MobilePunchAuditLog,
+        ReportingManagerId: e.ReportingManagerId,
+        ReportsToRole: e.ReportsToRole,
+        ShiftId: e.ShiftId,
+        ShiftName: e.Shift?.Name);
+
+    private const string ReportsToHr = "HrManager";
+    private const string ReportsToCompanyAdmin = "CompanyAdmin";
+
+    /// <summary>A named manager always wins; otherwise only the two known roles are kept.</summary>
+    private static string? NormalizeReportsToRole(Guid? managerId, string? role)
+    {
+        if (managerId.HasValue) return null;
+        var value = role?.Trim();
+        if (string.Equals(value, ReportsToHr, StringComparison.OrdinalIgnoreCase)) return ReportsToHr;
+        if (string.Equals(value, ReportsToCompanyAdmin, StringComparison.OrdinalIgnoreCase)) return ReportsToCompanyAdmin;
+        return null;
+    }
+
+    private static string? ReportsToRoleLabel(string? role) => role switch
+    {
+        ReportsToHr => "HR Manager",
+        ReportsToCompanyAdmin => "Company Admin",
+        _ => null,
+    };
 
     public async Task<EmployeeDetailDto> SetMobilePunchAccessAsync(Guid id, bool allowed, string? reason, CancellationToken ct = default)
     {
@@ -1150,7 +1193,7 @@ public sealed class EmployeeService : IEmployeeService
         {
             linkedUser.IsActive = true;
         }
-        else if (employee.Status is EmploymentStatus.Offboarding or EmploymentStatus.Terminated or EmploymentStatus.Resigned)
+        else if (employee.Status is EmploymentStatus.Terminated or EmploymentStatus.Resigned)
         {
             linkedUser.IsActive = false;
         }

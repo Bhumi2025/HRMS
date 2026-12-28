@@ -120,6 +120,7 @@ public sealed class DatabaseMigrationCopyTests
                         ("Employees", "ProbationNotifiedAtUtc"),
                         ("Employees", "MobilePunchAllowed"),
                         ("Employees", "MobilePunchAuditLog"),
+                        ("Employees", "ReportsToRole"),
                         ("PayrollGroups", "DeductionType"),
                         ("PayrollGroups", "DeductionAmount"),
                         ("PayrollGroups", "PercentageBase"),

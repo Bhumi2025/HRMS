@@ -364,15 +364,7 @@ public sealed class NavigationService : INavigationService
         if (empId.HasValue)
         {
             var emp = await _uow.Employees.GetByIdAsync(empId.Value, ct);
-            if (emp != null && (emp.Status is EmploymentStatus.Offboarding or EmploymentStatus.Terminated or EmploymentStatus.Resigned))
-            {
-                return Array.Empty<NavigationItemDto>();
-            }
-
-            var isOffboarded = await _uow.OffboardingRecords.AnyAsync(
-                _uow.OffboardingRecords.Query().Where(o => o.EmployeeId == empId.Value && (o.Status == OffboardingStatus.Completed || o.AccessRevoked)),
-                ct);
-            if (isOffboarded)
+            if (await EmployeeAccess.IsBlockedAsync(_uow, emp, ct))
             {
                 return Array.Empty<NavigationItemDto>();
             }

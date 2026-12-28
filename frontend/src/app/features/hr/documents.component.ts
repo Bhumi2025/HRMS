@@ -385,7 +385,7 @@ export class DocumentsComponent implements OnInit {
     { v: 'Passport', l: 'Passport' },
     { v: 'Visa', l: 'Visa' },
     { v: 'Work Permit', l: 'Work Permit' },
-    { v: 'Emirates ID', l: 'Emirates ID' },
+    { v: 'National ID', l: 'National ID' },
     { v: 'Insurance', l: 'Insurance' },
   ];
 

@@ -11,6 +11,7 @@ import {
   SaveCompanySettingsRequest,
   UpdateCompanyRequest,
   STANDARD_TIMEZONES,
+  defaultTimeZone,
 } from '../../core/api/api.models';
 import { IconDirective } from '../../core/icons/icon.directive';
 import { ConfirmDialogService } from '../../core/services/confirm-dialog.service';
@@ -244,14 +245,14 @@ function emptyTenantForm(): CreateCompanyRequest {
                 <div class="card-body" style="padding: 20px;">
                   <div class="row" style="display: flex; flex-wrap: wrap; gap: 16px;">
                     <div style="flex: 1; min-width: 260px; background: var(--bg); padding: 16px; border-radius: 8px; border: 1px solid var(--border);">
-                      <label class="form-label" style="font-weight: 600; font-size: 12px; color: var(--muted);">Tax Label (e.g. TRN / VAT / GSTIN / Tax ID)</label>
-                      <input class="form-control" type="text" [(ngModel)]="profileForm.taxNumberLabel" name="taxNumberLabel" [disabled]="!canEditCompany()" placeholder="e.g. TRN / VAT No." style="margin-bottom: 8px;" />
+                      <label class="form-label" style="font-weight: 600; font-size: 12px; color: var(--muted);">Tax Label (e.g. VAT / GSTIN / Tax ID)</label>
+                      <input class="form-control" type="text" [(ngModel)]="profileForm.taxNumberLabel" name="taxNumberLabel" [disabled]="!canEditCompany()" placeholder="e.g. VAT No. / Tax ID" style="margin-bottom: 8px;" />
                       <label class="form-label" style="font-weight: 600; font-size: 13px;">{{ profileForm.taxNumberLabel || 'Tax Number' }}</label>
                       <input class="form-control" type="text" [(ngModel)]="profileForm.trn" name="trn" [disabled]="!canEditCompany()" placeholder="Enter registered tax number" />
                     </div>
                     <div style="flex: 1; min-width: 260px; background: var(--bg); padding: 16px; border-radius: 8px; border: 1px solid var(--border);">
-                      <label class="form-label" style="font-weight: 600; font-size: 12px; color: var(--muted);">Registration Label (e.g. Trade License / CIN / Reg No.)</label>
-                      <input class="form-control" type="text" [(ngModel)]="profileForm.registrationNumberLabel" name="registrationNumberLabel" [disabled]="!canEditCompany()" placeholder="e.g. Trade License No." style="margin-bottom: 8px;" />
+                      <label class="form-label" style="font-weight: 600; font-size: 12px; color: var(--muted);">Registration Label (e.g. Company Reg No.)</label>
+                      <input class="form-control" type="text" [(ngModel)]="profileForm.registrationNumberLabel" name="registrationNumberLabel" [disabled]="!canEditCompany()" placeholder="e.g. Company Reg No." style="margin-bottom: 8px;" />
                       <label class="form-label" style="font-weight: 600; font-size: 13px;">{{ profileForm.registrationNumberLabel || 'Registration Number' }}</label>
                       <input class="form-control" type="text" [(ngModel)]="profileForm.tradeLicense" name="tradeLicense" [disabled]="!canEditCompany()" placeholder="Enter license / registration number" />
                     </div>
@@ -270,7 +271,7 @@ function emptyTenantForm(): CreateCompanyRequest {
                   <div class="row" style="display: flex; flex-wrap: wrap; gap: 16px; margin-bottom: 16px;">
                     <div style="flex: 1; min-width: 220px;">
                       <label class="form-label" style="font-weight: 600; font-size: 13px;">Phone Number</label>
-                      <input class="form-control" type="text" [(ngModel)]="profileForm.phone" name="phone" [disabled]="!canEditCompany()" placeholder="+91 98765 43210" />
+                      <input class="form-control" type="text" [(ngModel)]="profileForm.phone" name="phone" [disabled]="!canEditCompany()" placeholder="+44 7700 900123" />
                     </div>
                     <div style="flex: 1; min-width: 220px;">
                       <label class="form-label" style="font-weight: 600; font-size: 13px;">Website</label>
@@ -1459,7 +1460,7 @@ function emptyTenantForm(): CreateCompanyRequest {
               </div>
               <div class="form-group">
                 <label class="form-label">Contact Number</label>
-                <input class="form-control" [(ngModel)]="companyForm.contactNumber" placeholder="+91 98765 43210" />
+                <input class="form-control" [(ngModel)]="companyForm.contactNumber" placeholder="+44 7700 900123" />
               </div>
             </div>
             <div class="form-group" style="margin-bottom: 12px;">
@@ -1959,7 +1960,7 @@ export class CompanyComponent implements OnInit, OnDestroy, CanComponentDeactiva
   protected profileForm: SaveCompanySettingsRequest = {
     companyName: '',
     hrEmail: '',
-    timeZone: 'Asia/Dubai',
+    timeZone: defaultTimeZone(),
     tradeLicense: '',
     trn: '',
     industry: '',
@@ -1971,8 +1972,8 @@ export class CompanyComponent implements OnInit, OnDestroy, CanComponentDeactiva
     phone: '',
     payrollCurrency: 'INR',
     logoUrl: null,
-    taxNumberLabel: 'Tax Number (TRN/VAT)',
-    registrationNumberLabel: 'Trade License / CIN',
+    taxNumberLabel: 'Tax Number',
+    registrationNumberLabel: 'Registration Number',
     workingDaysPerWeek: 5.0,
     officeLatitude: null,
     officeLongitude: null,
@@ -2026,15 +2027,7 @@ export class CompanyComponent implements OnInit, OnDestroy, CanComponentDeactiva
     v: tz.value,
     l: tz.label,
   }));
-  protected readonly profileTimeZoneOptions: SelectOption[] = [
-    { v: 'Asia/Dubai', l: 'Asia/Dubai (GST +04:00)' },
-    { v: 'Asia/Riyadh', l: 'Asia/Riyadh (AST +03:00)' },
-    { v: 'Asia/Kolkata', l: 'Asia/Kolkata (IST +05:30)' },
-    { v: 'UTC', l: 'UTC (+00:00)' },
-    { v: 'Europe/London', l: 'Europe/London (GMT/BST)' },
-    { v: 'America/New_York', l: 'America/New_York (EST/EDT)' },
-    { v: 'Asia/Singapore', l: 'Asia/Singapore (SGT +08:00)' },
-  ];
+  protected readonly profileTimeZoneOptions: SelectOption[] = STANDARD_TIMEZONES.map((t) => ({ v: t.value, l: t.label }));
   protected readonly profileCurrencyOptions: SelectOption[] = [
     { v: 'INR', l: 'INR (₹) — Indian Rupee (Default)' },
     { v: 'USD', l: 'USD ($) — US Dollar' },
@@ -2052,12 +2045,7 @@ export class CompanyComponent implements OnInit, OnDestroy, CanComponentDeactiva
     { v: 6, l: '6 Days (Mon–Sat, Sun Week Off)' },
     { v: 7, l: '7 Days (No Weekly Off)' },
   ];
-  protected readonly companyTimeZoneOptions: SelectOption[] = [
-    { v: 'Asia/Dubai', l: 'Asia/Dubai (GST +04:00)' },
-    { v: 'Asia/Riyadh', l: 'Asia/Riyadh (AST +03:00)' },
-    { v: 'Europe/London', l: 'Europe/London (GMT +00:00)' },
-    { v: 'America/New_York', l: 'America/New_York (EST -05:00)' },
-  ];
+  protected readonly companyTimeZoneOptions: SelectOption[] = STANDARD_TIMEZONES.map((t) => ({ v: t.value, l: t.label }));
   protected readonly desigDeptOptions = computed<SelectOption[]>(() => [
     { v: '', l: 'All / No Specific Department' },
     ...this.departments().map((d) => ({ v: d.name, l: d.name })),
@@ -2393,8 +2381,8 @@ export class CompanyComponent implements OnInit, OnDestroy, CanComponentDeactiva
             phone: data.phone || '',
             payrollCurrency: data.payrollCurrency || 'INR',
             logoUrl: data.logoUrl || null,
-            taxNumberLabel: data.taxNumberLabel || 'Tax Number (TRN/VAT)',
-            registrationNumberLabel: data.registrationNumberLabel || 'Trade License / CIN',
+            taxNumberLabel: data.taxNumberLabel || 'Tax Number',
+            registrationNumberLabel: data.registrationNumberLabel || 'Registration Number',
             workingDaysPerWeek: data.workingDaysPerWeek ?? 5.0,
             officeLatitude: data.officeLatitude ?? null,
             officeLongitude: data.officeLongitude ?? null,
@@ -3188,7 +3176,7 @@ export class CompanyComponent implements OnInit, OnDestroy, CanComponentDeactiva
             contactNumber: '',
             addressLine1: '',
             addressLine2: '',
-            timeZone: 'Asia/Dubai',
+            timeZone: defaultTimeZone(),
             registrationNumber: '',
           };
           this.modalSnapshots['company'] = JSON.stringify(this.companyForm);
@@ -3276,7 +3264,7 @@ export class CompanyComponent implements OnInit, OnDestroy, CanComponentDeactiva
       contactNumber: c.contactNumber || '',
       addressLine1: c.addressLine1 || '',
       addressLine2: c.addressLine2 || '',
-      timeZone: c.timeZone || 'Asia/Dubai',
+      timeZone: c.timeZone || defaultTimeZone(),
       registrationNumber: c.registrationNumber || '',
     };
     this.modalSnapshots['company'] = JSON.stringify(this.companyForm);
@@ -3300,7 +3288,7 @@ export class CompanyComponent implements OnInit, OnDestroy, CanComponentDeactiva
       country: '',
       phone: this.companyForm.contactNumber?.trim() || '',
       hrEmail: this.companyForm.contactEmail?.trim() || '',
-      timeZone: this.companyForm.timeZone || 'Asia/Dubai',
+      timeZone: this.companyForm.timeZone || defaultTimeZone(),
       payrollCurrency: this.profileForm.payrollCurrency || this.currencyService.currencyCode() || 'INR',
     };
     this.api.updateCompany(body).subscribe({
@@ -3571,7 +3559,7 @@ export class CompanyComponent implements OnInit, OnDestroy, CanComponentDeactiva
                 contactEmail: comp.hrEmail || '',
                 contactNumber: comp.phone || '',
                 addressLine1: comp.address ? `${comp.address}, ${comp.city}` : '',
-                timeZone: 'Asia/Dubai',
+                timeZone: defaultTimeZone(),
                 registrationNumber: comp.trn || comp.tradeLicense || '',
               },
             ]);

@@ -38,6 +38,7 @@ public sealed class EmployeeConfiguration : IEntityTypeConfiguration<Employee>
         builder.Property(e => e.PassportNumber).HasMaxLength(40);
         builder.Property(e => e.VisaNumber).HasMaxLength(40);
         builder.Property(e => e.EmiratesId).HasMaxLength(40);
+        builder.Property(e => e.ReportsToRole).HasMaxLength(30);
 
         builder.Property(e => e.Gender).HasConversion<string>().HasMaxLength(20).IsRequired();
         builder.Property(e => e.MaritalStatus).HasConversion<string>().HasMaxLength(20).IsRequired();

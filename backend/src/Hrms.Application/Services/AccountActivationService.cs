@@ -81,7 +81,7 @@ public sealed class AccountActivationService : IAccountActivationService
 
     private static bool CanSignIn(TenantUserRecord user) =>
         user.IsActive && !user.IsOffboarded &&
-        user.EmployeeStatus is not (EmploymentStatus.Offboarding or EmploymentStatus.Terminated or EmploymentStatus.Resigned);
+        user.EmployeeStatus is not (EmploymentStatus.Terminated or EmploymentStatus.Resigned);
 
     /// <summary>False once the password was changed after the link was sent (so a link works only once).</summary>
     private static bool LinkStillValid(SetPasswordTokenPayload payload, TenantUserRecord? user) =>
@@ -257,7 +257,7 @@ public sealed class AccountActivationService : IAccountActivationService
         var user = await _tenantDb.FindUserByEmailAsync(dbName, email, ct)
                    ?? throw new NotFoundException("The employee account was not found.");
 
-        if (!user.IsActive || user.IsOffboarded || user.EmployeeStatus is EmploymentStatus.Offboarding or EmploymentStatus.Terminated or EmploymentStatus.Resigned)
+        if (!CanSignIn(user))
         {
             throw new ForbiddenException("Your account has been deactivated. Please contact HR.");
         }

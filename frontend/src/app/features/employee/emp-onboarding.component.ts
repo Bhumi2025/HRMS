@@ -76,7 +76,7 @@ import { KeyGroupSelectComponent } from '../../shared/key-select.component';
                 </div>
                 <div>
                   <label class="form-label">Phone Number<span class="req">*</span></label>
-                  <input class="form-control" type="tel" placeholder="+91 98765 43210" [class.invalid]="isInvalid('phone')" [value]="personal().phone" (input)="patchP('phone', $any($event.target).value)" />
+                  <input class="form-control" type="tel" placeholder="+44 7700 900123" [class.invalid]="isInvalid('phone')" [value]="personal().phone" (input)="patchP('phone', $any($event.target).value)" />
                 </div>
                 <div>
                   <label class="form-label">Date of Birth</label>
@@ -118,7 +118,7 @@ import { KeyGroupSelectComponent } from '../../shared/key-select.component';
               <div class="ob-grid ob-grid-2">
                 <div>
                   <label class="form-label">Bank Name<span class="req">*</span></label>
-                  <input class="form-control" placeholder="Emirates NBD" [class.invalid]="isInvalid('bankName')" [value]="bank().bankName" (input)="patchB('bankName', $any($event.target).value)" />
+                  <input class="form-control" placeholder="Enter bank name" [class.invalid]="isInvalid('bankName')" [value]="bank().bankName" (input)="patchB('bankName', $any($event.target).value)" />
                 </div>
                 <div>
                   <label class="form-label">Account Holder Name<span class="req">*</span></label>
@@ -129,7 +129,7 @@ import { KeyGroupSelectComponent } from '../../shared/key-select.component';
                   <input class="form-control" placeholder="1234567890" [class.invalid]="isInvalid('accountNumber')" [value]="bank().accountNumber" (input)="patchB('accountNumber', $any($event.target).value)" />
                 </div>
                 <div>
-                  <label class="form-label">IFSC Code</label>
+                  <label class="form-label">IFSC / SWIFT Code</label>
                   <input class="form-control" placeholder="e.g. HDFC0001234" [value]="bank().ifscCode" (input)="patchB('ifscCode', $any($event.target).value)" />
                 </div>
                 <div>

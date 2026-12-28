@@ -1,14 +1,14 @@
 # HRMS Backend (.NET 10)
 
 ASP.NET Core 10 Web API for the Angular HRMS frontend. Code-first EF Core on SQL
-Server LocalDB, JWT authentication with role-based authorisation, and a repository
+Server, JWT authentication with role-based authorisation, and a repository
 + unit-of-work persistence layer.
 
 ## Architecture
 
 ```
 backend/
-  Hrms.slnx
+  Hrms.sln
   src/
     Hrms.Domain/          Entities + enums (no dependencies)
     Hrms.Application/     DTOs, repository/service contracts, business services
@@ -24,7 +24,8 @@ repository contracts in `Hrms.Application.Abstractions.Persistence`.
 ## Prerequisites
 
 - .NET SDK 10 (`dotnet --version` → 10.x)
-- SQL Server LocalDB (`sqllocaldb info MSSQLLocalDB`)
+- SQL Server (Express or LocalDB)
+- A `.env` file in the project folder, copied from `.env.example`
 
 ## Run
 
@@ -38,30 +39,32 @@ dotnet run --project src/Hrms.Api
 - Health: <http://localhost:5096/health>
 
 The API applies EF Core migrations and seeds demo data automatically on startup,
-so the first run creates `HrmsDb` in LocalDB.
+so the first run creates the databases named in your `.env`.
 
-On startup the API also migrates the **master registry database** (`HRMS_Master`),
+On startup the API also migrates the **master registry database**,
 registers the default company and, for each company, keeps its own dedicated
 database up to date (see [Multi-tenancy](#multi-tenancy)).
 
 ## Seeded logins
 
-| Role        | Email                  | Password        | Display name   |
-|-------------|------------------------|-----------------|----------------|
-| Super Admin | `admin@hrnexus.com`    | `Admin@123`     | Alex Johnson   |
-| HR Manager  | `hr@hrnexus.com`       | `Hr@12345`      | HR Manager     |
-| Manager     | `manager@hrnexus.com`  | `Manager@123`   | Manager        |
-| Employee    | `sarah@hrnexus.com`    | `Employee@123`  | Sarah Mitchell |
+| Role | Email |
+|---|---|
+| Super Admin | `admin@hrnexus.com` |
+| Company Admin | `companyadmin@hrnexus.com` |
+| HR Manager | `hr@hrnexus.com` |
+| Employee | `sarah@hrnexus.com` |
+
+The passwords are set in `src/Hrms.Infrastructure/Seed/DbSeeder.cs`.
 
 `POST /api/auth/login` returns `{ accessToken, expiresAtUtc, user }`. Use the token
 as `Authorization: Bearer <token>`.
 
 ## Auth & roles
 
-- `Super Admin`, `HR Manager` → policy `HrAdmin` (full HR management)
-- `Manager` → policy `ManagerOrAbove` (approvals)
-- `Employee` → self-service reads and requests
-- All endpoints except `POST /api/auth/login` and `/health` require a valid JWT.
+- Roles: Super Admin, Company Admin, HR Manager, Employee.
+- `PermissionAuthorizationFilter` checks each request against the role's module permissions.
+- Super Admin skips that check. Company Admin always keeps access to settings.
+- Everything except sign-in, activation, password reset and `/health` needs a valid JWT.
 
 ## Endpoint map
 
@@ -97,9 +100,9 @@ from a client-supplied database name.
 
 | Database | Purpose | Config key |
 |---|---|---|
-| `HRMS` (default tenant) | The built-in company backed by the primary connection | `ConnectionStrings:DefaultConnection` |
-| `HRMS_Master` | Company registry, invitations, provisioning logs | `ConnectionStrings:MasterConnection` |
-| `hrms_t_<slug>` | One per created company | generated server-side |
+| Default tenant | The built-in company backed by the primary connection | `ConnectionStrings:DefaultConnection` |
+| Master | Company registry, invitations, provisioning logs | `ConnectionStrings:MasterConnection` |
+| `HRMS<CompanyName>` | One per created company | generated server-side |
 
 Tenant connections are built from `Tenancy:TenantConnectionBase` (runtime,
 least-privilege) and `Tenancy:ProvisioningConnectionBase` (elevated, used to create
@@ -110,10 +113,11 @@ string concatenation. Both default to `DefaultConnection` for local development.
 
 1. Validate the request and reject duplicate company codes.
 2. Create the company record with status `Provisioning`.
-3. Generate a sanitized, unique database name (`hrms_t_<slug>`, `[A-Za-z0-9_]`).
+3. Generate a sanitized, unique database name (`HRMS<CompanyName>`, letters and digits only).
 4. Create the database and apply the tenant migrations **only** (schema, no data).
 5. Bootstrap the minimal defaults: roles, the admin login (random unusable
-   password), a company settings row and default leave types.
+   password), a company settings row, a General department, a Morning Shift,
+   self-service permissions for employees, and Casual, Sick and Unpaid leave types.
 6. Create an activation invitation (only the SHA-256 token hash is stored).
 7. Send the activation email (only after the database is ready).
 8. Mark the company `Active`.
@@ -149,13 +153,13 @@ dotnet ef migrations add <Name> -c HrmsMasterDbContext -p src/Hrms.Infrastructur
 # update the database manually
 dotnet ef database update -p src/Hrms.Infrastructure -s src/Hrms.Api
 
-# reset (drop) the demo database
+# LocalDB only: deletes EVERY database in it, not just this app's
 sqllocaldb stop MSSQLLocalDB
 sqllocaldb delete MSSQLLocalDB
 sqllocaldb create MSSQLLocalDB
 ```
 
-Connection string and JWT settings live in `src/Hrms.Api/appsettings.json`.
+Connection strings and the JWT key come from `.env` (see `.env.example`), not from `appsettings.json`.
 **Change `Jwt:Key` and the seeded passwords before any real deployment.**
 
 ## CORS

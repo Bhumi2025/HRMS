@@ -8,7 +8,7 @@ import { validatePasswordStrength } from '../../core/utils/password-validation';
 import { SessionService } from '../../core/services/session.service';
 import { ToastService } from '../../core/services/toast.service';
 import { UiService } from '../../core/services/ui.service';
-import { CurrencyService } from '../../core/services/currency.service';
+import { CurrencyService, SUPPORTED_CURRENCIES } from '../../core/services/currency.service';
 import { SelectComponent, SelectOption } from '../../shared/select.component';
 import { KeyGroupSelectComponent } from '../../shared/key-select.component';
 import { KeyGroupCacheService } from '../../core/services/key-group-cache.service';
@@ -316,7 +316,7 @@ interface ProfileData {
             </div>
             <div class="form-group">
               <label class="form-label">Reporting To</label>
-              <app-select [options]="reportingOptions" [value]="job().reportsTo" (valueChange)="patchJob('reportsTo', $event)" width="100%" />
+              <app-select [options]="reportingOptions()" [value]="job().reportsTo" (valueChange)="patchJob('reportsTo', $event)" width="100%" />
             </div>
             <div class="form-group">
               <label class="form-label">Join Date</label>
@@ -325,6 +325,10 @@ interface ProfileData {
             <div class="form-group">
               <label class="form-label">System Access Role</label>
               <app-select [options]="systemRoleOptions()" [value]="job().roleCode" (valueChange)="patchJob('roleCode', $event)" [disabled]="!canManageEmployees()" width="100%" />
+            </div>
+            <div class="form-group">
+              <label class="form-label">Shift</label>
+              <app-select [options]="shiftOptions()" [value]="job().shiftId" (valueChange)="patchJob('shiftId', $event)" [disabled]="!canManageEmployees()" width="100%" />
             </div>
             <div class="form-group">
               <label class="form-label">Payroll Group</label>
@@ -412,7 +416,7 @@ interface ProfileData {
               <input class="form-control" type="date" [value]="identity().visaExp" (input)="patchIdentity('visaExp', $any($event.target).value)" />
             </div>
             <div class="form-group">
-              <label class="form-label">Emirates ID</label>
+              <label class="form-label">National ID</label>
               <input class="form-control" [value]="identity().emiratesId" (input)="patchIdentity('emiratesId', $any($event.target).value)" />
             </div>
           </div>
@@ -430,7 +434,7 @@ interface ProfileData {
           <div class="card-body" style="overflow: visible">
             <div class="form-group">
               <label class="form-label">Bank Name</label>
-              <app-select [options]="bankOptions" [value]="bank().bankName" (valueChange)="patchBank('bankName', $event)" width="100%" />
+              <input class="form-control" maxlength="120" placeholder="Enter bank name" [value]="bank().bankName" (input)="patchBank('bankName', $any($event.target).value)" />
             </div>
             <div class="form-group">
               <label class="form-label">Bank Account Name</label>
@@ -441,7 +445,7 @@ interface ProfileData {
               <input class="form-control" [value]="bank().accountNo" (input)="patchBank('accountNo', $any($event.target).value)" />
             </div>
             <div class="form-group">
-              <label class="form-label">IFSC Code</label>
+              <label class="form-label">IFSC / SWIFT Code</label>
               <input class="form-control" [value]="bank().ifsc" (input)="patchBank('ifsc', $any($event.target).value)" />
             </div>
             <div class="form-group">
@@ -869,9 +873,10 @@ export class EmployeeProfileComponent implements OnInit {
   private readonly detail = signal<EmployeeDetail | null>(null);
   private readonly apiId = signal<string | null>(null);
   private departmentIds = new Map<string, string>();
-  private reportingManagerMap = new Map<string, string>();
+  private readonly managers = signal<SelectOption[]>([]);
   private readonly allDesignations = signal<any[]>([]);
   protected readonly payrollGroupOptions = signal<SelectOption[]>([{ v: '', l: 'Default / No Specific Group' }]);
+  protected readonly shiftOptions = signal<SelectOption[]>([{ v: '', l: 'Not Assigned' }]);
   protected readonly selectedDesignationId = signal<string>('');
   protected readonly designationOptions = computed<SelectOption[]>(() => {
     const list = this.allDesignations();
@@ -1016,6 +1021,16 @@ export class EmployeeProfileComponent implements OnInit {
       },
     });
 
+    this.api.shifts().subscribe({
+      next: (shifts) => {
+        this.shiftOptions.set([
+          { v: '', l: 'Not Assigned' },
+          ...(shifts || []).map((s) => ({ v: s.id, l: `${s.name} (${s.startTime} - ${s.endTime})` })),
+        ]);
+      },
+      error: () => {},
+    });
+
     this.api.payrollGroups().subscribe({
       next: (groups) => {
         this.payrollGroupOptions.set([
@@ -1059,15 +1074,7 @@ export class EmployeeProfileComponent implements OnInit {
           })),
         );
         this.employeeOptions.set(opts);
-        this.reportingManagerMap = new Map(res.items.map((e) => [e.fullName, e.id]));
-        this.reportingOptions = [
-          { v: 'Company Admin', l: 'Company Admin' },
-          { v: 'HR Manager', l: 'HR Manager' },
-          ...res.items.map((e) => ({
-            v: e.fullName,
-            l: `${e.fullName} (${e.employeeCode})`,
-          })),
-        ];
+        this.managers.set(res.items.map((e) => ({ v: e.id, l: `${e.fullName} (${e.employeeCode})` })));
       },
       error: () => { },
     });
@@ -1286,10 +1293,11 @@ export class EmployeeProfileComponent implements OnInit {
     this.job.set({
       title: employee.jobTitle,
       dept: employee.department,
-      reportsTo: (!employee.reportingManager || employee.reportingManager === 'Manager') ? 'Company Admin' : employee.reportingManager,
+      reportsTo: employee.reportingManagerId ?? employee.reportsToRole ?? '',
       joinDate: employee.joinDate,
       roleCode: this.normalizeRoleCode(employee.roleCode, employee.roleName, employee.jobTitle),
       payrollGroupId: employee.payrollGroupId ?? '',
+      shiftId: employee.shiftId ?? '',
     });
     this.selectedDesignationId.set(employee.designationId ?? '');
 
@@ -1383,7 +1391,8 @@ export class EmployeeProfileComponent implements OnInit {
       departmentId: this.departmentIds.get(job.dept) ?? detail.departmentId,
       designationId: this.selectedDesignationId() ? this.selectedDesignationId() : null,
       branchId: detail.branchId,
-      reportingManagerId: this.reportingManagerMap.get(job.reportsTo) ?? null,
+      reportingManagerId: job.reportsTo && !this.isReportsToRole(job.reportsTo) ? job.reportsTo : null,
+      reportsToRole: this.isReportsToRole(job.reportsTo) ? job.reportsTo : null,
       jobTitle: job.title || detail.jobTitle,
       roleCode: job.roleCode || detail.roleCode || (job.title.toLowerCase().includes('hr') ? 'HrManager' : 'Employee'),
       grade: '',
@@ -1397,7 +1406,7 @@ export class EmployeeProfileComponent implements OnInit {
       mobileAllowance: detail.mobileAllowance,
       otherAllowances: detail.otherAllowances,
       currency: bank.currency || detail.currency,
-      bankName: bank.bankName || null,
+      bankName: bank.bankName.trim(),
       accountName: bank.accountName || null,
       accountNumber: bank.accountNo || null,
       ifscCode: bank.ifsc.trim(),
@@ -1420,6 +1429,7 @@ export class EmployeeProfileComponent implements OnInit {
       emergencyContactName: contact.emergency?.includes('(') ? contact.emergency.split('(')[0].trim() : (contact.emergency?.trim() || null),
       emergencyContactPhone: contact.emergency?.includes('(') ? contact.emergency.split('(')[1]?.replace(')', '').trim() : null,
       payrollGroupId: job.payrollGroupId || null,
+      shiftId: job.shiftId || null,
     };
 
     this.api.updateEmployee(id, body).subscribe({
@@ -1515,6 +1525,7 @@ export class EmployeeProfileComponent implements OnInit {
     joinDate: '',
     roleCode: 'Employee',
     payrollGroupId: '',
+    shiftId: '',
   });
 
   protected readonly contact = signal({
@@ -1554,18 +1565,26 @@ export class EmployeeProfileComponent implements OnInit {
   protected salaryStructure: [string, string, string][] = [];
 
   protected deptOptions = signal<SelectOption[]>([]);
-  protected reportingOptions: SelectOption[] = [
-    { v: 'Company Admin', l: 'Company Admin' },
-    { v: 'HR Manager', l: 'HR Manager' },
-  ];
-  protected readonly bankOptions: SelectOption[] = [
-    { v: 'Emirates NBD', l: 'Emirates NBD' },
-    { v: 'First Abu Dhabi Bank', l: 'First Abu Dhabi Bank' },
-    { v: 'ADCB', l: 'ADCB' },
-    { v: 'HSBC', l: 'HSBC' },
-    { v: 'Other', l: 'Other' },
-  ];
-  protected readonly bankCurrencyOptions: SelectOption[] = ['INR', 'USD', 'AED', 'SAR', 'EUR', 'GBP'].map((c) => ({ v: c, l: c }));
+  /** Values are an employee id, or the role code when reporting to a role instead of a person. */
+  protected readonly reportingOptions = computed<SelectOption[]>(() => {
+    const current = this.detail();
+    const people = this.managers().filter((m) => m.v !== current?.id);
+    const managerId = current?.reportingManagerId;
+    if (managerId && !people.some((m) => m.v === managerId)) {
+      people.push({ v: managerId, l: current.reportingManager || 'Current manager' });
+    }
+    return [
+      { v: '', l: 'Not set' },
+      { v: 'CompanyAdmin', l: 'Company Admin' },
+      { v: 'HrManager', l: 'HR Manager' },
+      ...people,
+    ];
+  });
+
+  private isReportsToRole(value: string): boolean {
+    return value === 'CompanyAdmin' || value === 'HrManager';
+  }
+  protected readonly bankCurrencyOptions: SelectOption[] = SUPPORTED_CURRENCIES.map((c) => ({ v: c.code, l: `${c.code} - ${c.name}` }));
 
   private normalizePaymentMode(value: string): string {
     const v = (value || '').trim().toLowerCase().replace(/[^a-z]/g, '');
@@ -1589,7 +1608,7 @@ export class EmployeeProfileComponent implements OnInit {
     this.personal.update((p) => ({ ...p, [key]: value }));
   }
 
-  protected patchJob(key: 'title' | 'dept' | 'reportsTo' | 'joinDate' | 'roleCode' | 'payrollGroupId', value: string): void {
+  protected patchJob(key: 'title' | 'dept' | 'reportsTo' | 'joinDate' | 'roleCode' | 'payrollGroupId' | 'shiftId', value: string): void {
     this.job.update((j) => ({ ...j, [key]: value }));
     if (key === 'dept') {
       const deptId = this.departmentIds.get(value);

@@ -22,7 +22,7 @@ public class CompanySettings : BaseEntity
 
     public string City { get; set; } = string.Empty;
 
-    public string Country { get; set; } = "UAE";
+    public string Country { get; set; } = string.Empty;
 
     public string Phone { get; set; } = string.Empty;
 
@@ -30,8 +30,8 @@ public class CompanySettings : BaseEntity
     public string PayrollCurrency { get; set; } = "INR";
     public string? LogoUrl { get; set; }
     public string? TimeZone { get; set; }
-    public string TaxNumberLabel { get; set; } = "TRN / Tax Number";
-    public string RegistrationNumberLabel { get; set; } = "Trade License / Reg No";
+    public string TaxNumberLabel { get; set; } = "Tax Number";
+    public string RegistrationNumberLabel { get; set; } = "Registration Number";
     public int MaxPunchDurationHours { get; set; } = 16;
     public decimal WorkingDaysPerWeek { get; set; } = 5.0m;
 

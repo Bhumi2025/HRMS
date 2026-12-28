@@ -181,9 +181,10 @@ export class LoginComponent implements OnInit, OnDestroy {
     this.password = '';
     this.rememberMe = false;
     this.resetTimer();
+    // Clears browser autofill, but never a box the person has already clicked into.
     setTimeout(() => {
-      this.email = '';
-      this.password = '';
+      if (this.emailReadOnly()) this.email = '';
+      if (this.passwordReadOnly()) this.password = '';
     }, 150);
     const queryCode =
       this.route.snapshot.queryParamMap.get('code') ||

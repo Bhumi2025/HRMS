@@ -379,8 +379,8 @@ public static class DbSeeder
             NewDocument(carlos, "Passport", DocumentType.Identity, "A1234567", "Government of India", today.AddDays(-1500), today.AddDays(5), "Valid for international travel"),
             NewDocument(emma, "Work Permit", DocumentType.Legal, "WP-98765", "Ministry of Labour", today.AddDays(-700), today.AddDays(13), "Renewal required"),
             NewDocument(james, "Medical Insurance", DocumentType.Benefits, "INS-2025-001", "Daman Insurance", today.AddDays(-300), today.AddDays(21), "Covers employee and dependents"),
-            NewDocument(sarah, "Visa", DocumentType.Legal, "V-456123", "UAE Embassy", today.AddDays(-900), today.AddDays(410), "Employment visa"),
-            NewDocument(priya, "Emirates ID", DocumentType.Identity, "784-1234-5678901-2", "ICA UAE", today.AddDays(-800), today.AddDays(820), "National identity card"),
+            NewDocument(sarah, "Visa", DocumentType.Legal, "V-456123", "Embassy", today.AddDays(-900), today.AddDays(410), "Employment visa"),
+            NewDocument(priya, "National ID", DocumentType.Identity, "784-1234-5678901-2", "Government", today.AddDays(-800), today.AddDays(820), "National identity card"),
             NewDocument(tom, "Passport", DocumentType.Identity, "GB7654321", "UK Passport Office", today.AddDays(-2000), today.AddDays(1600), "Valid for travel"),
             NewDocument(sarah, "Offer Letter", DocumentType.Employment, "OL-2022-042", "HR Department", today.AddDays(-1400), null, "Original offer of employment"),
             NewDocument(sarah, "Contract", DocumentType.Employment, "CT-2022-042", "HR Department", today.AddDays(-1400), null, "Employment contract signed"));
@@ -561,7 +561,7 @@ public static class DbSeeder
                 NewIntegration("Face Recognition System", "Attendance & access control", ErpStatus.Error, "Failed", "user"),
                 NewIntegration("Email Server", "SMTP notifications", ErpStatus.Connected, "Active", "mail"),
                 NewIntegration("Active Directory", "User authentication", ErpStatus.Connected, "Active", "lock"),
-                NewIntegration("Payroll Bank API", "WPS payment gateway", ErpStatus.Pending, "Not configured", "money"));
+                NewIntegration("Payroll Bank API", "Bank payment gateway", ErpStatus.Pending, "Not configured", "money"));
         }
 
         if (!await db.ErpSyncLogs.AnyAsync(ct))
@@ -571,7 +571,7 @@ public static class DbSeeder
                 NewLog("Employee records updated · 284 records", now.AddHours(-2), true, 284),
                 NewLog("Face terminal sync failed · Connection timeout", now.AddHours(-3), false, 0),
                 NewLog("Leave balances synced to Oracle HCM", now.AddHours(-5), true, 1284),
-                NewLog("WPS payment file generated", now.AddDays(-1), true, 1284),
+                NewLog("Bank payment file generated", now.AddDays(-1), true, 1284),
                 NewLog("Active Directory sync failed · Auth error", now.AddDays(-1), false, 0));
         }
 

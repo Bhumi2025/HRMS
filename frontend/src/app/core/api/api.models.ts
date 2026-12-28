@@ -56,6 +56,8 @@ export interface EmployeeListItem {
   roleName?: string | null;
   payrollGroupId?: string | null;
   payrollGroupName?: string | null;
+  shiftId?: string | null;
+  shiftName?: string | null;
 }
 
 export interface EmployeeDetail {
@@ -85,6 +87,7 @@ export interface EmployeeDetail {
   branch?: string | null;
   reportingManagerId?: string | null;
   reportingManager?: string | null;
+  reportsToRole?: string | null;
   jobTitle: string;
   grade?: string;
   employmentType: string;
@@ -118,6 +121,8 @@ export interface EmployeeDetail {
   hasPassword?: boolean;
   payrollGroupId?: string | null;
   payrollGroupName?: string | null;
+  shiftId?: string | null;
+  shiftName?: string | null;
   welcomeEmailSent?: boolean;
   welcomeEmailError?: string | null;
   setPasswordUrl?: string | null;
@@ -1143,6 +1148,12 @@ export interface CompanyDetail extends CompanyListItem {
 export interface TimeZoneOption {
   value: string;
   label: string;
+}
+
+/** The browser's own time zone when it is one we offer, otherwise UTC. */
+export function defaultTimeZone(): string {
+  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone.replace('Asia/Calcutta', 'Asia/Kolkata');
+  return STANDARD_TIMEZONES.some((t) => t.value === zone) ? zone : 'UTC';
 }
 
 export const STANDARD_TIMEZONES: TimeZoneOption[] = [

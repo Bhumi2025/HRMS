@@ -191,7 +191,7 @@ public sealed class FaceRecognitionService : IFaceRecognitionService
                 return new FaceMatchResultDto(false, 0, 1.0, 0, null, null, null, null, "No enrolled face found for target employee.");
             }
 
-            if (target.IsOffboarded || target.EmployeeStatus != EmploymentStatus.Active || !target.UserIsActive)
+            if (target.IsOffboarded || target.EmployeeStatus is not (EmploymentStatus.Active or EmploymentStatus.Offboarding) || !target.UserIsActive)
             {
                 return new FaceMatchResultDto(false, 0, 1.0, 0, target.EmployeeId, target.EmployeeCode, target.FullName, target.Email, "Employee account is inactive or offboarded.");
             }
@@ -221,7 +221,7 @@ public sealed class FaceRecognitionService : IFaceRecognitionService
 
         foreach (var c in candidates)
         {
-            if (c.IsOffboarded || c.EmployeeStatus != EmploymentStatus.Active || !c.UserIsActive)
+            if (c.IsOffboarded || c.EmployeeStatus is not (EmploymentStatus.Active or EmploymentStatus.Offboarding) || !c.UserIsActive)
             {
                 continue;
             }
@@ -359,7 +359,7 @@ public sealed class FaceRecognitionService : IFaceRecognitionService
     private void EnsureCandidateActiveAndEligible(TenantFaceCandidate candidate, string companyCode)
     {
         if (candidate.IsOffboarded ||
-            candidate.EmployeeStatus is EmploymentStatus.Offboarding or EmploymentStatus.Terminated or EmploymentStatus.Resigned)
+            candidate.EmployeeStatus is EmploymentStatus.Terminated or EmploymentStatus.Resigned)
         {
             _logger?.LogWarning(
                 "Face login blocked for offboarded/inactive employee {EmployeeCode} in company {CompanyCode} (status={Status}).",

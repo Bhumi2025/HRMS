@@ -8,7 +8,7 @@ import { FaceRecognitionService } from '../../core/services/face-recognition.ser
 import { CurrencyService } from '../../core/services/currency.service';
 import { ToastService } from '../../core/services/toast.service';
 import { ACCEPT_IMG_TYPES, validateImageFile } from '../../core/utils/file-validator';
-import { extractApiError, isValidEmail, validatePersonName } from '../../core/utils/validation.util';
+import { extractApiError, isValidEmail, isValidPhone, validatePersonName } from '../../core/utils/validation.util';
 import { SelectComponent, SelectOption } from '../../shared/select.component';
 import { KeyGroupSelectComponent } from '../../shared/key-select.component';
 import { KeyGroupCacheService } from '../../core/services/key-group-cache.service';
@@ -168,7 +168,7 @@ interface AccountItem {
               <input
                 class="form-control"
                 [class.is-invalid]="(phoneTouched() && !isPhoneValid()) || !!fieldError('phone')"
-                placeholder="+91 98765 43210"
+                placeholder="+44 7700 900123"
                 [value]="personal().phone"
                 (input)="patchP('phone', $any($event.target).value); clearError('phone')"
                 (blur)="phoneTouched.set(true)"
@@ -177,7 +177,7 @@ interface AccountItem {
                 <div class="field-error-msg">{{ fieldError('phone') }}</div>
               } @else if (phoneTouched() && !isPhoneValid()) {
                 <div class="field-error-msg">
-                  Please enter a valid 10-digit Indian phone number (e.g. +91 98765 43210)
+                  Please enter a valid phone number with country code (e.g. +44 7700 900123)
                 </div>
               }
             </div>
@@ -320,7 +320,7 @@ interface AccountItem {
                 <input
                   class="form-control"
                   [class.is-invalid]="!!fieldError('bankName')"
-                  placeholder="Emirates NBD"
+                  placeholder="Enter bank name"
                   [value]="salary().bankName"
                   (input)="patchS('bankName', $any($event.target).value); clearError('bankName')"
                 />
@@ -342,7 +342,7 @@ interface AccountItem {
                 }
               </div>
               <div class="form-group">
-                <label class="form-label">IFSC Code</label>
+                <label class="form-label">IFSC / SWIFT Code</label>
                 <input class="form-control" placeholder="e.g. HDFC0001234" [value]="salary().ifscCode" (input)="patchS('ifscCode', $any($event.target).value)" />
               </div>
             </div>
@@ -1597,12 +1597,12 @@ export class OnboardingComponent implements OnInit, OnDestroy {
     this.api.employees({ pageSize: 200 }).subscribe({
       next: (res) => {
         const items = res.items || [];
-        this.managerMap = new Map(items.map((e) => [e.fullName, e.id]));
+        this.managerMap = new Map(items.map((e) => [`${e.fullName} (${e.employeeCode})`, e.id]));
         const emps = items.map((e) => {
           const designation = (e as any).designation || e.jobTitle || 'Employee';
           return {
-            v: e.fullName,
-            l: `${e.fullName} - ${designation}`,
+            v: `${e.fullName} (${e.employeeCode})`,
+            l: `${e.fullName} (${e.employeeCode}) - ${designation}`,
           };
         });
         this.managerOptions.set([
@@ -1610,18 +1610,12 @@ export class OnboardingComponent implements OnInit, OnDestroy {
           { v: 'HR Manager', l: 'HR Manager' },
           ...emps,
         ]);
-        if (!this.job().reportingManager || this.job().reportingManager === 'HR Manager' || this.job().reportingManager === 'Manager') {
-          this.job.update((j) => ({ ...j, reportingManager: 'Company Admin' }));
-        }
       },
       error: () => {
         this.managerOptions.set([
           { v: 'Company Admin', l: 'Company Admin' },
           { v: 'HR Manager', l: 'HR Manager' },
         ]);
-        if (!this.job().reportingManager || this.job().reportingManager === 'HR Manager' || this.job().reportingManager === 'Manager') {
-          this.job.update((j) => ({ ...j, reportingManager: 'Company Admin' }));
-        }
       },
     });
   }
@@ -1741,7 +1735,7 @@ export class OnboardingComponent implements OnInit, OnDestroy {
       ['Payment Mode', 'paymentMode'],
     ];
     if (this.isBankPayment()) {
-      rows.push(['Bank Name', 'bankName'], ['Account Number', 'accountNumber'], ['IFSC Code', 'ifscCode']);
+      rows.push(['Bank Name', 'bankName'], ['Account Number', 'accountNumber'], ['IFSC / SWIFT Code', 'ifscCode']);
     }
     return rows;
   });
@@ -1760,7 +1754,7 @@ export class OnboardingComponent implements OnInit, OnDestroy {
   protected readonly isEmailValid = computed(() => isValidEmail(this.personal().email));
   protected readonly isPhoneValid = computed(() => {
     const phone = this.personal().phone.trim().replace(/[\s\-]/g, '');
-    return phone.length === 0 || /^(?:\+91|91|0)?[6-9]\d{9}$/.test(phone);
+    return phone.length === 0 || isValidPhone(phone);
   });
 
   protected readonly employmentOptions: SelectOption[] = [
@@ -1913,8 +1907,8 @@ export class OnboardingComponent implements OnInit, OnDestroy {
       const phoneClean = p.phone.trim().replace(/[\s\-]/g, '');
       if (!phoneClean) {
         errs['phone'] = 'Phone number is required.';
-      } else if (!/^(?:\+91|91|0)?[6-9]\d{9}$/.test(phoneClean)) {
-        errs['phone'] = 'Please enter a valid 10-digit Indian phone number (e.g. +91 98765 43210).';
+      } else if (!isValidPhone(phoneClean)) {
+        errs['phone'] = 'Please enter a valid phone number with country code (e.g. +44 7700 900123).';
       }
 
       if (!p.dob || !p.dob.trim()) {
@@ -2244,6 +2238,7 @@ export class OnboardingComponent implements OnInit, OnDestroy {
       branchId: null,
       shiftId: job.shiftId || null,
       reportingManagerId: this.managerMap.get(job.reportingManager) || null,
+      reportsToRole: job.reportingManager === 'HR Manager' ? 'HrManager' : job.reportingManager === 'Company Admin' ? 'CompanyAdmin' : null,
       jobTitle: this.computedJobTitle(),
       grade: '',
       employmentType: this.employmentType(job.employmentType),

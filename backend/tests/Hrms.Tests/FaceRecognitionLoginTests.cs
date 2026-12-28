@@ -301,7 +301,7 @@ public sealed class FaceRecognitionLoginTests
     }
 
     [Theory]
-    [InlineData(EmploymentStatus.Offboarding, false, true)]
+    [InlineData(EmploymentStatus.Offboarding, true, true)] // past the final working day
     [InlineData(EmploymentStatus.Terminated, false, true)]
     [InlineData(EmploymentStatus.Active, true, true)]
     [InlineData(EmploymentStatus.Active, false, false)]

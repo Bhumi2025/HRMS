@@ -78,7 +78,7 @@ public sealed class AuthService : IAuthService
             throw new UnauthorizedException();
         }
 
-        if (!user.IsActive || user.IsOffboarded || user.EmployeeStatus is EmploymentStatus.Offboarding or EmploymentStatus.Terminated or EmploymentStatus.Resigned)
+        if (!user.IsActive || user.IsOffboarded || user.EmployeeStatus is EmploymentStatus.Terminated or EmploymentStatus.Resigned)
         {
             throw new ForbiddenException("Your account has been deactivated. Please contact HR.");
         }
@@ -126,15 +126,7 @@ public sealed class AuthService : IAuthService
         if (empId.HasValue)
         {
             var emp = await _uow.Employees.GetByIdAsync(empId.Value, ct);
-            if (emp != null && (emp.Status is EmploymentStatus.Offboarding or EmploymentStatus.Terminated or EmploymentStatus.Resigned))
-            {
-                throw new ForbiddenException("Your account has been deactivated. Please contact HR.");
-            }
-
-            var isOffboarded = await _uow.OffboardingRecords.AnyAsync(
-                _uow.OffboardingRecords.Query().Where(o => o.EmployeeId == empId.Value && (o.Status == OffboardingStatus.Completed || o.AccessRevoked)),
-                ct);
-            if (isOffboarded)
+            if (await EmployeeAccess.IsBlockedAsync(_uow, emp, ct))
             {
                 throw new ForbiddenException("Your account has been deactivated. Please contact HR.");
             }

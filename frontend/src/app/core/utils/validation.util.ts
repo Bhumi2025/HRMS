@@ -20,6 +20,11 @@ export function validatePersonName(
   return null;
 }
 
+/** Phone numbers from any country: 7 to 15 digits, with an optional + and country code. */
+export function isValidPhone(value: string | null | undefined): boolean {
+  return /^(?:\+\d{8,15}|\d{7,15})$/.test((value ?? '').trim().replace(/[\s-]/g, ''));
+}
+
 export function isValidEmail(value: string | null | undefined): boolean {
   return EMAIL_REGEX.test((value ?? '').trim());
 }

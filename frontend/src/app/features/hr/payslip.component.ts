@@ -737,7 +737,7 @@ export class PayslipComponent implements OnInit {
 
     doc.text('Bank Name:', 110, 48);
     doc.text('Bank A/c No:', 110, 54);
-    doc.text('IFSC Code:', 110, 60);
+    doc.text('IFSC / SWIFT:', 110, 60);
     doc.text('Work Location:', 110, 66);
 
     doc.setTextColor(17, 24, 39);

@@ -258,12 +258,16 @@ public sealed class ReportService : IReportService
         var standardNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "Annual Leave", "Sick Leave", "Emergency Leave", "Unpaid Leave" };
         var otherTypes = types.Where(t => !standardNames.Contains(t.Name) && (annual == null || t.Id != annual.Id)).ToList();
 
+        // Without an "Annual" type, the balance covers every paid type the company has.
+        var balanceTypes = annual is null ? types.Where(t => t.IsPaid).ToList() : [annual];
+        var balanceTypeIds = balanceTypes.Select(t => t.Id).ToHashSet();
+
         return employees.Select(employee =>
         {
             var annualUsed = annual is null ? UsedByName(employee.Id, "Annual Leave") : Used(employee.Id, annual.Id);
-            var annualAdj = annual is null ? 0 : adjustments.Where(a => a.EmployeeId == employee.Id && a.LeaveTypeId == annual.Id).Sum(a => a.Days);
-            var totalAllocated = annual is null ? 0 : Math.Max(0, annual.MaxDaysPerYear + annualAdj);
-            var balance = Math.Max(0, totalAllocated - annualUsed);
+            var balanceAdj = adjustments.Where(a => a.EmployeeId == employee.Id && balanceTypeIds.Contains(a.LeaveTypeId)).Sum(a => a.Days);
+            var totalAllocated = Math.Max(0, balanceTypes.Sum(t => t.MaxDaysPerYear) + balanceAdj);
+            var balance = Math.Max(0, totalAllocated - balanceTypes.Sum(t => Used(employee.Id, t.Id)));
             var otherUsed = otherTypes.Sum(t => Used(employee.Id, t.Id));
             var totalAdj = adjustments.Where(a => a.EmployeeId == employee.Id).Sum(a => a.Days);
 

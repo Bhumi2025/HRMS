@@ -283,11 +283,11 @@ public sealed class CompanyService : ICompanyService
         settings.Website = request.Website?.Trim() ?? string.Empty;
         settings.Address = request.Address?.Trim() ?? string.Empty;
         settings.City = request.City?.Trim() ?? string.Empty;
-        settings.Country = string.IsNullOrWhiteSpace(request.Country) ? "UAE" : request.Country.Trim();
+        settings.Country = request.Country?.Trim() ?? string.Empty;
         settings.Phone = request.Phone?.Trim() ?? string.Empty;
         settings.PayrollCurrency = string.IsNullOrWhiteSpace(request.PayrollCurrency) ? "INR" : request.PayrollCurrency.Trim();
-        settings.TaxNumberLabel = string.IsNullOrWhiteSpace(request.TaxNumberLabel) ? "TRN / Tax Number" : request.TaxNumberLabel.Trim();
-        settings.RegistrationNumberLabel = string.IsNullOrWhiteSpace(request.RegistrationNumberLabel) ? "Trade License / Reg No" : request.RegistrationNumberLabel.Trim();
+        settings.TaxNumberLabel = string.IsNullOrWhiteSpace(request.TaxNumberLabel) ? "Tax Number" : request.TaxNumberLabel.Trim();
+        settings.RegistrationNumberLabel = string.IsNullOrWhiteSpace(request.RegistrationNumberLabel) ? "Registration Number" : request.RegistrationNumberLabel.Trim();
         settings.LogoUrl = string.IsNullOrWhiteSpace(request.LogoUrl) ? null : request.LogoUrl.Trim();
         if (request.WorkingDaysPerWeek.HasValue && request.WorkingDaysPerWeek.Value >= 1.0m && request.WorkingDaysPerWeek.Value <= 7.0m)
         {

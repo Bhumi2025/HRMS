@@ -140,6 +140,56 @@ public sealed class OnboardingValidationTests
         Assert.Equal(engDesig.Id, saved.DesignationId);
     }
 
+    [Theory]
+    [InlineData("HrManager", "HrManager", "HR Manager")]
+    [InlineData("CompanyAdmin", "CompanyAdmin", "Company Admin")]
+    [InlineData("SomethingElse", null, null)]
+    public async Task ReportingToARole_IsSavedAndShown_AndNoBankNameIsInvented(string sent, string? savedRole, string? shown)
+    {
+        var db = new HrmsDbContext(new DbContextOptionsBuilder<HrmsDbContext>()
+            .UseInMemoryDatabase("onb-reports-" + Guid.NewGuid())
+            .Options);
+        var dept = new Department { Name = "Engineering", Code = "ENG", IsActive = true };
+        db.Roles.Add(new Role { Code = "Employee", Name = "Employee", IsSystem = true });
+        db.Departments.Add(dept);
+        await db.SaveChangesAsync();
+        var svc = CreateService(db);
+
+        var created = await svc.CreateAsync(new CreateEmployeeRequest(
+            null, "Mina", null, "Rao", "mina.rao@test.local", "9876543220",
+            dept.Id, null, null, null, null, "Junior Engineer", null,
+            EmploymentType.FullTime, new DateOnly(2025, 6, 1), 50000, 0, 0, 0, 0, "INR",
+            DateOfBirth: new DateOnly(1998, 5, 10), ReportsToRole: sent));
+        Assert.Equal(savedRole, created.ReportsToRole);
+        Assert.Equal(shown, created.ReportingManager);
+
+        UpdateEmployeeRequest Update(Guid? managerId, string? role, string? bank) => new(
+            null, "Mina", null, "Rao", "mina.rao@test.local", "9876543220",
+            dept.Id, null, null, managerId, "Junior Engineer", null,
+            EmploymentType.FullTime, EmploymentStatus.Active, new DateOnly(2025, 6, 1), 30,
+            50000, 0, 0, 0, 0, "INR", bank, null, null, null, PaymentMode.BankTransfer,
+            null, null, null, null, null, ReportsToRole: role);
+
+        var updated = await svc.UpdateAsync(created.Id, Update(null, sent, null));
+        Assert.Equal(savedRole, updated.ReportsToRole);
+        Assert.Null(updated.BankName);
+
+        updated = await svc.UpdateAsync(created.Id, Update(null, sent, "  Any Bank  "));
+        Assert.Equal("Any Bank", updated.BankName);
+        updated = await svc.UpdateAsync(created.Id, Update(null, sent, ""));
+        Assert.Null(updated.BankName);
+
+        // A named person replaces the role.
+        var lead = await svc.CreateAsync(new CreateEmployeeRequest(
+            null, "Dev", null, "Shah", "dev.shah@test.local", "9876543221",
+            dept.Id, null, null, null, null, "Lead", null,
+            EmploymentType.FullTime, new DateOnly(2025, 6, 1), 50000, 0, 0, 0, 0, "INR",
+            DateOfBirth: new DateOnly(1990, 5, 10)));
+        updated = await svc.UpdateAsync(created.Id, Update(lead.Id, sent, null));
+        Assert.Equal(lead.Id, updated.ReportingManagerId);
+        Assert.Null(updated.ReportsToRole);
+    }
+
     [Fact]
     public async Task CreateAsync_RejectsInvalidDateOfBirthAndJoinDateOrdering()
     {

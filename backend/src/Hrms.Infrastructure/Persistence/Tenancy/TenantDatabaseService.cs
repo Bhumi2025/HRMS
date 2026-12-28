@@ -66,7 +66,7 @@ public sealed class TenantDatabaseService : ITenantDatabaseService
 
         var companyAdminRole = EnsureRole("CompanyAdmin", "Company Admin", "Manages this company");
         EnsureRole("HrManager", "HR Manager", "HR operations and approvals");
-        EnsureRole("Employee", "Employee", "Self-service portal");
+        var employeeRole = EnsureRole("Employee", "Employee", "Self-service portal");
 
         var generalDept = await db.Departments.FirstOrDefaultAsync(d => d.Name.ToLower() == "general", ct);
         if (generalDept is null)
@@ -202,6 +202,30 @@ public sealed class TenantDatabaseService : ITenantDatabaseService
             }
         }
 
+        // Self-service access for employees; without it every leave or correction request is refused.
+        foreach (var n in allNavs.Where(n => n.Code is "DASH" or "PROF" or "ATTD" or "LEAV" or "PAYS"))
+        {
+            if (!permKeys.Contains($"{employeeRole.Id}:{n.Id}"))
+            {
+                db.RoleNavigations.Add(new RoleNavigation
+                {
+                    RoleId = employeeRole.Id,
+                    NavigationItemId = n.Id,
+                    IsView = true,
+                    IsCreate = n.Code is "ATTD" or "LEAV",
+                    IsEdit = n.Code is "DASH" or "PROF"
+                });
+            }
+        }
+
+        if (!await db.LeaveTypes.AnyAsync(ct))
+        {
+            db.LeaveTypes.AddRange(
+                new LeaveType { Name = "Casual Leave", MaxDaysPerYear = 12, IsPaid = true, Color = "#2563eb", Description = "Short personal leave" },
+                new LeaveType { Name = "Sick Leave", MaxDaysPerYear = 10, IsPaid = true, Color = "#16a34a", Description = "Medical or illness related leave" },
+                new LeaveType { Name = "Unpaid Leave", MaxDaysPerYear = 30, IsPaid = false, Color = "#dc2626", Description = "Leave without pay" });
+        }
+
         if (!await db.KeyGroups.AnyAsync(ct))
         {
             var seedGroups = new (string Code, string Name, string[] Options)[]
@@ -258,6 +282,9 @@ public sealed class TenantDatabaseService : ITenantDatabaseService
         await db.SaveChangesAsync(ct);
     }
 
+    private static async Task<DateOnly> CompanyTodayAsync(HrmsDbContext db, CancellationToken ct) =>
+        EmployeeAccess.Today(await db.CompanySettings.OrderBy(c => c.CreatedAtUtc).Select(c => c.TimeZone).FirstOrDefaultAsync(ct));
+
     public async Task<TenantUserRecord?> FindUserByEmailAsync(string databaseName, string email, CancellationToken ct = default)
     {
         await using var db = Create(databaseName);
@@ -277,8 +304,7 @@ public sealed class TenantDatabaseService : ITenantDatabaseService
                 u.EmployeeId,
                 RoleName = u.Role != null ? u.Role.Name : "Employee",
                 RoleCode = u.Role != null ? u.Role.Code.ToString() : "Employee",
-                EmployeeStatus = u.Employee != null ? (EmploymentStatus?)u.Employee.Status : null,
-                IsEmployeeOffboarded = (u.Employee != null && (u.Employee.Status == EmploymentStatus.Offboarding || u.Employee.Status == EmploymentStatus.Terminated || u.Employee.Status == EmploymentStatus.Resigned))
+                EmployeeStatus = u.Employee != null ? (EmploymentStatus?)u.Employee.Status : null
             })
             .FirstOrDefaultAsync(ct);
 
@@ -289,9 +315,18 @@ public sealed class TenantDatabaseService : ITenantDatabaseService
             .Select(e => new { e.Id, e.Status })
             .FirstOrDefaultAsync(ct);
 
+        var employeeId = record?.EmployeeId ?? empRecord?.Id;
+        var empStatus = record?.EmployeeStatus ?? empRecord?.Status;
+        var isOffboarded = false;
+        if (employeeId.HasValue && empStatus.HasValue)
+        {
+            var exits = await db.OffboardingRecords.AsNoTracking().Where(o => o.EmployeeId == employeeId.Value).ToListAsync(ct);
+            isOffboarded = EmployeeAccess.IsBlocked(empStatus.Value, exits, await CompanyTodayAsync(db, ct));
+        }
+
         if (record is null)
         {
-            if (empRecord is not null && (empRecord.Status == EmploymentStatus.Offboarding || empRecord.Status == EmploymentStatus.Terminated || empRecord.Status == EmploymentStatus.Resigned))
+            if (empRecord is not null && isOffboarded)
             {
                 return new TenantUserRecord(
                     Guid.Empty,
@@ -309,10 +344,6 @@ public sealed class TenantDatabaseService : ITenantDatabaseService
 
             return null;
         }
-
-        var empStatus = record.EmployeeStatus ?? empRecord?.Status;
-        var isOffboarded = record.IsEmployeeOffboarded ||
-                           (empRecord != null && (empRecord.Status == EmploymentStatus.Offboarding || empRecord.Status == EmploymentStatus.Terminated || empRecord.Status == EmploymentStatus.Resigned));
 
         return new TenantUserRecord(
             record.Id,
@@ -354,12 +385,8 @@ public sealed class TenantDatabaseService : ITenantDatabaseService
             return Array.Empty<TenantFaceCandidate>();
         }
 
-        var revokedEmployeeIds = (await db.OffboardingRecords
-                .AsNoTracking()
-                .Where(o => o.Status == OffboardingStatus.Completed || o.AccessRevoked)
-                .Select(o => o.EmployeeId)
-                .ToListAsync(ct))
-            .ToHashSet();
+        var exitsByEmployee = (await db.OffboardingRecords.AsNoTracking().ToListAsync(ct)).ToLookup(o => o.EmployeeId);
+        var today = await CompanyTodayAsync(db, ct);
 
         var users = await db.Users
             .AsNoTracking()
@@ -400,8 +427,7 @@ public sealed class TenantDatabaseService : ITenantDatabaseService
                 usersByEmail.TryGetValue(empNormEmail, out user);
             }
 
-            var isOffboarded = e.Status is EmploymentStatus.Offboarding or EmploymentStatus.Terminated or EmploymentStatus.Resigned
-                               || revokedEmployeeIds.Contains(e.Id);
+            var isOffboarded = EmployeeAccess.IsBlocked(e.Status, exitsByEmployee[e.Id].ToList(), today);
 
             result.Add(new TenantFaceCandidate(
                 EmployeeId: e.Id,

@@ -18,7 +18,7 @@ export function aiResponse(rawMessage: string, role: Role): string {
 
   if (/payroll|salary|payslip|pay slip|net pay|gross|deduction|allowance|wage|increment|ctc|compensation/.test(m)) {
     if (isAdmin) {
-      return 'You can process monthly salary cycles, review employee payslips, and export WPS reports under <b>Payroll</b>.';
+      return 'You can process monthly salary cycles, review employee payslips, and export bank payment reports under <b>Payroll</b>.';
     }
     return 'You can view and download your payslips for any payroll cycle under <b>My Payslips</b>.';
   }
@@ -37,7 +37,7 @@ export function aiResponse(rawMessage: string, role: Role): string {
     return 'Your onboarding tasks and document submissions can be reviewed in <b>My Profile</b>.';
   }
 
-  if (/document|passport|visa|emirates id|work permit|insurance|expir|upload/.test(m)) {
+  if (/document|passport|visa|national id|work permit|insurance|expir|upload/.test(m)) {
     if (isAdmin) {
       return 'Track employee document expiries, upload renewals, and verify legal papers under <b>Documents</b>.';
     }
