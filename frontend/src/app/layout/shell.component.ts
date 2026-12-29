@@ -1,5 +1,5 @@
 import { CommonModule } from '@angular/common';
-import { Component, HostListener, OnDestroy, OnInit, computed, inject, signal } from '@angular/core';
+import { Component, HostListener, OnDestroy, OnInit, computed, effect, inject, signal, untracked } from '@angular/core';
 import { ActivatedRouteSnapshot, NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { filter } from 'rxjs/operators';
 import { validatePasswordStrength } from '../core/utils/password-validation';
@@ -156,7 +156,6 @@ export class ShellComponent implements OnInit, OnDestroy {
   /** Sidebar sections dynamically generated per role */
   protected readonly nav = computed(() => {
     const isSuper = this.role() === 'Super Admin';
-    const isCompanyAdmin = this.role() === 'Company Admin';
     const isEmp = this.role() === 'Employee';
     const count = this.pendingApprovalsCount();
 
@@ -174,7 +173,7 @@ export class ShellComponent implements OnInit, OnDestroy {
     }
 
     // 2. In Employee: strictly self-service items under employee control
-    if (isEmp) {
+    if (isEmp && !this.session.isCustomRole()) {
       return NAV_CONFIG['Employee'];
     }
 
@@ -240,7 +239,7 @@ export class ShellComponent implements OnInit, OnDestroy {
       }
 
       let path = isEmp && rawRoute === '/dashboard' ? '/me/dashboard' : (isEmp && rawRoute === '/employee-profile' ? '/me/profile' : rawRoute);
-      const badge = i.title === 'Approvals' && count > 0 ? `${count}` : (i.badge || undefined);
+      const badge = i.route === '/approvals' && count > 0 ? `${count}` : (i.badge || undefined);
 
       return {
         icon: iconKey,
@@ -252,55 +251,60 @@ export class ShellComponent implements OnInit, OnDestroy {
       };
     };
 
-    // 2. For Company Admin (Admin):
-    // Full catalogue with Overview, HR Modules, and Master Setup (Settings, Reports),
-    // with ERP, Face Kiosk, Key Group, Navigation, Permissions, Roles excluded from the main menu bar.
-    if (isCompanyAdmin) {
-      const sections = ['Overview', 'HR Modules'];
-      const result: { section: string; items: { icon: IconName; label: string; path: string; badge?: string; queryParams?: Record<string, string>; isSubItem?: boolean }[] }[] = [];
-
-      for (const sec of sections) {
-        const items: { icon: IconName; label: string; path: string; badge?: string; queryParams?: Record<string, string>; isSubItem?: boolean }[] = MASTER_NAV_CATALOGUE
-          .filter((item) => item.section === sec && !isExcludedFromSidebar(item.path, item.label))
-          .map((item) => {
-            const badge = item.label === 'Approvals' && count > 0 ? `${count}` : undefined;
-            return {
-              icon: item.icon,
-              label: item.label,
-              path: item.path,
-              badge,
-              queryParams: item.queryParams,
-              isSubItem: item.isSubItem,
-            };
-          });
-
-        // Also check if backendItems has any custom navigation items in this section that are not in MASTER_NAV_CATALOGUE
-        if (backendItems.length > 0) {
-          const existingPaths = new Set(items.map((i) => (i.path || '').toLowerCase()));
-          const existingLabels = new Set(items.map((i) => (i.label || '').toLowerCase()));
-
-          for (const bItem of backendItems) {
-            if (isExcludedFromSidebar(bItem.route, bItem.title)) continue;
-            const bSection = getSection(bItem);
-            if (bSection === sec) {
-              const bRoute = (bItem.route || '').toLowerCase();
-              const bTitle = (bItem.title || '').toLowerCase();
-              if (!existingPaths.has(bRoute) && !existingLabels.has(bTitle)) {
-                items.push(parseBackendItem(bItem, false));
-              }
-            }
-          }
+    // Puts the menu in the order saved in Settings > Navigation. An item that is not in the saved list stays
+    // next to the item it already follows.
+    const inSavedOrder = <T extends { label: string; path: string; queryParams?: Record<string, string> }>(
+      menu: { section: string; items: T[] }[]
+    ): { section: string; items: T[] }[] => {
+      if (backendItems.length === 0) return menu;
+      const pathKey = (i: { path: string; queryParams?: Record<string, string> }) => `${i.path}|${i.queryParams?.['tab'] ?? ''}`.toLowerCase();
+      const byPath = new Map<string, number>();
+      const byLabel = new Map<string, number>();
+      let position = 0;
+      const walk = (list: any[]): void => {
+        for (const i of list) {
+          position++;
+          const key = pathKey(parseBackendItem(i));
+          const label = (i.title || '').toLowerCase();
+          if (!byPath.has(key)) byPath.set(key, position);
+          if (!byLabel.has(label)) byLabel.set(label, position);
+          walk(i.children || []);
         }
+      };
+      walk(backendItems);
 
-        if (items.length > 0) {
-          result.push({ section: sec, items });
-        }
+      let last = 0;
+      const ordered = menu
+        .flatMap((s) => s.items.map((item) => {
+          last = byPath.get(pathKey(item)) ?? byLabel.get(item.label.toLowerCase()) ?? last;
+          return { section: s.section, item, at: last };
+        }))
+        .sort((a, b) => a.at - b.at);
+
+      const groups: { section: string; items: T[] }[] = [];
+      for (const { section, item } of ordered) {
+        const current = groups.at(-1);
+        if (current?.section === section) current.items.push(item);
+        else groups.push({ section, items: [item] });
       }
+      // The headings only make sense while each group stays together.
+      return groups.length === new Set(groups.map((g) => g.section)).size
+        ? groups
+        : [{ section: 'Menu', items: ordered.map((o) => o.item) }];
+    };
 
-      return result;
+    // Company-made role: the employee pages, then the modules the server gave this role.
+    if (isEmp) {
+      const own = NAV_CONFIG['Employee'];
+      const ownLabels = new Set(own.flatMap((s) => s.items.map((i) => i.label.toLowerCase())));
+      const given = backendItems
+        .filter((i) => !!i.route && !['/dashboard', '/employee-profile'].includes(i.route) && !i.route.startsWith('/me/') && !isExcludedFromSidebar(i.route, i.title))
+        .map((i) => parseBackendItem(i))
+        .map((i) => ({ ...i, label: !ownLabels.has(i.label.toLowerCase()) ? i.label : i.path === '/settings' ? 'Company Settings' : `Team ${i.label}` }));
+      return given.length > 0 ? [...own, { section: 'Modules', items: given }] : own;
     }
 
-    // 3. For other roles (Employee, Manager, HR Manager):
+    // Company Admin, HR Manager: the names, icons, order and status saved in Settings > Navigation.
     const hasMeaningfulBackendItems = backendItems.length > 1 || (backendItems.length === 1 && backendItems[0].route !== '/settings' && backendItems[0].title !== 'Settings');
 
     if (hasMeaningfulBackendItems) {
@@ -326,7 +330,7 @@ export class ShellComponent implements OnInit, OnDestroy {
           }
         }
       }
-      return result;
+      return inSavedOrder(result);
     }
 
     // Fallback: evaluate through permission matrix
@@ -360,6 +364,11 @@ export class ShellComponent implements OnInit, OnDestroy {
     }
 
     return result;
+  });
+
+  /** Settings > Navigation asks for this after every save, so the menu changes without a page reload. */
+  private readonly navRefresh = effect(() => {
+    if (this.ui.navigationRefresh() > 0) untracked(() => this.loadUserNavigation());
   });
 
   protected readonly notifState = inject(NotificationStateService);
@@ -463,7 +472,7 @@ export class ShellComponent implements OnInit, OnDestroy {
   }
 
   private loadUserNavigation(): void {
-    if (!this.session.isAuthenticated() || this.role() === 'Employee') return;
+    if (!this.session.isAuthenticated() || (this.role() === 'Employee' && !this.session.isCustomRole())) return;
     this.api.userNavigation().subscribe({
       next: (items) => {
         this.perms.syncFromUserNavigation(items || []);

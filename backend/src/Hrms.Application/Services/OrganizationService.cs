@@ -629,7 +629,7 @@ public sealed class OrganizationService : IOrganizationService
             s.DailyHours, s.WorkingDays, s.MonthlyWeekOffDay, s.MonthlyWeekOffWeeks,
             s.DefaultPayrollGroupId,
             s.DefaultPayrollGroupId.HasValue && groups.TryGetValue(s.DefaultPayrollGroupId.Value, out var gn) ? gn : null,
-            s.LateGraceMinutes)).ToList();
+            s.LateGraceMinutes, WeekOffRules.Of(s))).ToList();
     }
 
     private async Task<PayrollGroup?> ValidateDefaultPayrollGroupAsync(Guid? payrollGroupId, CancellationToken ct)
@@ -677,6 +677,19 @@ public sealed class OrganizationService : IOrganizationService
         return (day, parsed.Count > 0 ? string.Join(",", parsed) : null);
     }
 
+    /// <summary>What is sent is all the shift has afterwards; earlier rules never stay behind.</summary>
+    private static void ApplyWeekOffRules(Shift shift, SaveShiftRequest request)
+    {
+        if (request.WeekOffRules is not null)
+        {
+            WeekOffRules.Replace(shift, request.WeekOffRules);
+            return;
+        }
+
+        var (day, weeks) = ValidateMonthlyWeekOff(request.MonthlyWeekOffDay, request.MonthlyWeekOffWeeks);
+        WeekOffRules.Replace(shift, day is { } d && weeks is not null ? [new WeekOffRuleDto(d, weeks.Split(',').Select(int.Parse).ToList())] : []);
+    }
+
     public async Task<ShiftDto> CreateShiftAsync(SaveShiftRequest request, CancellationToken ct = default)
     {
         if (request.EndTime <= request.StartTime)
@@ -684,7 +697,6 @@ public sealed class OrganizationService : IOrganizationService
             throw new ValidationException("The shift end time must be after the start time.");
         }
 
-        var (weekOffDay, weekOffWeeks) = ValidateMonthlyWeekOff(request.MonthlyWeekOffDay, request.MonthlyWeekOffWeeks);
         var defaultGroup = await ValidateDefaultPayrollGroupAsync(request.DefaultPayrollGroupId, ct);
 
         var shift = new Shift
@@ -694,18 +706,17 @@ public sealed class OrganizationService : IOrganizationService
             EndTime = request.EndTime,
             DailyHours = request.DailyHours,
             WorkingDays = request.WorkingDays.Trim(),
-            MonthlyWeekOffDay = weekOffDay,
-            MonthlyWeekOffWeeks = weekOffWeeks,
             DefaultPayrollGroupId = defaultGroup?.Id,
             LateGraceMinutes = request.LateGraceMinutes ?? 15,
         };
 
+        ApplyWeekOffRules(shift, request);
         await _uow.Shifts.AddAsync(shift, ct);
         await _uow.SaveChangesAsync(ct);
         return new ShiftDto(
             shift.Id, shift.Name, shift.StartTime.ToString(), shift.EndTime.ToString(),
             shift.DailyHours, shift.WorkingDays, shift.MonthlyWeekOffDay, shift.MonthlyWeekOffWeeks,
-            defaultGroup?.Id, defaultGroup?.Name, shift.LateGraceMinutes);
+            defaultGroup?.Id, defaultGroup?.Name, shift.LateGraceMinutes, WeekOffRules.Of(shift));
     }
 
     public async Task<ShiftDto> UpdateShiftAsync(Guid id, SaveShiftRequest request, CancellationToken ct = default)
@@ -715,7 +726,6 @@ public sealed class OrganizationService : IOrganizationService
             throw new ValidationException("The shift end time must be after the start time.");
         }
 
-        var (weekOffDay, weekOffWeeks) = ValidateMonthlyWeekOff(request.MonthlyWeekOffDay, request.MonthlyWeekOffWeeks);
         var defaultGroup = await ValidateDefaultPayrollGroupAsync(request.DefaultPayrollGroupId, ct);
 
         var shift = await _uow.Shifts.GetByIdAsync(id, ct)
@@ -726,8 +736,7 @@ public sealed class OrganizationService : IOrganizationService
         shift.EndTime = request.EndTime;
         shift.DailyHours = request.DailyHours;
         shift.WorkingDays = request.WorkingDays.Trim();
-        shift.MonthlyWeekOffDay = weekOffDay;
-        shift.MonthlyWeekOffWeeks = weekOffWeeks;
+        ApplyWeekOffRules(shift, request);
         shift.DefaultPayrollGroupId = defaultGroup?.Id;
         if (request.LateGraceMinutes.HasValue)
         {
@@ -739,7 +748,7 @@ public sealed class OrganizationService : IOrganizationService
         return new ShiftDto(
             shift.Id, shift.Name, shift.StartTime.ToString(), shift.EndTime.ToString(),
             shift.DailyHours, shift.WorkingDays, shift.MonthlyWeekOffDay, shift.MonthlyWeekOffWeeks,
-            defaultGroup?.Id, defaultGroup?.Name, shift.LateGraceMinutes);
+            defaultGroup?.Id, defaultGroup?.Name, shift.LateGraceMinutes, WeekOffRules.Of(shift));
     }
 
     public async Task DeleteShiftAsync(Guid id, CancellationToken ct = default)

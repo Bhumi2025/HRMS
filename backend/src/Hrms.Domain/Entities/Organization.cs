@@ -66,6 +66,9 @@ public class Shift : BaseEntity
 
     public string? MonthlyWeekOffWeeks { get; set; }
 
+    /// <summary>Every extra week-off rule as "day:weeks" pairs, e.g. "6:2,4;1:1". Null on shifts saved before this existed.</summary>
+    public string? WeekOffRules { get; set; }
+
     public Guid? DefaultPayrollGroupId { get; set; }
 
     public PayrollGroup? DefaultPayrollGroup { get; set; }
@@ -198,6 +201,18 @@ public class LeaveType : BaseEntity
     public string Name { get; set; } = string.Empty;
 
     public int MaxDaysPerYear { get; set; }
+
+    /// <summary>"Yearly" gives the whole quota on 1 January; "Monthly" gives a twelfth each month.</summary>
+    public string CreditFrequency { get; set; } = "Yearly";
+
+    /// <summary>Unused days that move to the next year. 0 means none.</summary>
+    public decimal CarryForwardMaxDays { get; set; }
+
+    /// <summary>First year whose unused days are carried, so switching this on never hands out old balances.</summary>
+    public int? CarryForwardFromYear { get; set; }
+
+    /// <summary>Credit stops once the balance reaches this many days. Null means no limit.</summary>
+    public decimal? MaxBalance { get; set; }
 
     public bool IsPaid { get; set; } = true;
 

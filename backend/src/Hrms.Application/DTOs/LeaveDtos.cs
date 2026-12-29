@@ -9,14 +9,21 @@ public sealed record LeaveTypeDto(
     int MaxDaysPerYear,
     bool IsPaid,
     string Color,
-    string? Description);
+    string? Description,
+    string CreditFrequency = "Yearly",
+    decimal CarryForwardMaxDays = 0,
+    decimal? MaxBalance = null,
+    int? CarryForwardFromYear = null);
 
 public sealed record SaveLeaveTypeRequest(
     [Required, MaxLength(80)] string Name,
     [Range(0, 365)] int MaxDaysPerYear,
     bool IsPaid,
     string Color,
-    string? Description);
+    string? Description,
+    string CreditFrequency = "Yearly",
+    [Range(0, 365)] decimal CarryForwardMaxDays = 0,
+    [Range(0.5, 1000)] decimal? MaxBalance = null);
 
 public sealed record LeaveRequestDto(
     Guid Id,
@@ -33,7 +40,10 @@ public sealed record LeaveRequestDto(
     string SubmittedLabel,
     string? DecisionNote = null,
     DateTime? DecidedAtUtc = null,
-    bool IsHalfDay = false);
+    bool IsHalfDay = false,
+    string? HalfDaySession = null,
+    Guid? LeaveTypeId = null,
+    string? ChangeLog = null);
 
 public sealed record CreateLeaveRequest(
     Guid? EmployeeId,
@@ -41,7 +51,16 @@ public sealed record CreateLeaveRequest(
     DateOnly FromDate,
     DateOnly ToDate,
     [Required(ErrorMessage = "Enter the reason first"), MaxLength(500)] string Reason,
-    bool IsHalfDay = false);
+    bool IsHalfDay = false,
+    string? HalfDaySession = null);
+
+public sealed record UpdateLeaveRequest(
+    [Required] Guid LeaveTypeId,
+    DateOnly FromDate,
+    DateOnly ToDate,
+    [Required(ErrorMessage = "Enter the reason first"), MaxLength(500)] string Reason,
+    bool IsHalfDay = false,
+    string? HalfDaySession = null);
 
 public sealed record LeaveDecisionRequest(string? Note);
 
@@ -55,7 +74,9 @@ public sealed record LeaveBalanceDto(
     int Adjustments = 0,
     Guid? LeaveTypeId = null,
     bool IsPaid = true,
-    bool IsUnlimited = false);
+    bool IsUnlimited = false,
+    decimal CarriedForward = 0,
+    decimal Credited = 0);
 
 public sealed record AdjustLeaveBalanceRequest(
     [Required] Guid EmployeeId,

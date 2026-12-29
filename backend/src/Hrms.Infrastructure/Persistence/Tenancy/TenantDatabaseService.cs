@@ -466,6 +466,17 @@ public sealed class TenantDatabaseService : ITenantDatabaseService
         await db.SaveChangesAsync(ct);
     }
 
+    public async Task NotifyPasswordChangedAsync(string databaseName, string email, string how, CancellationToken ct = default)
+    {
+        await using var db = Create(databaseName);
+        var users = await db.Users.Include(u => u.Role).Include(u => u.Employee).AsNoTracking().ToListAsync(ct);
+        var normalized = email.Trim().ToUpperInvariant();
+        if (users.FirstOrDefault(u => u.NormalizedEmail == normalized) is not { } account) return;
+
+        db.Notifications.AddRange(PasswordNotice.For(users, account.FullName, account.Employee?.EmployeeCode, how));
+        await db.SaveChangesAsync(ct);
+    }
+
     public async Task SetUserPasswordAsync(string databaseName, string email, string passwordHash, CancellationToken ct = default)
     {
         await using var db = Create(databaseName);

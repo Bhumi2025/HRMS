@@ -136,7 +136,9 @@
                   <div class="req-details">{{ req.type }} · {{ req.detail }}</div>
                 </div>
                 <div class="approval-actions">
+                  @if (!session.isOwnRequest(req.employeeId)) {
                   <button class="btn-action btn-approve" (click)="approveRequest(req.id)" title="Approve">✓</button>
+                  }
                   <button aria-label="Reject" class="btn-action btn-reject" (click)="rejectRequest(req.id)" title="Reject">✕</button>
                 </div>
               </div>

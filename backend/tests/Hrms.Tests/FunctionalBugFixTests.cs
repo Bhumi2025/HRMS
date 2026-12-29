@@ -239,7 +239,7 @@ public sealed class FunctionalBugFixTests
         var self = new LeaveService(uow, new TestCurrentUser { Role = "Employee", EmployeeId = emp.Id });
         var monday = DateOnly.FromDateTime(DateTime.UtcNow).AddDays(14);
         while (monday.DayOfWeek != DayOfWeek.Monday || monday.AddDays(8).Year != monday.Year) monday = monday.AddDays(1);
-        CreateLeaveRequest Req(DateOnly from, DateOnly to, bool half = false) => new(emp.Id, type.Id, from, to, "Trip", half);
+        CreateLeaveRequest Req(DateOnly from, DateOnly to, bool half = false, string? session = "FirstHalf") => new(emp.Id, type.Id, from, to, "Trip", half, half ? session : null);
 
         // Friday to Monday is two working days, not four.
         var first = await self.CreateAsync(Req(monday.AddDays(4), monday.AddDays(7)));
@@ -248,7 +248,7 @@ public sealed class FunctionalBugFixTests
 
         var half = await self.CreateAsync(Req(monday, monday, half: true));
         Assert.Equal(0.5m, half.Days);
-        await self.CreateAsync(Req(monday, monday, half: true));
+        await self.CreateAsync(Req(monday, monday, half: true, session: "SecondHalf"));
         await Assert.ThrowsAsync<ConflictException>(() => self.CreateAsync(Req(monday, monday, half: true)));
         await Assert.ThrowsAsync<ValidationException>(() => self.CreateAsync(Req(monday.AddDays(1), monday.AddDays(2), half: true)));
 

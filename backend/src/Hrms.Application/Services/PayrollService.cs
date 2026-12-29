@@ -127,7 +127,7 @@ public sealed class PayrollService : IPayrollService
         var allEmployees = await _uow.Employees.ListWithDepartmentAsync(ct);
         var activeEmployees = SelectPayableEmployees(allEmployees, await LoadExitsAsync(ct), start, end);
 
-        // 2. Check for active employees missing compulsory bank details (Bank A/c No. & IFSC Code)
+        // 2. Employees paid by bank without account details. A reminder only: payroll runs however people are paid.
         var missingBankEmps = FindMissingBankDetails(activeEmployees);
 
         var pendingNames = new List<string>();
@@ -140,7 +140,7 @@ public sealed class PayrollService : IPayrollService
                 .ToList();
         }
 
-        var canRun = pendingLeaves.Count == 0 && missingBankEmps.Count == 0;
+        var canRun = pendingLeaves.Count == 0;
         var messages = new List<string>();
         if (pendingLeaves.Count > 0)
         {
@@ -148,11 +148,11 @@ public sealed class PayrollService : IPayrollService
         }
         if (missingBankEmps.Count > 0)
         {
-            messages.Add($"{missingBankEmps.Count} active employee(s) missing compulsory bank details (Bank A/c No. & IFSC Code).");
+            messages.Add($"{missingBankEmps.Count} employee(s) paid by bank have no account details yet. Payroll can still run.");
         }
 
         var message = canRun
-            ? "All pre-flight checks passed: 0 pending leaves, all active employees have verified bank details."
+            ? string.Join(" ", messages.Prepend("All checks passed: no pending leave."))
             : $"Pre-flight audit failed: {string.Join(" ", messages)}";
 
         return new PayrollPreflightCheckDto(
@@ -452,6 +452,7 @@ public sealed class PayrollService : IPayrollService
     private static List<string> FindMissingBankDetails(IEnumerable<Employee> employees) =>
         employees
             .Where(e =>
+                e.PaymentMode is PaymentMode.BankTransfer or PaymentMode.Wps &&
                 (string.IsNullOrWhiteSpace(e.AccountNumber) || string.IsNullOrWhiteSpace(e.IfscCode)) &&
                 !e.Banks.Any(b => !string.IsNullOrWhiteSpace(b.AccountNumber) && !string.IsNullOrWhiteSpace(b.IfscOrSwiftCode)))
             .Select(e => $"{e.FullName} ({e.EmployeeCode})")
@@ -476,15 +477,6 @@ public sealed class PayrollService : IPayrollService
         {
             canRun = false;
             blockReason = "There are no active employees to run payroll for.";
-        }
-        else if (canRun)
-        {
-            var missingBank = FindMissingBankDetails(ctx.ActiveEmployees);
-            if (missingBank.Count > 0)
-            {
-                canRun = false;
-                blockReason = $"Missing compulsory bank details (Bank A/c No. & IFSC) for: {string.Join(", ", missingBank)}.";
-            }
         }
 
         var roundedWorkingDays = (int)Math.Round(ctx.MonthlyWorkingDays);
@@ -556,13 +548,6 @@ public sealed class PayrollService : IPayrollService
         if (ctx.ActiveEmployees.Count == 0)
         {
             throw new ValidationException("There are no employees to run payroll for.");
-        }
-
-        var missingBankDetails = FindMissingBankDetails(ctx.ActiveEmployees);
-        if (missingBankDetails.Count > 0)
-        {
-            throw new ValidationException(
-                $"Cannot process payroll. Bank details (Bank A/c No. and IFSC Code) are compulsory and missing for {missingBankDetails.Count} active employee(s): {string.Join(", ", missingBankDetails)}. Please fill these missing bank details before running payroll.");
         }
 
         var overrideMap = new Dictionary<Guid, RunPayrollEmployeeOverrideRequest>();

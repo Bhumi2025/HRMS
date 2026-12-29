@@ -52,6 +52,31 @@ public class RegularizationRequest : BaseEntity
     public User? DecidedByUser { get; set; }
 }
 
+/// <summary>History of one attendance change made to many days or people at once.</summary>
+public class AttendanceBulkAction : BaseEntity
+{
+    public string Action { get; set; } = string.Empty;
+
+    public string Reason { get; set; } = string.Empty;
+
+    public DateOnly FromDate { get; set; }
+
+    public DateOnly ToDate { get; set; }
+
+    public int EmployeeCount { get; set; }
+
+    public int AppliedCount { get; set; }
+
+    public int SkippedCount { get; set; }
+
+    public Guid? DoneByUserId { get; set; }
+
+    public string DoneBy { get; set; } = string.Empty;
+
+    /// <summary>JSON list of every changed day with its old and new status.</summary>
+    public string Details { get; set; } = "[]";
+}
+
 public enum PunchType
 {
     ClockIn = 1,

@@ -141,6 +141,11 @@ export interface LeaveType {
   isPaid: boolean;
   color: string;
   description?: string | null;
+  /** "Yearly" gives the whole quota at once, "Monthly" one twelfth each month. */
+  creditFrequency?: string;
+  carryForwardMaxDays?: number;
+  carryForwardFromYear?: number | null;
+  maxBalance?: number | null;
 }
 
 export interface LeaveRequest {
@@ -159,6 +164,9 @@ export interface LeaveRequest {
   decisionNote?: string | null;
   decidedAtUtc?: string | null;
   isHalfDay?: boolean;
+  halfDaySession?: 'FirstHalf' | 'SecondHalf' | null;
+  leaveTypeId?: string | null;
+  changeLog?: string | null;
 }
 
 export interface LeaveBalance {
@@ -172,6 +180,8 @@ export interface LeaveBalance {
   leaveTypeId?: string | null;
   isPaid?: boolean;
   isUnlimited?: boolean;
+  carriedForward?: number;
+  credited?: number;
 }
 
 export interface AdjustLeaveBalanceRequest {
@@ -431,6 +441,7 @@ export interface ExpoAlert {
 
 export interface PendingApproval {
   id: string;
+  employeeId?: string;
   employeeName: string;
   type: string;
   detail: string;
@@ -813,6 +824,12 @@ export interface HolidayTemplateAssignmentDto {
   employeeName?: string | null;
 }
 
+/** One monthly week-off rule: this weekday is off in these weeks (1 to 5) of the month. */
+export interface WeekOffRule {
+  day: number;
+  weeks: number[];
+}
+
 export interface ShiftDto {
   id: string;
   name: string;
@@ -822,6 +839,7 @@ export interface ShiftDto {
   workingDays: string;
   monthlyWeekOffDay?: number | null;
   monthlyWeekOffWeeks?: string | null;
+  weekOffRules?: WeekOffRule[] | null;
   defaultPayrollGroupId?: string | null;
   defaultPayrollGroupName?: string | null;
   lateGraceMinutes?: number;
@@ -1393,4 +1411,43 @@ export interface CompleteOffboardingRequest {
   finalRemarks?: string | null;
 }
 
+// ── Bulk attendance change ──
+export interface BulkAttendanceRequest {
+  employeeIds: string[];
+  dates: string[];
+  action: string;
+  reason: string;
+  preview: boolean;
+  includeDaysOff: boolean;
+}
 
+export interface BulkAttendanceChange {
+  employeeCode: string;
+  employeeName: string;
+  date: string;
+  oldStatus: string;
+  newStatus: string;
+}
+
+export interface BulkAttendanceResult {
+  preview: boolean;
+  action: string;
+  employeeCount: number;
+  appliedCount: number;
+  skippedCount: number;
+  changes: BulkAttendanceChange[];
+  skipped: { employeeCode: string; employeeName: string; date: string; why: string }[];
+}
+
+export interface BulkAttendanceHistory {
+  id: string;
+  action: string;
+  reason: string;
+  fromDate: string;
+  toDate: string;
+  employeeCount: number;
+  appliedCount: number;
+  skippedCount: number;
+  doneBy: string;
+  createdAtUtc: string;
+}

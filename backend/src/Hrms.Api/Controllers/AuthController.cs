@@ -167,6 +167,12 @@ public sealed class AuthController : ControllerBase
         [FromBody] ChangePasswordRequest request,
         CancellationToken ct)
     {
+        // Stops someone at an unlocked computer from guessing the current password.
+        if (!EndpointRateLimiter.TryConsume(HttpContext, $"change-password:{User.GetUserId()}", 5, out var limited))
+        {
+            return limited!;
+        }
+
         var userId = User.GetUserId();
         if (userId is null) return Unauthorized();
 
@@ -194,8 +200,15 @@ public sealed class AuthController : ControllerBase
     [ProducesResponseType(typeof(ActivationInfoResponse), StatusCodes.Status200OK)]
     public async Task<ActionResult<ActivationInfoResponse>> ValidateActivation(
         [FromQuery] string token,
-        CancellationToken ct) =>
-        Ok(await _activation.ValidateAsync(token, ct));
+        CancellationToken ct)
+    {
+        if (!EndpointRateLimiter.TryConsume(HttpContext, "activation", 30, out var limited))
+        {
+            return limited!;
+        }
+
+        return Ok(await _activation.ValidateAsync(token, ct));
+    }
 
     /// <summary>Sets the company admin password from an activation token and signs them in.</summary>
     [HttpPost("activate")]
@@ -204,8 +217,15 @@ public sealed class AuthController : ControllerBase
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     public async Task<ActionResult<LoginResponse>> Activate(
         [FromBody] ActivateAccountRequest request,
-        CancellationToken ct) =>
-        Ok(await _activation.ActivateAsync(request, ct));
+        CancellationToken ct)
+    {
+        if (!EndpointRateLimiter.TryConsume(HttpContext, "activation", 30, out var limited))
+        {
+            return limited!;
+        }
+
+        return Ok(await _activation.ActivateAsync(request, ct));
+    }
 
     /// <summary>Validates an onboarded employee set-password token so the set-password screen can render.</summary>
     [HttpGet("set-password")]
@@ -213,8 +233,15 @@ public sealed class AuthController : ControllerBase
     [ProducesResponseType(typeof(SetPasswordInfoResponse), StatusCodes.Status200OK)]
     public async Task<ActionResult<SetPasswordInfoResponse>> ValidateSetPassword(
         [FromQuery] string token,
-        CancellationToken ct) =>
-        Ok(await _activation.ValidateSetPasswordAsync(token, ct));
+        CancellationToken ct)
+    {
+        if (!EndpointRateLimiter.TryConsume(HttpContext, "set-password", 30, out var limited))
+        {
+            return limited!;
+        }
+
+        return Ok(await _activation.ValidateSetPasswordAsync(token, ct));
+    }
 
     /// <summary>Sets the onboarded employee's password from their email link token and signs them in.</summary>
     [HttpPost("set-password")]
@@ -223,6 +250,13 @@ public sealed class AuthController : ControllerBase
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     public async Task<ActionResult<LoginResponse>> SetPassword(
         [FromBody] SetPasswordRequest request,
-        CancellationToken ct) =>
-        Ok(await _activation.SetPasswordAsync(request, ct));
+        CancellationToken ct)
+    {
+        if (!EndpointRateLimiter.TryConsume(HttpContext, "set-password", 30, out var limited))
+        {
+            return limited!;
+        }
+
+        return Ok(await _activation.SetPasswordAsync(request, ct));
+    }
 }

@@ -13,7 +13,7 @@ import { SelectComponent, SelectOption } from '../../shared/select.component';
 import { KeyGroupSelectComponent } from '../../shared/key-select.component';
 import { KeyGroupCacheService } from '../../core/services/key-group-cache.service';
 import { FaceRecognitionService } from '../../core/services/face-recognition.service';
-import { extractApiError, isValidEmail, validatePersonName } from '../../core/utils/validation.util';
+import { extractApiError, isValidEmail, validatePersonName, sameNameError } from '../../core/utils/validation.util';
 
 interface ProfileData {
   id: string;
@@ -1381,6 +1381,11 @@ export class EmployeeProfileComponent implements OnInit {
     const parts = personal.fullName.trim().split(/\s+/);
     const firstName = parts[0];
     const lastName = parts.length > 1 ? parts.slice(1).join(' ') : detail.lastName;
+    const sameName = sameNameError(firstName, detail.middleName, lastName);
+    if (sameName) {
+      this.toast.show(sameName, 'warning');
+      return;
+    }
 
     const body = {
       firstName,

@@ -203,9 +203,12 @@ public sealed class EmployeeService : IEmployeeService
 
     public async Task<EmployeeDetailDto> CreateAsync(CreateEmployeeRequest request, CancellationToken ct = default)
     {
-        var firstName = ValidatePersonName(request.FirstName, "First name", required: true, minLetters: 2)!;
-        var middleName = ValidatePersonName(request.MiddleName, "Middle name", required: false, minLetters: 1);
-        var lastName = ValidatePersonName(request.LastName, "Last name", required: true, minLetters: 1)!;
+        var firstName = PersonName.Clean(request.FirstName, "First name", required: true, minLetters: 2)!;
+        var middleName = PersonName.Clean(request.MiddleName, "Middle name", required: false, minLetters: 1);
+        var lastName = PersonName.Clean(request.LastName, "Last name", required: true, minLetters: 1)!;
+        PersonName.EnsureDifferent(firstName, middleName, lastName);
+
+        RoleGuard.EnsureCanAssign(_currentUser, request.RoleCode);
 
         if (string.IsNullOrWhiteSpace(request.JobTitle))
         {
@@ -391,10 +394,16 @@ public sealed class EmployeeService : IEmployeeService
                         ?? throw NotFoundException.For("Employee", id);
 
             await EnsureCallerCanEditEmployeeAsync(employee, ct);
+            RoleGuard.EnsureCanAssign(_currentUser, _currentUser.IsSelfServiceOnly() || _currentUser.EmployeeId == employee.Id ? null : request.RoleCode);
 
-            var firstName = ValidatePersonName(request.FirstName, "First name", required: true, minLetters: 2)!;
-            var middleName = ValidatePersonName(request.MiddleName, "Middle name", required: false, minLetters: 1);
-            var lastName = ValidatePersonName(request.LastName, "Last name", required: true, minLetters: 1)!;
+            var firstName = PersonName.Clean(request.FirstName, "First name", required: true, minLetters: 2)!;
+            var middleName = PersonName.Clean(request.MiddleName, "Middle name", required: false, minLetters: 1);
+            var lastName = PersonName.Clean(request.LastName, "Last name", required: true, minLetters: 1)!;
+            if (firstName != employee.FirstName || middleName != employee.MiddleName || lastName != employee.LastName)
+            {
+                // Names saved before this rule do not stop other edits.
+                PersonName.EnsureDifferent(firstName, middleName, lastName);
+            }
 
             var email = request.Email.Trim().ToLowerInvariant();
             if (!IsValidEmailFormat(email))
@@ -437,10 +446,16 @@ public sealed class EmployeeService : IEmployeeService
                 }
             }
 
-            if (_currentUser.IsSelfServiceOnly())
+            // Only an administrator may change the job and pay part of their own record.
+            var editingOwnRecord = _currentUser.IsAuthenticated && _currentUser.EmployeeId == employee.Id && !RoleGuard.IsAdmin(_currentUser.Role);
+            if (_currentUser.IsSelfServiceOnly() || editingOwnRecord)
             {
-                // Employees edit personal details only; job, pay, status and role stay as HR set them.
+                // Employees edit personal details only; job, pay, shift, status and role stay as HR set them.
                 _currentUser.EnsureCanAccessEmployee(employee.Id);
+                if (!string.IsNullOrWhiteSpace(request.Password))
+                {
+                    throw new ValidationException("Use Change Password to set a new password. It asks for your current one.");
+                }
                 request = request with
                 {
                     DepartmentId = employee.DepartmentId,
@@ -448,6 +463,7 @@ public sealed class EmployeeService : IEmployeeService
                     BranchId = employee.BranchId,
                     ReportingManagerId = employee.ReportingManagerId,
                     ReportsToRole = employee.ReportsToRole,
+                    ShiftId = employee.ShiftId ?? Guid.Empty,
                     JobTitle = employee.JobTitle,
                     Grade = employee.Grade,
                     EmploymentType = employee.EmploymentType,
@@ -570,6 +586,12 @@ public sealed class EmployeeService : IEmployeeService
             {
                 userToUpdate.PasswordHash = _passwordHasher.Hash(request.Password.Trim());
                 _uow.Users.Update(userToUpdate);
+
+                var roles = (await _uow.Roles.ListAsync(ct)).ToDictionary(r => r.Id);
+                var users = await _uow.Users.ListAsync(ct);
+                foreach (var u in users) u.Role ??= roles.GetValueOrDefault(u.RoleId);
+                await _uow.Notifications.AddRangeAsync(
+                    PasswordNotice.For(users, employee.FullName, employee.EmployeeCode, $"password was reset by {_currentUser.Email ?? "HR"}"), ct);
             }
         }
 
@@ -634,6 +656,8 @@ public sealed class EmployeeService : IEmployeeService
     {
         var employee = await _uow.Employees.GetByIdAsync(id, ct)
                        ?? throw NotFoundException.For("Employee", id);
+        RoleGuard.EnsureNotSelfService(_currentUser);
+        await RoleGuard.EnsureCanManageAsync(_uow, _currentUser, employee, ct);
 
         var subordinates = await _uow.Employees.ToListAsync(
             _uow.Employees.Query().Where(e => e.ReportingManagerId == id), ct);
@@ -714,6 +738,8 @@ public sealed class EmployeeService : IEmployeeService
 
     private async Task EnsureCallerCanEditEmployeeAsync(Employee target, CancellationToken ct)
     {
+        await RoleGuard.EnsureCanManageAsync(_uow, _currentUser, target, ct);
+
         var callerRole = _currentUser.Role?.Trim();
         if (string.IsNullOrWhiteSpace(callerRole))
         {
@@ -894,6 +920,9 @@ public sealed class EmployeeService : IEmployeeService
                        ?? await _uow.Employees.GetByIdAsync(id, ct)
                        ?? throw NotFoundException.For("Employee", id);
 
+        RoleGuard.EnsureNotSelfService(_currentUser);
+        await RoleGuard.EnsureCanManageAsync(_uow, _currentUser, employee, ct);
+
         employee.MobilePunchAllowed = allowed;
         var actor = _currentUser.Email ?? _currentUser.Role ?? "HR";
         var entry = $"[{DateTime.UtcNow:yyyy-MM-dd HH:mm} UTC] {(allowed ? "Enabled" : "Disabled")} by {actor}{(string.IsNullOrWhiteSpace(reason) ? "" : $" | Reason: {reason.Trim()}")}";
@@ -1014,6 +1043,10 @@ public sealed class EmployeeService : IEmployeeService
         var employee = await _uow.Employees.GetWithDetailsAsync(id, ct)
                        ?? throw NotFoundException.For("Employee", id);
 
+        // The reply holds a link that sets the account's password.
+        RoleGuard.EnsureNotSelfService(_currentUser);
+        await RoleGuard.EnsureCanManageAsync(_uow, _currentUser, employee, ct);
+
         var normEmail = employee.Email.Trim().ToUpperInvariant();
         var linkedUser = await _uow.Users.FirstOrDefaultAsync(
             _uow.Users.Query().Where(u => u.EmployeeId == id || u.NormalizedEmail == normEmail || u.Email == employee.Email),
@@ -1090,37 +1123,6 @@ public sealed class EmployeeService : IEmployeeService
         }
 
         return designation.Id;
-    }
-
-    private static string? ValidatePersonName(string? value, string fieldLabel, bool required, int minLetters)
-    {
-        if (string.IsNullOrWhiteSpace(value))
-        {
-            if (required)
-            {
-                throw new ValidationException($"{fieldLabel} is required.");
-            }
-            return null;
-        }
-
-        var clean = System.Text.RegularExpressions.Regex.Replace(value.Trim(), @"\s+", " ");
-        if (clean.Length > 50)
-        {
-            throw new ValidationException($"{fieldLabel} cannot exceed 50 characters.");
-        }
-
-        if (!System.Text.RegularExpressions.Regex.IsMatch(clean, @"^[\p{L}][\p{L}\s'\-.]*$"))
-        {
-            throw new ValidationException($"{fieldLabel} can only contain letters, spaces, hyphens, apostrophes, and periods (no numbers or symbols).");
-        }
-
-        var letterCount = clean.Count(char.IsLetter);
-        if (letterCount < minLetters)
-        {
-            throw new ValidationException($"{fieldLabel} must contain at least {minLetters} letter(s).");
-        }
-
-        return clean;
     }
 
     private static bool IsValidEmailFormat(string email)

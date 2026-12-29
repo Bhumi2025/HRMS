@@ -21,6 +21,10 @@ import {
   EmployeeDetail,
   EmployeeListItem,
   ExpoAlert,
+  BulkAttendanceChange,
+  BulkAttendanceHistory,
+  BulkAttendanceRequest,
+  BulkAttendanceResult,
   LeaveBalance,
   LeaveRequest,
   LeaveType,
@@ -289,6 +293,10 @@ export class ApiService {
     return this.http.post<LeaveRequest>(this.url('/leave/requests'), body);
   }
 
+  updateLeaveRequest(id: string, body: unknown): Observable<LeaveRequest> {
+    return this.http.put<LeaveRequest>(this.url(`/leave/requests/${id}`), body);
+  }
+
   approveLeave(id: string, note?: string): Observable<LeaveRequest> {
     return this.http.post<LeaveRequest>(this.url(`/leave/requests/${id}/approve`), { note: note ?? null });
   }
@@ -330,6 +338,18 @@ export class ApiService {
     return this.http.get<MonthlyMusterDay[]>(this.url(`/attendance/muster/${employeeId}`), {
       params: toParams({ year, month, search }),
     });
+  }
+
+  bulkAttendance(body: BulkAttendanceRequest): Observable<BulkAttendanceResult> {
+    return this.http.post<BulkAttendanceResult>(this.url('/attendance/bulk'), body);
+  }
+
+  bulkAttendanceHistory(): Observable<BulkAttendanceHistory[]> {
+    return this.http.get<BulkAttendanceHistory[]>(this.url('/attendance/bulk/history'));
+  }
+
+  bulkAttendanceDetails(id: string): Observable<BulkAttendanceChange[]> {
+    return this.http.get<BulkAttendanceChange[]>(this.url(`/attendance/bulk/history/${id}`));
   }
 
   regularizations(): Observable<Regularization[]> {

@@ -219,6 +219,7 @@ public sealed class RoleService : IRoleService
     {
         var code = request.Code.Trim();
         var name = request.Name.Trim();
+        EnsureNotReserved(code, name);
 
         var existing = await _uow.Roles.FirstOrDefaultAsync(
             _uow.Roles.Query().Where(r => r.Code.ToLower() == code.ToLower() || r.Name.ToLower() == name.ToLower()), ct);
@@ -283,6 +284,17 @@ public sealed class RoleService : IRoleService
             throw new ValidationException("System role codes cannot be modified.");
         }
 
+        // Access is decided by these names, so renaming one would change what people may do.
+        if (role.IsSystem && !string.Equals(role.Name, name, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new ValidationException("System role names cannot be modified.");
+        }
+
+        if (!role.IsSystem)
+        {
+            EnsureNotReserved(code, name);
+        }
+
         role.Name = name;
         if (!role.IsSystem)
         {
@@ -295,6 +307,14 @@ public sealed class RoleService : IRoleService
 
         var count = await _uow.Users.CountQueryAsync(_uow.Users.Query().Where(u => u.RoleId == id), ct);
         return new RoleDto(role.Id, role.Code, role.Name, role.Description, role.IsSystem, count);
+    }
+
+    private static void EnsureNotReserved(string code, string name)
+    {
+        if (RoleGuard.IsReserved(code) || RoleGuard.IsReserved(name))
+        {
+            throw new ValidationException("This name is reserved for a built-in role. Choose a different code and name.");
+        }
     }
 
     public async Task DeleteRoleAsync(Guid id, CancellationToken ct = default)
@@ -328,11 +348,21 @@ public sealed class RoleService : IRoleService
 
 public sealed class NavigationService : INavigationService
 {
-    private readonly IUnitOfWork _uow;
+    /// <summary>The permission check finds a module by these codes, so they must neither change nor disappear.</summary>
+    public static readonly string[] BuiltInCodes =
+        ["DASH", "COMP", "EMPL", "PROF", "SHIF", "ATTD", "LEAV", "PAYR", "PAYS", "ONBD", "OFFB", "APPR", "REPT", "SETT"];
 
-    public NavigationService(IUnitOfWork uow)
+    private static bool IsBuiltIn(string? code) => BuiltInCodes.Contains(code?.Trim(), StringComparer.OrdinalIgnoreCase);
+
+    private bool CallerIsNotAdmin => _currentUser is { IsAuthenticated: true } && !RoleGuard.IsAdmin(_currentUser.Role);
+
+    private readonly IUnitOfWork _uow;
+    private readonly ICurrentUser? _currentUser;
+
+    public NavigationService(IUnitOfWork uow, ICurrentUser? currentUser = null)
     {
         _uow = uow;
+        _currentUser = currentUser;
     }
 
     public async Task<IReadOnlyList<NavigationItemDto>> GetNavigationTreeAsync(CancellationToken ct = default)
@@ -456,10 +486,44 @@ public sealed class NavigationService : INavigationService
         }).ToList();
     }
 
+    /// <summary>Someone who is not an administrator cannot raise their own access or hand out more than they have.</summary>
+    private async Task EnsureCanGrantAsync(Role role, SaveRolePermissionsRequest request, CancellationToken ct)
+    {
+        if (_currentUser is not { IsAuthenticated: true } || RoleGuard.IsAdmin(_currentUser.Role)) return;
+
+        var own = RoleGuard.Normalize(_currentUser.Role);
+        if (RoleGuard.IsAdmin(role.Code) || own == RoleGuard.Normalize(role.Code) || own == RoleGuard.Normalize(role.Name))
+        {
+            throw new ForbiddenException("Only an administrator can change the permissions of this role.");
+        }
+
+        var ownRole = (await _uow.Roles.ListAsync(ct)).FirstOrDefault(r => RoleGuard.Normalize(r.Name) == own || RoleGuard.Normalize(r.Code) == own);
+        var held = ownRole is null
+            ? []
+            : (await _uow.RoleNavigations.ToListAsync(_uow.RoleNavigations.Query().Where(r => r.RoleId == ownRole.Id), ct))
+                .GroupBy(r => r.NavigationItemId)
+                .ToDictionary(g => g.Key, g => g.First());
+
+        foreach (var wanted in request.Permissions)
+        {
+            held.TryGetValue(wanted.NavigationItemId, out var mine);
+            var full = mine?.IsFull == true;
+            if ((wanted.IsFull && !full) ||
+                (wanted.IsView && !(full || mine?.IsView == true)) ||
+                (wanted.IsCreate && !(full || mine?.IsCreate == true)) ||
+                (wanted.IsEdit && !(full || mine?.IsEdit == true)) ||
+                (wanted.IsDelete && !(full || mine?.IsDelete == true)))
+            {
+                throw new ForbiddenException("You cannot give a role more access than you have yourself.");
+            }
+        }
+    }
+
     public async Task SaveRolePermissionsAsync(SaveRolePermissionsRequest request, CancellationToken ct = default)
     {
         var role = await _uow.Roles.GetByIdAsync(request.RoleId, ct)
                    ?? throw NotFoundException.For("Role", request.RoleId);
+        await EnsureCanGrantAsync(role, request, ct);
 
         var existing = await _uow.RoleNavigations.ToListAsync(
             _uow.RoleNavigations.Query().Where(r => r.RoleId == request.RoleId), ct);
@@ -529,6 +593,11 @@ public sealed class NavigationService : INavigationService
         var title = request.Title.Trim();
         var route = request.Route.Trim();
 
+        if (CallerIsNotAdmin && IsBuiltIn(code))
+        {
+            throw new ForbiddenException($"Code '{code}' belongs to a built-in page. Please use another code.");
+        }
+
         var existingCode = await _uow.NavigationItems.FirstOrDefaultAsync(
             _uow.NavigationItems.Query().Where(n => n.Code.ToLower() == code.ToLower()), ct);
         if (existingCode != null)
@@ -595,6 +664,16 @@ public sealed class NavigationService : INavigationService
         var code = request.Code.Trim();
         var route = request.Route.Trim();
 
+        if (!nav.Code.Equals(code, StringComparison.OrdinalIgnoreCase) && (IsBuiltIn(nav.Code) || (CallerIsNotAdmin && IsBuiltIn(code))))
+        {
+            throw new ValidationException("The code of a built-in page cannot be changed, because permissions depend on it.");
+        }
+        if (nav.Code.Equals("SETT", StringComparison.OrdinalIgnoreCase) &&
+            (!request.IsActive || request.ParentId is not null || !route.Equals(nav.Route, StringComparison.OrdinalIgnoreCase)))
+        {
+            throw new ValidationException("Settings must stay active, at the top level and on its own page. You can change its name, icon and order.");
+        }
+
         // Only check code conflict if the code is actually changing to another item's code
         if (!string.IsNullOrWhiteSpace(code) && !nav.Code.Equals(code, StringComparison.OrdinalIgnoreCase))
         {
@@ -649,6 +728,11 @@ public sealed class NavigationService : INavigationService
         if (nav.Code == "SETT" || nav.Route.Equals("/settings", StringComparison.OrdinalIgnoreCase))
         {
             throw new ValidationException("The core Settings navigation module cannot be deleted.");
+        }
+
+        if (IsBuiltIn(nav.Code))
+        {
+            throw new ValidationException("Built-in pages cannot be deleted. Make it inactive to hide it from the menu.");
         }
 
         // Unlink or delete children

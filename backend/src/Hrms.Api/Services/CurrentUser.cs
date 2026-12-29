@@ -7,6 +7,9 @@ namespace Hrms.Api.Services;
 /// <summary>Reads the authenticated principal from the current HTTP context.</summary>
 public sealed class CurrentUser : ICurrentUser
 {
+    /// <summary>Set by the permission filter for this request only.</summary>
+    public const string OwnRecordsOnlyKey = "hrms.own-records-only";
+
     private readonly IHttpContextAccessor _accessor;
 
     public CurrentUser(IHttpContextAccessor accessor)
@@ -32,6 +35,8 @@ public sealed class CurrentUser : ICurrentUser
         Guid.TryParse(Principal?.FindFirstValue("companyId"), out var id) ? id : null;
 
     public string? ClientUserAgent => _accessor.HttpContext?.Request.Headers["User-Agent"].ToString();
+
+    public bool IsLimitedToOwnRecords => _accessor.HttpContext?.Items.ContainsKey(OwnRecordsOnlyKey) ?? false;
 
     public bool IsInRole(string role) => Principal?.IsInRole(role) ?? false;
 }

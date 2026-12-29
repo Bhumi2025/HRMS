@@ -303,6 +303,7 @@ export const routes: Routes = [
       { path: '', pathMatch: 'full', redirectTo: 'dashboard' },
     ],
   },
-  { path: '**', redirectTo: 'login' },
+  // Unknown address: the home page when signed in, the login page otherwise.
+  { path: '**', redirectTo: '' },
 ];
 

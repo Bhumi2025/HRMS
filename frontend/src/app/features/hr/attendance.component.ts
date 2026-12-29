@@ -12,6 +12,7 @@ import { UiService } from '../../core/services/ui.service';
 import { extractApiError } from '../../core/utils/validation.util';
 import { TablePaginationComponent, paginateSlice } from '../../shared/table-pagination.component';
 import { NoAutofillDirective } from '../../shared/no-autofill.directive';
+import { BulkAttendanceComponent } from './bulk-attendance.component';
 import { SelectComponent, SelectOption } from '../../shared/select.component';
 import { Time12hPickerComponent, normalizeTime24h } from '../../shared/time-12h-picker.component';
 import { serverSearch } from '../../core/server-search';
@@ -97,7 +98,7 @@ interface MusterDay {
 
 @Component({
   selector: 'app-attendance',
-  imports: [CommonModule, FormsModule, IconDirective, RouterModule, TablePaginationComponent, NoAutofillDirective, SelectComponent, Time12hPickerComponent],
+  imports: [CommonModule, FormsModule, IconDirective, RouterModule, TablePaginationComponent, NoAutofillDirective, SelectComponent, Time12hPickerComponent, BulkAttendanceComponent],
   template: `
     <!-- Top Action Header -->
     @if (tab() !== 'muster') {
@@ -265,13 +266,12 @@ interface MusterDay {
         </div>
 
         <div class="table-wrap custom-scroll daily-punch-table-wrap">
-          <table class="daily-punch-table" style="width: 100%; min-width: 1080px; border-collapse: collapse;">
-            <thead style="position: sticky; top: 0; z-index: 5; background: var(--surface, #fff); box-shadow: 0 1px 2px rgba(0,0,0,0.06);">
+          <table class="daily-punch-table" style="width: 100%; min-width: 960px;">
+            <thead>
               <tr>
-                <th style="min-width: 180px;">Employee</th>
+                <th class="pin-1">Employee</th>
+                <th class="pin-2">Date</th>
                 <th style="min-width: 110px;">Department</th>
-                <th style="min-width: 100px;">Date</th>
-                <th style="min-width: 85px;">Day Status</th>
                 <th style="min-width: 90px;">Check In</th>
                 <th style="min-width: 90px;">Check Out</th>
                 <th style="min-width: 95px;">Work Hours</th>
@@ -282,7 +282,7 @@ interface MusterDay {
             <tbody>
               @for (row of paginatedDailyRows(); track row.id) {
                 <tr>
-                  <td>
+                  <td class="pin-1">
                     <div class="table-avatar" style="cursor: pointer;" (click)="viewEmployeeMuster(row.id)">
                       <div class="avatar-placeholder avatar-sm" style="background: var(--p-soft); color: var(--p); font-weight: 700;">
                         {{ row.employeeName.charAt(0) }}
@@ -293,13 +293,8 @@ interface MusterDay {
                       </div>
                     </div>
                   </td>
+                  <td class="pin-2" style="font-size: 13px; font-weight: 600;">{{ row.date }}</td>
                   <td style="font-size: 13px; color: var(--muted);">{{ row.department }}</td>
-                  <td style="font-size: 13px; font-weight: 600;">{{ row.date }}</td>
-                  <td>
-                    <span class="day-status-pill" [style.background]="row.dayStatusBg" [style.color]="row.dayStatusColor">
-                      {{ row.dayStatusBadge }}
-                    </span>
-                  </td>
                   <td style="font-size: 13px; font-weight: 700; color: var(--text);">
                     {{ row.checkIn || '—' }}
                   </td>
@@ -322,7 +317,7 @@ interface MusterDay {
                 </tr>
               } @empty {
                 <tr>
-                  <td colspan="9" style="text-align: center; padding: 36px 20px; color: var(--muted);">
+                  <td colspan="8" style="text-align: center; padding: 36px 20px; color: var(--muted);">
                     <div style="display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px;">
                       <div style="font-size: 13px; font-weight: 500;">
                         @if (searchKeyword() || filterStatus()) {
@@ -494,6 +489,11 @@ interface MusterDay {
               >
                 View Details
               </button>
+              @if (canBulkEdit()) {
+                <button type="button" class="btn btn-outline btn-sm" (click)="showBulk.set(true)" style="font-weight: 600;" title="Change many days or employees at once">
+                  Change Many Days
+                </button>
+              }
               @if (perms.canCreate('Attendance')) {
                 <button type="button" class="btn btn-primary btn-sm" (click)="openQuickPunchModal()" style="display: inline-flex; align-items: center; gap: 6px; font-weight: 600;">
                   + Add Attendance
@@ -588,7 +588,7 @@ interface MusterDay {
                   (click)="scrollToToday()"
                   title="Jump to Today's timeline"
                 >
-                  📍 Today
+                  Today
                 </button>
 
                 <!-- View mode toggle (Timeline vs Table) -->
@@ -720,90 +720,58 @@ interface MusterDay {
                 </div>
               }
 
-              <!-- ── VIEW 2: 15-COLUMN MUSTER TABLE (TABLE MODE) ── -->
+              <!-- ── VIEW 2: MUSTER TABLE (TABLE MODE) ── -->
               @if (musterViewMode() === 'table') {
-                <div class="table-wrap" style="overflow-x: auto;">
+                <div class="table-wrap muster-table-wrap">
                   <table class="muster-data-table">
                     <thead>
                       <tr>
-                        <th>Date</th>
-                        <th>Display Name</th>
-                        <th>Day Status</th>
-                        <th>Attendance Status</th>
-                        <th>Attendance Action</th>
-                        <th>Clock IN</th>
-                        <th>Clock OUT</th>
-                        <th>Total Time</th>
-                        <th>Break Hours</th>
-                        <th>Productive Hours</th>
+                        <th class="pin-1">Employee</th>
+                        <th class="pin-2">Date</th>
+                        <th>Status</th>
+                        <th>Clock In</th>
+                        <th>Clock Out</th>
+                        <th>Worked</th>
+                        <th>Break</th>
                         <th>Extra Time</th>
                         <th>Shift</th>
-                        <th>Location</th>
-                        <th>Job</th>
                         <th style="text-align: center;">Actions</th>
                       </tr>
                     </thead>
                     <tbody>
                       @for (day of paginatedMusterDays(); track day.dateStr) {
                         <tr [class.row-weekend]="day.isWeekend" [class.row-today]="day.isToday">
-                          <td class="cell-date">{{ day.dateFormatted }}</td>
-                          <td class="cell-name"><span class="name-text">{{ selectedEmployee()?.fullName || '—' }}</span></td>
+                          <td class="pin-1 cell-name"><span class="name-text">{{ selectedEmployee()?.fullName || '—' }}</span></td>
+                          <td class="pin-2 cell-date">{{ day.dateFormatted }}</td>
                           <td>
-                            <span class="day-status-pill" [style.background]="day.dayStatusBg" [style.color]="day.dayStatusColor">
-                              {{ day.dayStatusBadge }}
-                            </span>
-                          </td>
-                          <td>
-                            @if (day.attendanceIcon === '⚠️') {
-                              <span class="status-icon-box warn" title="Ongoing or Incomplete Punch">⚠️</span>
-                            } @else if (day.attendanceIcon === 'P') {
-                              <span class="status-icon-box success" title="Present">P</span>
-                            } @else if (day.attendanceIcon === 'A') {
-                              <span class="status-icon-box danger" title="Absent">A</span>
-                            } @else if (day.attendanceIcon === 'L') {
-                              <span class="status-icon-box warn" title="Late Arrival">L</span>
-                            } @else {
-                              <span class="status-icon-dash">—</span>
-                            }
-                          </td>
-                          <td>
-                            <div class="action-select-box" style="padding: 4px 10px;">
-                              <span class="action-bullet"
-                                [class.bullet-ongoing]="day.actionStatus === 'On Going'"
-                                [class.bullet-present]="day.actionStatus === 'Present (P)'"
-                                [class.bullet-weekend]="day.actionStatus === 'Weekend'"
-                                [class.bullet-absent]="day.actionStatus === 'Absent (A)'"
-                              ></span>
-                              <span style="font-size: 12.5px; font-weight: 600;">{{ day.actionStatus }}</span>
-                            </div>
+                            <span class="day-status-pill" [style.background]="day.dayStatusBg" [style.color]="day.dayStatusColor">{{ day.actionStatus }}</span>
                           </td>
                           <td class="cell-clock-in">
                             @if (day.inTime !== '—') {
-                              <span class="time-with-icon">{{ day.inTime }} <span class="punch-device-badge">💻</span></span>
+                              <span class="time-with-icon">{{ day.inTime }}</span>
                             } @else { <span class="dash">—</span> }
                           </td>
                           <td class="cell-clock-out">
                             @if (day.outTime !== '—') {
-                              <span class="time-with-icon" [class.early-out-text]="day.isEarlyOut">{{ day.outTime }} <span class="punch-device-badge">💻</span></span>
+                              <span class="time-with-icon" [class.early-out-text]="day.isEarlyOut">{{ day.outTime }}</span>
                             } @else { <span class="dash">—</span> }
                           </td>
-                          <td class="cell-total-time" [class.time-short]="day.workHoursRaw > 0 && day.workHoursRaw < 8" [class.time-good]="day.workHoursRaw >= 8">{{ day.totalTimeStr }}</td>
-                          <td>{{ day.breakHoursStr }}</td>
-                          <td>{{ day.productiveHoursStr }}</td>
+                          <td class="cell-total-time" [class.time-short]="day.workHoursRaw > 0 && day.workHoursRaw < 8" [class.time-good]="day.workHoursRaw >= 8">{{ day.productiveHoursStr }}</td>
+                          <td>
+                            @if (day.breakHoursStr !== '00 H : 00 M') { {{ day.breakHoursStr }} } @else { <span class="dash">—</span> }
+                          </td>
                           <td [class.extra-positive]="day.extraTimeStr !== '—'">{{ day.extraTimeStr }}</td>
                           <td>
                             @if (day.shiftName && day.shiftName !== '—') {
-                              <span class="shift-badge-link">{{ day.shiftName }}</span>
+                              <span class="shift-name">{{ day.shiftName }}</span>
                             } @else {
                               <span class="dash">—</span>
                             }
                           </td>
-                          <td>{{ day.locationName }}</td>
-                          <td>{{ day.jobRole }}</td>
                           <td style="text-align: center;">
                             <div class="row-actions-group">
-                              <button type="button" class="action-icon-btn" (click)="openDayDetails(day)" title="View Punch Timeline">👁️</button>
-                              <button type="button" class="action-icon-btn" (click)="openRegularizeForDay(day)" title="Regularize Punch">✏️</button>
+                              <button type="button" class="action-icon-btn" (click)="openDayDetails(day)" title="View punches" aria-label="View punches"><span [appIcon]="'eye'"></span></button>
+                              <button type="button" class="action-icon-btn" (click)="openRegularizeForDay(day)" title="Correct attendance" aria-label="Correct attendance"><span [appIcon]="'edit'"></span></button>
                             </div>
                           </td>
                         </tr>
@@ -817,6 +785,16 @@ interface MusterDay {
           </div>
         </div>
       </div>
+    }
+
+    @if (showBulk()) {
+      <app-bulk-attendance
+        [employees]="employees()"
+        [startMonth]="selectedMusterMonth()"
+        [startEmployeeId]="selectedMusterEmpId()"
+        (closed)="showBulk.set(false)"
+        (applied)="reloadAfterBulk()"
+      />
     }
 
     <!-- TAB 3: REGULARIZATION REQUESTS -->
@@ -862,7 +840,11 @@ interface MusterDay {
                   <td>
                     @if (r.status === 'Pending') {
                       <div class="flex gap-1">
-                        <button class="btn btn-outline btn-xs" style="color: var(--success); border-color: var(--success);" (click)="regAction(r, 'Approved')">Approve</button>
+                        @if (!session.isOwnRequest(r.employeeId)) {
+                          <button class="btn btn-outline btn-xs" style="color: var(--success); border-color: var(--success);" (click)="regAction(r, 'Approved')">Approve</button>
+                        } @else {
+                          <span class="own-request" style="font-size: 12px; color: var(--muted)">Someone else must approve this</span>
+                        }
                         <button class="btn btn-outline btn-xs" style="color: var(--danger); border-color: var(--danger);" (click)="regAction(r, 'Rejected')">Reject</button>
                       </div>
                     } @else {
@@ -1209,13 +1191,12 @@ interface MusterDay {
     }
 
     <style>
-      /* ── Prevent whole-page scroll: attendance fills viewport, table scrolls internally ── */
+      /* The page scrolls when it is taller than the window. Hiding the overflow cut off the tabs, names and menus. */
       :host {
         display: flex;
         flex-direction: column;
-        flex: 1;
-        min-height: 0;
-        overflow: hidden;
+        flex: 1 0 auto;
+        min-width: 0;
       }
 
       .daily-punch-widget .card-header {
@@ -1658,22 +1639,17 @@ interface MusterDay {
         display: flex;
         flex-direction: column;
         min-width: 0;
-        overflow: hidden;
       }
       .roster-name-title {
         font-size: 12px;
         font-weight: 700;
         color: var(--text);
-        white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
+        overflow-wrap: anywhere;
       }
       .roster-code-sub {
         font-size: 10px;
         color: var(--muted);
-        white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
+        overflow-wrap: anywhere;
       }
       .roster-clock-right {
         display: flex;
@@ -1746,6 +1722,7 @@ interface MusterDay {
         box-shadow: 0 1px 3px rgba(0,0,0,0.02);
       }
       .profile-left {
+        min-width: 0;
         display: flex;
         align-items: center;
         gap: 14px;
@@ -1762,7 +1739,7 @@ interface MusterDay {
         align-items: center;
         justify-content: center;
       }
-      .profile-texts { display: flex; flex-direction: column; gap: 4px; }
+      .profile-texts { min-width: 0; overflow-wrap: anywhere; display: flex; flex-direction: column; gap: 4px; }
       .profile-name {
         font-size: 17px;
         font-weight: 800;
@@ -1794,6 +1771,7 @@ interface MusterDay {
       }
       .profile-actions {
         display: flex;
+        flex-wrap: wrap;
         align-items: center;
         gap: 8px;
       }
@@ -2313,10 +2291,68 @@ interface MusterDay {
         overflow: hidden;
         box-shadow: 0 1px 3px rgba(0,0,0,0.02);
       }
+      /* Header, employee and date stay in place while the table scrolls. */
+      .daily-punch-table,
+      .muster-data-table {
+        border-collapse: separate;
+        border-spacing: 0;
+      }
+      .daily-punch-table thead th,
+      .muster-data-table thead th {
+        position: sticky;
+        top: 0;
+        z-index: 4;
+        background: var(--surface-2, var(--surface));
+      }
+      .pin-1,
+      .pin-2 {
+        position: sticky;
+        z-index: 2;
+        background: var(--surface) !important;
+      }
+      .pin-1 {
+        left: 0;
+        width: 210px;
+        min-width: 210px;
+        max-width: 210px;
+        white-space: normal !important;
+        overflow-wrap: anywhere;
+      }
+      .pin-2 {
+        left: 210px;
+        min-width: 116px;
+        box-shadow: 1px 0 0 var(--border);
+      }
+      thead .pin-1,
+      thead .pin-2 {
+        z-index: 6 !important;
+      }
+      @media (max-width: 768px) {
+        .pin-1 {
+          width: 124px;
+          min-width: 124px;
+          max-width: 124px;
+          padding-left: 8px !important;
+          padding-right: 6px !important;
+        }
+        .pin-1 .avatar-placeholder {
+          display: none;
+        }
+        .pin-2 {
+          left: 124px;
+          min-width: 92px;
+          padding-left: 6px !important;
+          padding-right: 6px !important;
+        }
+      }
+      .muster-table-wrap {
+        overflow: auto;
+        max-height: max(320px, calc(100vh - 430px));
+      }
       .muster-data-table {
         width: 100%;
-        border-collapse: collapse;
-        font-size: 12px;
+        font-size: 13px;
+        font-variant-numeric: tabular-nums;
       }
       .muster-data-table th {
         background: var(--bg);
@@ -2325,31 +2361,40 @@ interface MusterDay {
         font-weight: 700;
         text-transform: uppercase;
         letter-spacing: 0.4px;
-        padding: 11px 12px;
+        padding: 13px 14px;
         border-bottom: 1px solid var(--border);
         text-align: left;
         white-space: nowrap;
       }
       .muster-data-table td {
-        padding: 9px 12px;
+        padding: 8px 14px;
         border-bottom: 1px solid var(--border);
         vertical-align: middle;
         white-space: nowrap;
       }
-      .muster-data-table tr:hover td { background: rgba(0, 0, 0, 0.015); }
-      .row-weekend td { background: rgba(241, 245, 249, 0.4); }
-      .row-today td { background: rgba(59, 130, 246, 0.04); }
+      .muster-data-table tbody tr:last-child td { border-bottom: none; }
+      .muster-data-table .row-weekend td { background: var(--bg) !important; }
+      .muster-data-table tbody tr:hover td,
+      .muster-data-table .row-today td { background: var(--info-soft) !important; }
+      .muster-data-table .row-today .pin-1 { box-shadow: inset 3px 0 0 var(--p); }
 
       .cell-date { font-weight: 700; color: var(--text); }
       .name-text { color: var(--muted); font-weight: 500; }
       .day-status-pill {
-        display: inline-block;
-        font-size: 11px;
-        font-weight: 800;
-        padding: 2px 8px;
-        border-radius: 6px;
-        text-align: center;
-        min-width: 28px;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 11.5px;
+        font-weight: 700;
+        padding: 4px 11px;
+        border-radius: 999px;
+      }
+      .day-status-pill::before {
+        content: '';
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: currentColor;
       }
       .status-icon-box {
         width: 22px;
@@ -2391,31 +2436,26 @@ interface MusterDay {
       }
 
       .time-with-icon { display: inline-flex; align-items: center; gap: 5px; font-weight: 700; }
-      .punch-device-badge { font-size: 10px; opacity: 0.7; }
       .early-out-text { color: #dc2626 !important; font-weight: 800; }
       .cell-total-time { font-weight: 700; }
       .time-short { color: #0284c7; }
       .time-good { color: var(--text); }
       .extra-positive { color: #16a34a; font-weight: 700; }
-      .shift-badge-link {
-        color: #0284c7;
-        font-weight: 700;
-        font-size: 11px;
-        cursor: pointer;
-        text-decoration: underline;
-        text-decoration-style: dotted;
-      }
+      .shift-name { color: var(--text); font-weight: 500; }
       .row-actions-group { display: inline-flex; gap: 6px; align-items: center; }
       .action-icon-btn {
-        background: none;
-        border: none;
+        display: inline-grid;
+        place-items: center;
+        width: 28px;
+        height: 28px;
+        background: var(--surface);
+        color: var(--muted);
+        border: 1px solid var(--border);
+        border-radius: 8px;
         cursor: pointer;
-        font-size: 13px;
-        padding: 2px 4px;
-        border-radius: 4px;
-        transition: background 0.15s ease;
+        transition: color 0.15s ease, border-color 0.15s ease;
       }
-      .action-icon-btn:hover { background: var(--bg); }
+      .action-icon-btn:hover { color: var(--p); border-color: var(--p); }
       .dash { color: var(--muted); }
 
       .daily-punch-widget {
@@ -2431,6 +2471,7 @@ interface MusterDay {
         overflow-y: auto !important;
         -webkit-overflow-scrolling: touch !important;
         min-height: 380px;
+        max-height: max(380px, calc(100vh - 420px));
         flex: 1;
         scrollbar-width: thin;
         scrollbar-color: var(--p) rgba(0, 0, 0, 0.08);
@@ -2457,7 +2498,8 @@ interface MusterDay {
         .time-mgmt-layout {
           flex-direction: column;
         }
-        .time-mgmt-sidebar {
+        .time-mgmt-sidebar,
+        .time-mgmt-detail {
           width: 100%;
         }
         .six-stats-grid {
@@ -2498,7 +2540,7 @@ interface MusterDay {
           overflow-x: auto !important;
         }
         .daily-punch-table {
-          min-width: 1080px !important;
+          min-width: 960px !important;
         }
         .mobile-scroll-hint {
           display: flex !important;
@@ -2557,7 +2599,7 @@ export class AttendanceComponent implements OnInit, AfterViewInit, OnDestroy {
   protected readonly ui = inject(UiService);
   protected readonly toast = inject(ToastService);
   protected readonly perms = inject(PermissionService);
-  private readonly session = inject(SessionService);
+  protected readonly session = inject(SessionService);
   private readonly api = inject(ApiService);
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
@@ -2610,6 +2652,7 @@ export class AttendanceComponent implements OnInit, AfterViewInit, OnDestroy {
   protected readonly dailyRows = signal<DynamicAttendanceRow[]>([]);
   protected readonly musterDays = signal<MusterDay[]>([]);
   protected readonly showRegModal = signal(false);
+  protected readonly showBulk = signal(false);
   protected readonly showPunchModal = signal(false);
   protected readonly showManualModal = signal(false);
   protected readonly savingManual = signal(false);
@@ -3097,7 +3140,7 @@ export class AttendanceComponent implements OnInit, AfterViewInit, OnDestroy {
     setTimeout(() => {
       const rosterEl = document.getElementById('roster-emp-' + id);
       if (rosterEl) {
-        rosterEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        this.scrollInside(rosterEl, '.roster-scroll-container', 'smooth');
       }
     }, 60);
   }
@@ -3181,8 +3224,18 @@ export class AttendanceComponent implements OnInit, AfterViewInit, OnDestroy {
   protected scrollToToday(smooth: boolean = true): void {
     const todayEl = document.getElementById('muster-day-today');
     if (todayEl) {
-      todayEl.scrollIntoView({ behavior: smooth ? 'smooth' : 'auto', block: 'center' });
+      this.scrollInside(todayEl, '.timeline-widget-scroll', smooth ? 'smooth' : 'auto');
     }
+  }
+
+  /** Scrolls only the list the item is in. scrollIntoView also moved the page and hid the tabs and the name. */
+  private scrollInside(item: HTMLElement, listSelector: string, behavior: ScrollBehavior): void {
+    const list = item.closest(listSelector);
+    if (!list) return;
+    const box = list.getBoundingClientRect();
+    const own = item.getBoundingClientRect();
+    if (own.top >= box.top && own.bottom <= box.bottom) return;
+    list.scrollBy({ top: own.top - box.top - (box.height - own.height) / 2, behavior });
   }
 
   protected getEmpTodayCheckIn(employeeId: string): string {
@@ -3282,8 +3335,10 @@ export class AttendanceComponent implements OnInit, AfterViewInit, OnDestroy {
           const outTime12 = this.formatTime12(d.checkOut);
 
           const workHours = d.workHours || 0;
-          const isLateIn = !!(d.checkIn && this.isLateCheckIn(d.checkIn));
-          const isEarlyOut = !!(d.checkOut && this.isEarlyCheckOut(d.checkOut));
+          // A half day starts later or ends earlier by nature, so it is neither late nor an early exit.
+          const isHalfDay = d.status === 'HalfDay';
+          const isLateIn = !isHalfDay && !!(d.checkIn && this.isLateCheckIn(d.checkIn));
+          const isEarlyOut = !isHalfDay && !!(d.checkOut && this.isEarlyCheckOut(d.checkOut));
 
           let dayStatusBadge: 'FD' | 'HD' | 'WK' | 'AB' | 'LV' | 'HL' | 'OD' | '—' = 'FD';
           let dayStatusColor = 'var(--success-text)';
@@ -3291,6 +3346,10 @@ export class AttendanceComponent implements OnInit, AfterViewInit, OnDestroy {
 
           if (d.status === 'Weekend' && !hasWorkActivity) {
             dayStatusBadge = 'WK';
+            dayStatusColor = 'var(--info-text)';
+            dayStatusBg = 'var(--info-soft)';
+          } else if (d.status === 'Holiday' && !hasWorkActivity) {
+            dayStatusBadge = 'HL';
             dayStatusColor = 'var(--info-text)';
             dayStatusBg = 'var(--info-soft)';
           } else if (d.status === 'OnLeave') {
@@ -3333,17 +3392,23 @@ export class AttendanceComponent implements OnInit, AfterViewInit, OnDestroy {
           if ((d.status === 'Present' || hasWorkActivity) && (!d.checkOut || d.checkOut === '—')) {
             actionStatus = 'On Going';
           } else if (d.status === 'Present' || (hasWorkActivity && d.status !== 'HalfDay')) {
-            actionStatus = 'Present (P)';
+            actionStatus = d.status === 'Late' || isLateIn ? 'Late' : 'Present (P)';
           } else if (d.status === 'Weekend' && !hasWorkActivity) {
-            actionStatus = 'Weekend';
+            actionStatus = 'Week Off';
+          } else if (d.status === 'Holiday') {
+            actionStatus = 'Holiday';
+          } else if (d.status === 'Late') {
+            actionStatus = 'Late';
           } else if (d.status === 'Absent') {
             actionStatus = 'Absent (A)';
           } else if (d.status === 'HalfDay') {
             actionStatus = 'Half Day';
           } else if (d.status === 'OnLeave') {
             actionStatus = 'On Leave';
-          } else if (isFuture) {
-            actionStatus = 'Scheduled';
+          } else {
+            // Nothing was recorded, so it must not look like a present day. The server sends past days without
+            // a record as Absent, except the ones before the employee joined.
+            actionStatus = isFuture ? 'Scheduled' : isToday ? 'No Punch Yet' : 'Before Joining';
           }
 
           // Durations (calculated dynamically from real punches & break minutes)
@@ -4344,24 +4409,30 @@ export class AttendanceComponent implements OnInit, AfterViewInit, OnDestroy {
     return s === 'Approved' ? 'badge-success' : s === 'Rejected' ? 'badge-danger' : 'badge-warning';
   }
 
+  /** The server allows this for HR and administrators only. */
+  protected canBulkEdit(): boolean {
+    return ['Super Admin', 'Company Admin', 'HR Manager'].includes(this.session.activeRole() ?? '');
+  }
+
+  protected reloadAfterBulk(): void {
+    this.generateMuster();
+  }
+
   protected exportCsv(): void {
     if (this.tab() === 'muster') {
       const emp = this.selectedEmployee();
-      const headers = ['Date', 'Day', 'Day Status', 'Status', 'In Time', 'Out Time', 'Total Hours', 'Break Hours', 'Productive Hours', 'Extra Time', 'Shift', 'Location'];
+      const headers = ['Date', 'Day', 'Status', 'In Time', 'Out Time', 'Worked', 'Break', 'Extra Time', 'Shift'];
       const rows = this.musterDays().map((d) =>
         [
           `"${d.dateFormatted}"`,
           d.dayOfWeek,
-          d.dayStatusBadge,
-          d.status,
+          d.actionStatus,
           d.inTime,
           d.outTime,
-          `"${d.totalTimeStr}"`,
-          `"${d.breakHoursStr}"`,
           `"${d.productiveHoursStr}"`,
+          `"${d.breakHoursStr}"`,
           `"${d.extraTimeStr}"`,
-          d.shiftName,
-          d.locationName,
+          `"${d.shiftName}"`,
         ].join(',')
       );
       const csv = [headers.join(','), ...rows].join('\n');
@@ -4376,9 +4447,9 @@ export class AttendanceComponent implements OnInit, AfterViewInit, OnDestroy {
       return;
     }
 
-    const headers = ['Employee Code', 'Employee Name', 'Department', 'Date', 'Day Status', 'Check In', 'Check Out', 'Hours', 'Status'];
+    const headers = ['Employee Code', 'Employee Name', 'Department', 'Date', 'Check In', 'Check Out', 'Hours', 'Status'];
     const rows = this.filteredDailyRows().map((r) =>
-      [r.employeeCode, `"${r.employeeName}"`, `"${r.department}"`, r.date, r.dayStatusBadge, r.checkIn, r.checkOut, r.workHours, r.status].join(',')
+      [r.employeeCode, `"${r.employeeName}"`, `"${r.department}"`, r.date, r.checkIn, r.checkOut, r.workHours, r.status].join(',')
     );
     const csv = [headers.join(','), ...rows].join('\n');
     const blob = new Blob([csv], { type: 'text/csv' });
@@ -4534,11 +4605,11 @@ export class AttendanceComponent implements OnInit, AfterViewInit, OnDestroy {
         dayType: this.newReg.shiftMode,
       })
       .subscribe({
-        next: () => {
+        next: (saved) => {
           this.showRegModal.set(false);
           this.newReg.reason = '';
           this.toast.show(
-            this.canReg()
+            saved.status === 'Approved'
               ? 'Attendance timing updated & applied directly!'
               : 'Regularization request submitted for HR approval!'
           );
@@ -4569,7 +4640,7 @@ export class AttendanceComponent implements OnInit, AfterViewInit, OnDestroy {
         this.generateMuster();
       },
       error: (err) => {
-        this.toast.show(err?.error?.message || `Failed to ${newStatus.toLowerCase()} request`, 'danger');
+        this.toast.show(extractApiError(err, `Failed to ${newStatus.toLowerCase()} request`), 'danger');
       },
     });
   }

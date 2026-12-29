@@ -103,7 +103,7 @@ public sealed class ApprovalService : IApprovalService
         _ = await _uow.Employees.GetByIdAsync(employeeId, ct)
             ?? throw NotFoundException.For("Employee", employeeId);
 
-        var isHrDirect = _currentUser.IsHrOrAdmin();
+        var isHrDirect = _currentUser.IsHrOrAdmin() && !await RoleGuard.IsOwnRequestAsync(_uow, _currentUser, employeeId, ct);
         var approval = new ApprovalRequest
         {
             EmployeeId = employeeId,
@@ -170,7 +170,8 @@ public sealed class ApprovalService : IApprovalService
 
             if (approved)
             {
-                await LeaveService.EnsureNoOverlapAsync(_uow, leave.EmployeeId, leave.FromDate, leave.ToDate, leave.IsHalfDay, leave.Id, false, ct);
+                await RoleGuard.EnsureNotOwnRequestAsync(_uow, _currentUser, leave.EmployeeId, ct);
+                await LeaveService.EnsureCanApproveAsync(_uow, leave, ct);
             }
 
             leave.Status = approved ? LeaveStatus.Approved : LeaveStatus.Rejected;
@@ -217,6 +218,11 @@ public sealed class ApprovalService : IApprovalService
             throw new ConflictException("This approval has already been decided.");
         }
 
+        if (approved)
+        {
+            await RoleGuard.EnsureNotOwnRequestAsync(_uow, _currentUser, approval.EmployeeId, ct);
+        }
+
         approval.Status = approved ? ApprovalStatus.Approved : ApprovalStatus.Rejected;
         approval.DecidedAtUtc = DateTime.UtcNow;
         approval.DecidedByUserId = _currentUser.UserId;
@@ -248,9 +254,12 @@ public sealed class ApprovalService : IApprovalService
 
     public async Task<int> ApproveAllAsync(CancellationToken ct = default)
     {
-        var pendingApprovals = await _uow.Approvals.ListPendingAsync(ct);
-        foreach (var approval in pendingApprovals.Where(a => a.Type != ApprovalType.Leave))
+        var total = 0;
+        foreach (var approval in (await _uow.Approvals.ListPendingAsync(ct)).Where(a => a.Type != ApprovalType.Leave))
         {
+            // The caller's own requests stay pending for someone else.
+            if (await RoleGuard.IsOwnRequestAsync(_uow, _currentUser, approval.EmployeeId, ct)) continue;
+            total++;
             approval.Status = ApprovalStatus.Approved;
             approval.DecidedAtUtc = DateTime.UtcNow;
             approval.DecidedByUserId = _currentUser.UserId;
@@ -277,7 +286,6 @@ public sealed class ApprovalService : IApprovalService
             _uow.Regularizations.Query().Where(r => r.Status == ApprovalStatus.Pending),
             ct);
 
-        var total = pendingApprovals.Count(a => a.Type != ApprovalType.Leave);
         await _uow.SaveChangesAsync(ct);
 
         // Same checks as approving one by one. A request that can't be approved (it clashes with other
@@ -289,7 +297,7 @@ public sealed class ApprovalService : IApprovalService
                 await DecideAsync(id, true, null, ct);
                 total++;
             }
-            catch (ConflictException)
+            catch (Exception e) when (e is ConflictException or ForbiddenException)
             {
             }
         }
@@ -336,7 +344,7 @@ public sealed class ApprovalService : IApprovalService
         var name = l.Employee is null ? "—" : $"{l.Employee.FirstName} {l.Employee.LastName}".Trim();
         var typeName = l.LeaveType?.Name ?? "Leave";
         var reason = string.IsNullOrWhiteSpace(l.Reason) ? "" : $" ({l.Reason})";
-        var details = $"{l.Days:0.#} day(s) · {l.FromDate:dd/MM/yyyy} - {l.ToDate:dd/MM/yyyy}{reason}";
+        var details = $"{l.Days:0.#} day(s){LeaveService.SessionLabel(l.HalfDaySession)} · {l.FromDate:dd/MM/yyyy} - {l.ToDate:dd/MM/yyyy}{reason}";
         return new ApprovalDto(
             l.Id,
             l.EmployeeId,

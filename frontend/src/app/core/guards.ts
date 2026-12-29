@@ -35,13 +35,25 @@ export const superAdminGuard: CanActivateFn = () => {
  * Restricts administrative HR/Company modules to Super Admin, Company Admin, and HR Manager.
  * Employees attempting to access admin routes are redirected to their employee self-service dashboard (`/me/dashboard`).
  */
-export const nonEmployeeGuard: CanActivateFn = () => {
+export const nonEmployeeGuard: CanActivateFn = (_route, state) => {
   const session = inject(SessionService);
   const router = inject(Router);
-  if (session.role() === 'Employee') {
-    return router.parseUrl('/me/dashboard');
-  }
-  return true;
+  const perms = inject(PermissionService);
+  const api = inject(ApiService);
+  if (session.role() !== 'Employee') return true;
+
+  const own = router.parseUrl('/me/dashboard');
+  if (!session.isCustomRole() || state.url.startsWith('/dashboard')) return own;
+
+  // A company-made role may open the modules the server gives it.
+  if (perms.isSyncedForCurrentRole()) return perms.customRoleCanOpen(state.url) || own;
+  return api.userNavigation().pipe(
+    map((items) => {
+      perms.syncFromUserNavigation(items || []);
+      return perms.customRoleCanOpen(state.url) || own;
+    }),
+    catchError(() => of(own)),
+  );
 };
 
 /** Restricts Company Settings (Key Groups, Navigation, Roles) to Super Admin and Company Admin only. */

@@ -98,7 +98,12 @@ public sealed record ShiftDto(
     string? MonthlyWeekOffWeeks = null,
     Guid? DefaultPayrollGroupId = null,
     string? DefaultPayrollGroupName = null,
-    int LateGraceMinutes = 15);
+    int LateGraceMinutes = 15,
+    IReadOnlyList<WeekOffRuleDto>? WeekOffRules = null);
+
+/// <param name="Day">0 (Sunday) to 6 (Saturday).</param>
+/// <param name="Weeks">Weeks of the month, 1 to 5.</param>
+public sealed record WeekOffRuleDto(int Day, IReadOnlyList<int> Weeks);
 
 public sealed record SaveShiftRequest(
     [Required, MaxLength(80)] string Name,
@@ -109,4 +114,5 @@ public sealed record SaveShiftRequest(
     int? MonthlyWeekOffDay = null,
     [MaxLength(20)] string? MonthlyWeekOffWeeks = null,
     Guid? DefaultPayrollGroupId = null,
-    [Range(0, 240)] int? LateGraceMinutes = null);
+    [Range(0, 240)] int? LateGraceMinutes = null,
+    [MaxLength(7)] IReadOnlyList<WeekOffRuleDto>? WeekOffRules = null);

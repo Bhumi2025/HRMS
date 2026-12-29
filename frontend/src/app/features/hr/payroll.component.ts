@@ -622,19 +622,25 @@ export interface ComprehensivePayrollRow {
                     <div style="font-size: 12.5px; color: var(--text); margin-top: 2px;">{{ pv.blockReason }}</div>
                   </div>
                 </div>
-              } @else if (preflightResult() && ((preflightResult()!.missingBankDetailsCount || 0) > 0 || preflightResult()!.pendingLeavesCount > 0)) {
+              } @else if (preflightResult() && preflightResult()!.pendingLeavesCount > 0) {
                 <div style="background: rgba(245,158,11,0.09); border: 1.5px solid rgba(245,158,11,0.35); border-radius: 8px; padding: 12px 14px; margin-bottom: 14px; font-size: 12.5px;">
                   <strong style="color: #b45309;">Pre-Flight Action Required:</strong>
                   <span style="margin-left: 6px; color: var(--text);">{{ preflightResult()!.message }}</span>
                 </div>
               } @else if (!preflightResult()) {
                 <div style="background: rgba(245,158,11,0.09); border: 1.5px solid rgba(245,158,11,0.35); border-radius: 8px; padding: 12px 14px; margin-bottom: 14px; font-size: 12.5px;">
-                  {{ isCheckingPreflight() ? 'Checking pending leaves and bank details...' : 'Pending leaves and bank details could not be checked. Close this window and try again.' }}
+                  {{ isCheckingPreflight() ? 'Checking pending leaves...' : 'Pending leaves could not be checked. Close this window and try again.' }}
                 </div>
               } @else {
                 <div style="background: rgba(16,185,129,0.08); border: 1.5px solid rgba(16,185,129,0.3); border-radius: 8px; padding: 10px 14px; margin-bottom: 14px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 12.5px;">
                   <span style="font-weight: 700; color: #065f46;">Ready to finalize {{ previewRows().length }} employee(s) · {{ pv.workingDaysInMonth }} working days</span>
                   <span style="color: #047857;">Grouped staff use their Payroll Group % automatically; edit any amount below before confirming.</span>
+                </div>
+              }
+              @if (pv.canRun && preflightResult()?.missingBankEmployeeNames?.length) {
+                <div style="background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 10px 14px; margin-bottom: 14px; font-size: 12.5px;">
+                  <strong>No bank account saved for:</strong> {{ preflightResult()!.missingBankEmployeeNames!.join(', ') }}.
+                  <span style="color: var(--muted);">Payroll will still run. Add the account, or set their payment mode to Cash or Cheque.</span>
                 </div>
               }
             }
@@ -765,7 +771,7 @@ export interface ComprehensivePayrollRow {
             <button class="btn btn-outline" [disabled]="runningPayroll()" (click)="showRunModal.set(false)">Cancel</button>
             <button
               class="btn btn-primary"
-              [disabled]="isLoadingPreview() || runningPayroll() || !preflightResult() || !previewData()?.canRun || (preflightResult()?.pendingLeavesCount || 0) > 0 || (preflightResult()?.missingBankDetailsCount || 0) > 0 || previewRows().length === 0"
+              [disabled]="isLoadingPreview() || runningPayroll() || !preflightResult() || !previewData()?.canRun || (preflightResult()?.pendingLeavesCount || 0) > 0 || previewRows().length === 0"
               (click)="executeRunPayroll()"
             >
               {{ runningPayroll() ? 'Finalizing Payroll...' : 'Confirm & Finalize Payroll' }}
@@ -1916,14 +1922,6 @@ export class PayrollComponent implements OnInit, AfterViewInit {
     const pv = this.previewData();
     if (pv && !pv.canRun) {
       this.toast.show(pv.blockReason || 'Payroll cannot be finalized for this period yet.', 'danger');
-      return;
-    }
-
-    if (this.preflightResult() && (this.preflightResult()!.missingBankDetailsCount || 0) > 0) {
-      this.toast.show(
-        `Cannot run payroll: Compulsory bank details (Bank A/c No. & IFSC Code) are missing for: ${this.preflightResult()!.missingBankEmployeeNames?.join(', ')}. Please fill them first.`,
-        'danger'
-      );
       return;
     }
 

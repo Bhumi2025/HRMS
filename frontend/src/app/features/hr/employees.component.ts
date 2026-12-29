@@ -13,7 +13,7 @@ import { SelectComponent, SelectOption } from '../../shared/select.component';
 import { FaceRecognitionService } from '../../core/services/face-recognition.service';
 import { ConfirmDialogService } from '../../core/services/confirm-dialog.service';
 import { ACCEPT_IMG_TYPES, validateImageFile } from '../../core/utils/file-validator';
-import { extractApiError, isValidEmail, validatePersonName } from '../../core/utils/validation.util';
+import { extractApiError, isValidEmail, validatePersonName, sameNameError } from '../../core/utils/validation.util';
 import { NoAutofillDirective } from '../../shared/no-autofill.directive';
 import { serverSearch } from '../../core/server-search';
 import { map } from 'rxjs';
@@ -1096,6 +1096,11 @@ export class EmployeesComponent implements OnInit, AfterViewInit {
         const parts = f.name.trim().split(/\s+/);
         const firstName = parts[0];
         const lastName = parts.length > 1 ? parts.slice(1).join(' ') : detail.lastName;
+        const sameName = sameNameError(firstName, detail.middleName, lastName);
+        if (sameName) {
+          this.toast.show(sameName, 'warning');
+          return;
+        }
         const parsedSalary = this.parseMoney(f.salary);
         const deptId = this.departmentIds.get(f.dept) ?? detail.departmentId;
         const normalizedStatus = (f.status === 'On Leave' ? 'OnLeave' : f.status);

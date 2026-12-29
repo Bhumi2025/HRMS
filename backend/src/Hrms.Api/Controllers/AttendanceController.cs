@@ -175,4 +175,20 @@ public sealed class AttendanceController : ControllerBase
         await _attendance.RemoveFaceAsync(id, ct);
         return Ok(new { message = "Face biometric removed successfully." });
     }
+
+    // ── Monthly muster: one change for many days and people ──
+    [HttpPost("bulk")]
+    [Authorize(Policy = "HrAdmin")]
+    public async Task<ActionResult<BulkAttendanceResultDto>> ApplyBulk([FromBody] BulkAttendanceRequest request, CancellationToken ct) =>
+        Ok(await _attendance.ApplyBulkAttendanceAsync(request, ct));
+
+    [HttpGet("bulk/history")]
+    [Authorize(Policy = "HrAdmin")]
+    public async Task<ActionResult<IReadOnlyList<BulkAttendanceHistoryDto>>> BulkHistory(CancellationToken ct) =>
+        Ok(await _attendance.GetBulkAttendanceHistoryAsync(ct));
+
+    [HttpGet("bulk/history/{id:guid}")]
+    [Authorize(Policy = "HrAdmin")]
+    public async Task<ActionResult<IReadOnlyList<BulkAttendanceChangeDto>>> BulkChanges(Guid id, CancellationToken ct) =>
+        Ok(await _attendance.GetBulkAttendanceChangesAsync(id, ct));
 }

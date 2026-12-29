@@ -476,7 +476,7 @@ public sealed class AttendanceService : IAttendanceService
         }
         await EnsurePayrollMonthNotLockedAsync(request.Date, ct);
 
-        var isHrDirect = _currentUser.IsHrOrAdmin();
+        var isHrDirect = _currentUser.IsHrOrAdmin() && !await RoleGuard.IsOwnRequestAsync(_uow, _currentUser, employeeId, ct);
 
         var entity = new RegularizationRequest
         {
@@ -548,7 +548,6 @@ public sealed class AttendanceService : IAttendanceService
     {
         emp ??= entity.Employee ?? await _uow.Employees.GetWithDetailsAsync(entity.EmployeeId, ct)
                 ?? await _uow.Employees.GetByIdAsync(entity.EmployeeId, ct);
-        var (_, targetDailyHours, lateGraceMinutes, shiftStart, _) = GetShiftParameters(emp?.Shift);
         var (tz, _, _) = await GetCompanyTimeZoneAsync(ct);
 
         var dayStartUtc = TimeZoneInfo.ConvertTimeToUtc(entity.Date.ToDateTime(TimeOnly.MinValue), tz);
@@ -556,12 +555,32 @@ public sealed class AttendanceService : IAttendanceService
         var existingDayPunches = await _uow.Punches.ToListAsync(
             _uow.Punches.Query().Where(p => p.EmployeeId == entity.EmployeeId && p.PunchTime >= dayStartUtc && p.PunchTime < dayEndUtc),
             ct);
-        if (existingDayPunches.Count > 0)
+        var record = await _uow.Attendance.GetForEmployeeDateAsync(entity.EmployeeId, entity.Date, ct);
+        await WriteDayAsync(entity, emp, record, existingDayPunches, tz, null, ct);
+    }
+
+    private const int NoteLength = 250;
+
+    /// <summary>The column holds 250 characters, so the oldest text goes first and the newest reason always stays.</summary>
+    private static string AppendNote(string? existing, string note)
+    {
+        note = note.Length > NoteLength ? note[..NoteLength] : note;
+        var all = string.IsNullOrWhiteSpace(existing) ? note : $"{existing} | {note}";
+        return all.Length > NoteLength ? all[^NoteLength..] : all;
+    }
+
+    /// <summary>Writes one corrected day. The caller loads the day's record and punches, so many days can be loaded at once.</summary>
+    private async Task WriteDayAsync(
+        RegularizationRequest entity, Employee? emp, AttendanceRecord? record, IReadOnlyList<EmployeePunch> dayPunches,
+        TimeZoneInfo tz, string? note, CancellationToken ct)
+    {
+        var (_, targetDailyHours, lateGraceMinutes, shiftStart, _) = GetShiftParameters(emp?.Shift);
+        if (dayPunches.Count > 0)
         {
-            _uow.Punches.RemoveRange(existingDayPunches);
+            _uow.Punches.RemoveRange(dayPunches);
         }
 
-        var record = await _uow.Attendance.GetForEmployeeDateAsync(entity.EmployeeId, entity.Date, ct);
+        var notes = note is null ? null : AppendNote(record?.Notes, note);
         var isWeekendDay = string.Equals(entity.DayType, "Weekend", StringComparison.OrdinalIgnoreCase);
         var isAbsentDay = string.Equals(entity.DayType, "Absent", StringComparison.OrdinalIgnoreCase);
 
@@ -580,7 +599,7 @@ public sealed class AttendanceService : IAttendanceService
                     BreakMinutes = 0,
                     WorkHours = 0m,
                     Status = targetStatus,
-                    Notes = $"{statusPrefix}: {entity.Reason}",
+                    Notes = notes ?? AppendNote(null, $"{statusPrefix}: {entity.Reason}"),
                 };
                 await _uow.Attendance.AddAsync(record, ct);
             }
@@ -591,7 +610,7 @@ public sealed class AttendanceService : IAttendanceService
                 record.BreakMinutes = 0;
                 record.WorkHours = 0m;
                 record.Status = targetStatus;
-                record.Notes = $"{statusPrefix}: {entity.Reason}";
+                record.Notes = notes ?? AppendNote(null, $"{statusPrefix}: {entity.Reason}");
                 _uow.Attendance.Update(record);
             }
             return;
@@ -639,7 +658,7 @@ public sealed class AttendanceService : IAttendanceService
                 BreakMinutes = breakMinutes,
                 WorkHours = netWorkHours,
                 Status = status,
-                Notes = $"Regularized: {entity.Reason}"
+                Notes = notes ?? AppendNote(null, $"Regularized: {entity.Reason}")
             };
             await _uow.Attendance.AddAsync(record, ct);
         }
@@ -650,9 +669,7 @@ public sealed class AttendanceService : IAttendanceService
             record.BreakMinutes = breakMinutes;
             record.WorkHours = netWorkHours;
             record.Status = status;
-            record.Notes = string.IsNullOrWhiteSpace(record.Notes)
-                ? $"Regularized: {entity.Reason}"
-                : $"{record.Notes} | Regularized: {entity.Reason}";
+            record.Notes = notes ?? AppendNote(record.Notes, $"Regularized: {entity.Reason}");
             _uow.Attendance.Update(record);
         }
 
@@ -668,8 +685,8 @@ public sealed class AttendanceService : IAttendanceService
             EmployeeId = entity.EmployeeId,
             PunchTime = inUtc,
             PunchType = PunchType.ClockIn,
-            Note = $"Regularized: {entity.Reason}",
-            Device = "Regularization Approved",
+            Note = AppendNote(null, note ?? $"Regularized: {entity.Reason}"),
+            Device = note is null ? "Regularization Approved" : "Bulk Attendance (HR)",
             IsOpen = false
         }, ct);
 
@@ -678,10 +695,199 @@ public sealed class AttendanceService : IAttendanceService
             EmployeeId = entity.EmployeeId,
             PunchTime = outUtc,
             PunchType = PunchType.ClockOut,
-            Note = $"Regularized: {entity.Reason}",
-            Device = "Regularization Approved",
+            Note = AppendNote(null, note ?? $"Regularized: {entity.Reason}"),
+            Device = note is null ? "Regularization Approved" : "Bulk Attendance (HR)",
             IsOpen = false
         }, ct);
+    }
+
+    private const int MaxBulkDays = 5000;
+
+    public async Task<BulkAttendanceResultDto> ApplyBulkAttendanceAsync(BulkAttendanceRequest request, CancellationToken ct = default)
+    {
+        if (!IsHrOrAdminCaller())
+        {
+            throw new ForbiddenException("Only HR or an administrator can change attendance in bulk.");
+        }
+
+        // A half day is worked in the first or the second half of the shift. A plain "HalfDay" means the first half.
+        var action = request.Action?.Trim() switch
+        {
+            "FirstHalf" => "FirstHalf",
+            "SecondHalf" => "SecondHalf",
+            var other => NormalizeDayType(other),
+        };
+        if (action is not ("Present" or "HalfDay" or "FirstHalf" or "SecondHalf" or "Absent" or "Weekend"))
+        {
+            throw new ValidationException("Choose an action: Present, First Half, Second Half, Absent or Week Off.");
+        }
+        var isHalfDay = action is "HalfDay" or "FirstHalf" or "SecondHalf";
+        var dayType = isHalfDay ? "HalfDay" : action;
+        var actionText = action switch
+        {
+            "HalfDay" => "Half Day",
+            "FirstHalf" => "Half Day (First Half)",
+            "SecondHalf" => "Half Day (Second Half)",
+            "Weekend" => "Week Off",
+            _ => action,
+        };
+        var reason = request.Reason?.Trim() ?? string.Empty;
+        if (reason.Length < 3)
+        {
+            throw new ValidationException("A reason is required to change attendance in bulk.");
+        }
+
+        var dates = (request.Dates ?? []).Distinct().Order().ToList();
+        var employeeIds = (request.EmployeeIds ?? []).Distinct().ToList();
+        if (dates.Count == 0 || employeeIds.Count == 0)
+        {
+            throw new ValidationException("Select at least one date and one employee.");
+        }
+        if ((long)dates.Count * employeeIds.Count > MaxBulkDays)
+        {
+            throw new ValidationException($"That is too much for one change. Choose up to {MaxBulkDays:N0} days (employees times dates).");
+        }
+
+        // One finalized month stops the whole change, so nobody believes a paid month was altered.
+        foreach (var month in dates.Select(d => new DateOnly(d.Year, d.Month, 1)).Distinct())
+        {
+            await EnsurePayrollMonthNotLockedAsync(month, ct);
+        }
+
+        var (tz, _, _) = await GetCompanyTimeZoneAsync(ct);
+        var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(UtcNow, tz));
+        var from = dates[0];
+        var to = dates[^1];
+
+        var shifts = (await _uow.Shifts.ListAsync(ct)).ToDictionary(s => s.Id);
+        var employees = await _uow.Employees.ToListAsync(_uow.Employees.Query().Where(e => employeeIds.Contains(e.Id)), ct);
+        if (employees.Count != employeeIds.Count)
+        {
+            throw new NotFoundException("One or more selected employees no longer exist. Refresh the page and try again.");
+        }
+        foreach (var e in employees)
+        {
+            if (e.Shift is null && e.ShiftId is { } shiftId) e.Shift = shifts.GetValueOrDefault(shiftId);
+        }
+
+        var workingDaysPerWeek = (await _uow.CompanySettings.FirstOrDefaultAsync(
+            _uow.CompanySettings.Query().OrderBy(c => c.CreatedAtUtc), ct))?.WorkingDaysPerWeek ?? 5.0m;
+        var holidays = await _uow.Holidays.ToListAsync(
+            _uow.Holidays.Query().Where(h => h.Date <= to && (h.EndDate ?? h.Date) >= from), ct);
+        var leaves = (await _uow.LeaveRequests.ToListAsync(
+            _uow.LeaveRequests.Query().Where(l => employeeIds.Contains(l.EmployeeId) && l.Status == LeaveStatus.Approved && l.FromDate <= to && l.ToDate >= from), ct))
+            .ToLookup(l => l.EmployeeId);
+        var records = (await _uow.Attendance.ToListAsync(
+            _uow.Attendance.Query().Where(a => employeeIds.Contains(a.EmployeeId) && a.Date >= from && a.Date <= to), ct))
+            .GroupBy(a => (a.EmployeeId, a.Date)).ToDictionary(g => g.Key, g => g.First());
+        var startUtc = TimeZoneInfo.ConvertTimeToUtc(from.ToDateTime(TimeOnly.MinValue), tz);
+        var endUtc = TimeZoneInfo.ConvertTimeToUtc(to.AddDays(1).ToDateTime(TimeOnly.MinValue), tz);
+        var punches = (await _uow.Punches.ToListAsync(
+            _uow.Punches.Query().Where(p => employeeIds.Contains(p.EmployeeId) && p.PunchTime >= startUtc && p.PunchTime < endUtc), ct))
+            .ToLookup(p => (p.EmployeeId, DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(p.PunchTime, tz))));
+
+        var actor = _currentUser.Email ?? _currentUser.Role ?? "HR";
+        var note = $"[Bulk {action} by {actor} on {UtcNow:yyyy-MM-dd HH:mm} UTC] Reason: {reason}";
+        var changes = new List<BulkAttendanceChangeDto>();
+        var skipped = new List<BulkAttendanceSkipDto>();
+
+        foreach (var emp in employees.OrderBy(e => e.EmployeeCode))
+        {
+            var empHolidays = OrganizationService.ExpandHolidayMap(
+                holidays.Where(h => OrganizationService.HolidayAppliesToEmployee(h, emp)).ToList(), from, to);
+            var (_, dailyHours, _, shiftStart, _) = GetShiftParameters(emp.Shift);
+            var shiftEnd = emp.Shift?.EndTime ?? shiftStart.AddHours((double)dailyHours + 1);
+            var halfHours = (double)dailyHours / 2;
+            var inTime = action == "SecondHalf" ? shiftEnd.AddHours(-halfHours) : shiftStart;
+            var outTime = isHalfDay && action != "SecondHalf" ? shiftStart.AddHours(halfHours) : shiftEnd;
+            var applied = 0;
+            var isOwn = await RoleGuard.IsOwnRequestAsync(_uow, _currentUser, emp.Id, ct);
+
+            foreach (var date in dates)
+            {
+                var skip = isOwn ? "Your own attendance"
+                    : date > today ? "Future date"
+                    : date < emp.JoinDate ? "Before joining date"
+                    : leaves[emp.Id].Any(l => l.FromDate <= date && l.ToDate >= date) ? "Approved leave"
+                    : request.IncludeDaysOff || action == "Weekend" ? null
+                    : empHolidays.ContainsKey(date) ? "Holiday"
+                    : IsEmployeeWeekOff(emp, date, workingDaysPerWeek) ? "Week off"
+                    : null;
+                if (skip is not null)
+                {
+                    skipped.Add(new BulkAttendanceSkipDto(emp.EmployeeCode, emp.FullName, date, skip));
+                    continue;
+                }
+
+                records.TryGetValue((emp.Id, date), out var record);
+                changes.Add(new BulkAttendanceChangeDto(emp.EmployeeCode, emp.FullName, date, record?.Status.ToString() ?? "No record", action));
+                applied++;
+                if (request.Preview) continue;
+
+                await WriteDayAsync(
+                    new RegularizationRequest { EmployeeId = emp.Id, Date = date, DayType = dayType, InTime = inTime, OutTime = outTime, Reason = reason },
+                    emp, record, punches[(emp.Id, date)].ToList(), tz, note, ct);
+            }
+
+            if (request.Preview || applied == 0) continue;
+            var user = await _uow.Users.FirstOrDefaultAsync(_uow.Users.Query().Where(u => u.EmployeeId == emp.Id), ct);
+            if (user is null) continue;
+            var message = $"HR set {applied} day(s) between {from:MMM d} and {to:MMM d, yyyy} to {actionText}. Reason: {reason}";
+            await _uow.Notifications.AddAsync(new Notification
+            {
+                UserId = user.Id,
+                IconKey = "clock",
+                Title = "Attendance Updated",
+                Message = message.Length > 490 ? message[..490] : message,
+                TimeLabel = "Just now",
+            }, ct);
+        }
+
+        if (!request.Preview && changes.Count > 0)
+        {
+            await _uow.AttendanceBulkActions.AddAsync(new AttendanceBulkAction
+            {
+                Action = action,
+                Reason = reason,
+                FromDate = from,
+                ToDate = to,
+                EmployeeCount = changes.Select(c => c.EmployeeCode).Distinct().Count(),
+                AppliedCount = changes.Count,
+                SkippedCount = skipped.Count,
+                DoneByUserId = _currentUser.UserId,
+                DoneBy = actor,
+                Details = System.Text.Json.JsonSerializer.Serialize(changes),
+            }, ct);
+            await _uow.SaveChangesAsync(ct);
+        }
+
+        return new BulkAttendanceResultDto(request.Preview, action, employees.Count, changes.Count, skipped.Count, changes, skipped);
+    }
+
+    public async Task<IReadOnlyList<BulkAttendanceHistoryDto>> GetBulkAttendanceHistoryAsync(CancellationToken ct = default)
+    {
+        if (!IsHrOrAdminCaller())
+        {
+            throw new ForbiddenException("Only HR or an administrator can see bulk attendance history.");
+        }
+
+        return await _uow.AttendanceBulkActions.ToListAsync(
+            _uow.AttendanceBulkActions.Query()
+                .OrderByDescending(a => a.CreatedAtUtc)
+                .Take(100)
+                .Select(a => new BulkAttendanceHistoryDto(a.Id, a.Action, a.Reason, a.FromDate, a.ToDate, a.EmployeeCount, a.AppliedCount, a.SkippedCount, a.DoneBy, a.CreatedAtUtc)),
+            ct);
+    }
+
+    public async Task<IReadOnlyList<BulkAttendanceChangeDto>> GetBulkAttendanceChangesAsync(Guid id, CancellationToken ct = default)
+    {
+        if (!IsHrOrAdminCaller())
+        {
+            throw new ForbiddenException("Only HR or an administrator can see bulk attendance history.");
+        }
+
+        var entry = await _uow.AttendanceBulkActions.GetByIdAsync(id, ct) ?? throw NotFoundException.For("Bulk attendance change", id);
+        return System.Text.Json.JsonSerializer.Deserialize<List<BulkAttendanceChangeDto>>(entry.Details) ?? [];
     }
 
     public async Task<RegularizationDto> DecideRegularizationAsync(Guid id, bool approved, CancellationToken ct = default, string? note = null)
@@ -696,6 +902,7 @@ public sealed class AttendanceService : IAttendanceService
 
         if (approved)
         {
+            await RoleGuard.EnsureNotOwnRequestAsync(_uow, _currentUser, entity.EmployeeId, ct);
             await EnsurePayrollMonthNotLockedAsync(entity.Date, ct);
         }
 
@@ -926,6 +1133,10 @@ public sealed class AttendanceService : IAttendanceService
         {
             throw new ValidationException("A reason is required for manual attendance entry.");
         }
+        if (await RoleGuard.IsOwnRequestAsync(_uow, _currentUser, request.EmployeeId, ct))
+        {
+            throw new ForbiddenException("You cannot change your own attendance. Send a correction request so someone else can approve it.");
+        }
 
         var (tz, _, _) = await GetCompanyTimeZoneAsync(ct);
         var localToday = DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(UtcNow, tz));
@@ -998,7 +1209,7 @@ public sealed class AttendanceService : IAttendanceService
                 BreakMinutes = breakMinutes,
                 WorkHours = workHours,
                 Status = status,
-                Notes = historyEntry
+                Notes = AppendNote(null, historyEntry)
             };
             await _uow.Attendance.AddAsync(record, ct);
         }
@@ -1009,7 +1220,7 @@ public sealed class AttendanceService : IAttendanceService
             record.BreakMinutes = breakMinutes;
             record.WorkHours = workHours;
             record.Status = status;
-            record.Notes = string.IsNullOrWhiteSpace(record.Notes) ? historyEntry : $"{record.Notes} | {historyEntry}";
+            record.Notes = AppendNote(record.Notes, historyEntry);
             _uow.Attendance.Update(record);
         }
 
@@ -1034,7 +1245,7 @@ public sealed class AttendanceService : IAttendanceService
                 EmployeeId = employee.Id,
                 PunchTime = inUtc,
                 PunchType = PunchType.ClockIn,
-                Note = historyEntry,
+                Note = AppendNote(null, historyEntry),
                 Device = "Manual Attendance (HR)",
                 IsOpen = false
             }, ct);
@@ -1043,7 +1254,7 @@ public sealed class AttendanceService : IAttendanceService
                 EmployeeId = employee.Id,
                 PunchTime = outUtc,
                 PunchType = PunchType.ClockOut,
-                Note = historyEntry,
+                Note = AppendNote(null, historyEntry),
                 Device = "Manual Attendance (HR)",
                 IsOpen = false
             }, ct);
@@ -2269,9 +2480,23 @@ public sealed class AttendanceService : IAttendanceService
         var exitRecords = (await _uow.OffboardingRecords.ListAsync(ct)).ToLookup(o => o.EmployeeId);
         var today = await EmployeeAccess.CompanyTodayAsync(_uow, ct);
 
+        // Face data can be replayed to sign in, so an administrator's is only given to administrators.
+        var adminIds = new HashSet<Guid>();
+        if (_currentUser.IsAuthenticated && !RoleGuard.IsAdmin(_currentUser.Role))
+        {
+            var adminRoleIds = (await _uow.Roles.ListAsync(ct)).Where(r => RoleGuard.IsAdmin(r.Code)).Select(r => r.Id).ToList();
+            var admins = await _uow.Users.ToListAsync(_uow.Users.Query().Where(u => adminRoleIds.Contains(u.RoleId)), ct);
+            adminIds = employees
+                .Where(e => e.Id != _currentUser.EmployeeId && admins.Any(u => u.EmployeeId == e.Id || string.Equals(u.Email, e.Email, StringComparison.OrdinalIgnoreCase)))
+                .Select(e => e.Id)
+                .ToHashSet();
+        }
+
         var enrolled = new List<EnrolledFaceDto>(employees.Count);
         foreach (var e in employees)
         {
+            if (adminIds.Contains(e.Id)) continue;
+
             if (EmployeeAccess.IsBlocked(e.Status, exitRecords[e.Id].ToList(), today))
             {
                 continue;
@@ -2319,6 +2544,8 @@ public sealed class AttendanceService : IAttendanceService
             ?? throw NotFoundException.For("Employee", employeeId);
 
         EnsureCanReplaceFace(employee);
+        // A registered face can sign in, so changing an administrator's face would take over the account.
+        await RoleGuard.EnsureCanManageAsync(_uow, _currentUser, employee, ct);
 
         if (await EmployeeAccess.IsBlockedAsync(_uow, employee, ct))
         {
@@ -2378,6 +2605,7 @@ public sealed class AttendanceService : IAttendanceService
             ?? throw NotFoundException.For("Employee", employeeId);
 
         EnsureCanReplaceFace(employee);
+        await RoleGuard.EnsureCanManageAsync(_uow, _currentUser, employee, ct);
         employee.FaceDescriptor = null;
         employee.FaceEnrolledAtUtc = null;
 
@@ -2729,19 +2957,10 @@ public sealed class AttendanceService : IAttendanceService
 
     public static bool IsEmployeeWeekOff(Employee? emp, DateOnly date, decimal workingDaysPerWeek = 5.0m)
     {
-        // 0. Monthly week-off rule per shift (e.g. 3rd Saturday off)
-        if (emp?.Shift != null &&
-            emp.Shift.MonthlyWeekOffDay.HasValue &&
-            !string.IsNullOrWhiteSpace(emp.Shift.MonthlyWeekOffWeeks) &&
-            (int)date.DayOfWeek == emp.Shift.MonthlyWeekOffDay.Value)
+        // 0. Extra week-off rules of the shift (e.g. 2nd and 4th Saturday off)
+        if (emp?.Shift != null && WeekOffRules.IsOff(emp.Shift, date))
         {
-            var weekOfMonth = ((date.Day - 1) / 7) + 1;
-            var weeks = emp.Shift.MonthlyWeekOffWeeks
-                .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-            if (weeks.Any(w => int.TryParse(w, out var wn) && wn == weekOfMonth))
-            {
-                return true;
-            }
+            return true;
         }
 
         // 1. Employee shift working days specification

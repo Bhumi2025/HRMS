@@ -8,7 +8,8 @@ import { FaceRecognitionService } from '../../core/services/face-recognition.ser
 import { CurrencyService } from '../../core/services/currency.service';
 import { ToastService } from '../../core/services/toast.service';
 import { ACCEPT_IMG_TYPES, validateImageFile } from '../../core/utils/file-validator';
-import { extractApiError, isValidEmail, isValidPhone, validatePersonName } from '../../core/utils/validation.util';
+import { PermissionService } from '../../core/services/permission.service';
+import { extractApiError, isValidEmail, isValidPhone, validatePersonName, sameNameError } from '../../core/utils/validation.util';
 import { SelectComponent, SelectOption } from '../../shared/select.component';
 import { KeyGroupSelectComponent } from '../../shared/key-select.component';
 import { KeyGroupCacheService } from '../../core/services/key-group-cache.service';
@@ -234,18 +235,55 @@ interface AccountItem {
             <div class="form-group">
               <label class="form-label">Department<span class="req">*</span></label>
               <app-select
-                [options]="deptOptions()"
-                [value]="job().department"
-                (valueChange)="patchJ('department', $event); clearError('department')"
+                [options]="deptSelectOptions()"
+                [value]="creating() === 'department' ? createValue : job().department"
+                (valueChange)="pickDepartment($event)"
                 width="100%"
               />
+              @if (creating() === 'department') {
+                <div class="quick-create">
+                  <input
+                    class="form-control"
+                    maxlength="80"
+                    placeholder="New department name"
+                    aria-label="New department name"
+                    autocomplete="off"
+                    [value]="newName()"
+                    (input)="newName.set($any($event.target).value)"
+                    (keydown.enter)="$event.preventDefault(); saveNew()"
+                  />
+                  <button type="button" class="btn btn-primary btn-sm" [disabled]="savingNew() || !newName().trim()" (click)="saveNew()">{{ savingNew() ? 'Saving…' : 'Create' }}</button>
+                  <button type="button" class="btn btn-outline btn-sm" [disabled]="savingNew()" (click)="cancelNew()">Cancel</button>
+                </div>
+              }
               @if (fieldError('department')) {
                 <div class="field-error-msg">{{ fieldError('department') }}</div>
               }
             </div>
             <div class="form-group">
               <label class="form-label">Designation</label>
-              <app-select [options]="designationOptions()" [value]="job().designationId" (valueChange)="patchJ('designationId', $event)" width="100%" />
+              <app-select
+                [options]="designationSelectOptions()"
+                [value]="creating() === 'designation' ? createValue : job().designationId"
+                (valueChange)="pickDesignation($event)"
+                width="100%"
+              />
+              @if (creating() === 'designation') {
+                <div class="quick-create">
+                  <input
+                    class="form-control"
+                    maxlength="80"
+                    placeholder="New designation name"
+                    aria-label="New designation name"
+                    autocomplete="off"
+                    [value]="newName()"
+                    (input)="newName.set($any($event.target).value)"
+                    (keydown.enter)="$event.preventDefault(); saveNew()"
+                  />
+                  <button type="button" class="btn btn-primary btn-sm" [disabled]="savingNew() || !newName().trim()" (click)="saveNew()">{{ savingNew() ? 'Saving…' : 'Create' }}</button>
+                  <button type="button" class="btn btn-outline btn-sm" [disabled]="savingNew()" (click)="cancelNew()">Cancel</button>
+                </div>
+              }
             </div>
             <div class="form-group">
               <label class="form-label">Join Date<span class="req">*</span></label>
@@ -1267,6 +1305,16 @@ interface AccountItem {
         from { opacity: 0; transform: scale(0.95) translateY(12px); }
         to { opacity: 1; transform: scale(1) translateY(0); }
       }
+      .quick-create {
+        display: flex;
+        gap: 6px;
+        margin-top: 6px;
+        flex-wrap: wrap;
+      }
+      .quick-create .form-control {
+        flex: 1;
+        min-width: 140px;
+      }
       .field-error-msg {
         font-size: 11px;
         color: #ef4444;
@@ -1431,6 +1479,7 @@ export class OnboardingComponent implements OnInit, OnDestroy {
   private readonly api = inject(ApiService);
   private readonly keyGroupCache = inject(KeyGroupCacheService);
   private readonly session = inject(SessionService);
+  private readonly perms = inject(PermissionService);
   protected readonly faceService = inject(FaceRecognitionService);
   protected readonly currencyService = inject(CurrencyService);
 
@@ -1500,6 +1549,99 @@ export class OnboardingComponent implements OnInit, OnDestroy {
     return filtered.map((d: any) => ({ v: d.id, l: d.name }));
   });
 
+  // "Create" inside the Department and Designation lists. The rest of the form is not touched.
+  protected readonly createValue = '__create__';
+  protected readonly creating = signal<'department' | 'designation' | null>(null);
+  protected readonly newName = signal('');
+  protected readonly savingNew = signal(false);
+  private departmentCodes = new Set<string>();
+
+  protected readonly deptSelectOptions = computed<SelectOption[]>(() => this.withCreate(this.deptOptions(), 'department'));
+  protected readonly designationSelectOptions = computed<SelectOption[]>(() => this.withCreate(this.designationOptions(), 'designation'));
+
+  private withCreate(options: SelectOption[], what: string): SelectOption[] {
+    const allowed = this.perms.canCreate('Onboarding') || this.perms.canCreate('Company');
+    return allowed ? [...options, { v: this.createValue, l: `+ Create ${what}`, color: 'var(--p)' }] : options;
+  }
+
+  protected pickDepartment(value: string): void {
+    if (value === this.createValue) {
+      this.startNew('department');
+      return;
+    }
+    this.cancelNew();
+    this.patchJ('department', value);
+    this.clearError('department');
+  }
+
+  protected pickDesignation(value: string): void {
+    if (value === this.createValue) {
+      this.startNew('designation');
+      return;
+    }
+    this.cancelNew();
+    this.patchJ('designationId', value);
+  }
+
+  private startNew(what: 'department' | 'designation'): void {
+    this.newName.set('');
+    this.creating.set(what);
+  }
+
+  protected cancelNew(): void {
+    this.creating.set(null);
+    this.newName.set('');
+  }
+
+  protected saveNew(): void {
+    const what = this.creating();
+    const name = this.newName().trim().replace(/\s+/g, ' ');
+    if (!what || !name || this.savingNew()) return;
+
+    const failed = (err: unknown) => {
+      this.savingNew.set(false);
+      this.toast.show(extractApiError(err, `Could not create the ${what}.`), 'danger');
+    };
+    const done = () => {
+      this.savingNew.set(false);
+      this.cancelNew();
+      this.toast.show(`${name} created and selected.`, 'success');
+    };
+
+    this.savingNew.set(true);
+    if (what === 'department') {
+      this.api.createDepartment({ name, code: this.newDepartmentCode(name) }).subscribe({
+        next: (created) => {
+          this.departmentIds.set(created.name, created.id);
+          this.departmentCodes.add(created.code.toUpperCase());
+          this.deptOptions.update((list) => [...list, { v: created.name, l: created.name }]);
+          done();
+          this.patchJ('department', created.name);
+          this.clearError('department');
+        },
+        error: failed,
+      });
+      return;
+    }
+
+    this.api.createDesignation({ name, grade: '', departmentId: this.departmentIds.get(this.job().department) ?? null, description: null }).subscribe({
+      next: (created) => {
+        this.allDesignations.update((list) => [...list, created]);
+        done();
+        this.patchJ('designationId', created.id);
+      },
+      error: failed,
+    });
+  }
+
+  /** A short code from the name that no other department uses. */
+  private newDepartmentCode(name: string): string {
+    const base = name.replace(/[^\p{L}\p{N}]/gu, '').slice(0, 4).toUpperCase() || 'DEPT';
+    let code = base;
+    for (let i = 2; this.departmentCodes.has(code); i++) code = `${base}${i}`;
+    return code;
+  }
+
   protected readonly checkingEmail = signal(false);
   protected readonly submitting = signal(false);
   protected readonly showOnboardSuccess = signal(false);
@@ -1533,6 +1675,7 @@ export class OnboardingComponent implements OnInit, OnDestroy {
       next: (departments) => {
         const list = (departments || []).filter((d: any) => d.isActive !== false);
         this.departmentIds = new Map(list.map((d) => [d.name, d.id]));
+        this.departmentCodes = new Set((departments || []).map((d) => (d.code || '').toUpperCase()));
         const opts = list.map((d) => ({ v: d.name, l: d.name }));
         opts.sort((a, b) => (a.v.toLowerCase() === 'general' ? -1 : b.v.toLowerCase() === 'general' ? 1 : 0));
         this.deptOptions.set(opts);
@@ -1897,6 +2040,9 @@ export class OnboardingComponent implements OnInit, OnDestroy {
 
       const lnErr = validatePersonName(p.lastName, 'Last Name', true, 50);
       if (lnErr) errs['lastName'] = lnErr;
+
+      const sameName = sameNameError(p.firstName, p.middleName, p.lastName);
+      if (sameName && !fnErr && !mnErr && !lnErr) errs['lastName'] = sameName;
 
       if (!p.email.trim()) {
         errs['email'] = 'Email address is required.';

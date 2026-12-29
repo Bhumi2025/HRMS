@@ -20,6 +20,13 @@ public class LeaveRequest : BaseEntity
     /// <summary>Working days taken; 0.5 for a half day.</summary>
     public decimal Days { get; set; }
     public bool IsHalfDay { get; set; }
+
+    /// <summary>"FirstHalf" or "SecondHalf"; null for full days and for half days saved before this existed.</summary>
+    public string? HalfDaySession { get; set; }
+
+    /// <summary>What was changed after the request was made, newest last.</summary>
+    public string? ChangeLog { get; set; }
+
     public string Reason { get; set; } = string.Empty;
 
     public LeaveStatus Status { get; set; } = LeaveStatus.Pending;

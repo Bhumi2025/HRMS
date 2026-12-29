@@ -17,12 +17,13 @@ import { extractApiError } from '../../core/utils/validation.util';
 import { SelectComponent, SelectOption } from '../../shared/select.component';
 import { TablePaginationComponent, paginateSlice } from '../../shared/table-pagination.component';
 import { NoAutofillDirective } from '../../shared/no-autofill.directive';
-import { summarizeLeaveHolidays } from '../../shared/leave-holiday.util';
+import { HALF_DAY_OPTIONS, halfDayLabel, summarizeLeaveHolidays } from '../../shared/leave-holiday.util';
 import { serverSearch } from '../../core/server-search';
 import { map } from 'rxjs';
 
 interface LeaveRequest {
   apiId?: string;
+  api?: ApiLeaveRequest;
   n: string;
   t: string;
   f: string;
@@ -41,7 +42,15 @@ interface LeaveType {
   paid: boolean;
   color: string;
   desc: string;
+  credit: string;
+  carryOn: boolean;
+  /** Most days that move to the next year; null means all unused days. */
+  carry: number | null;
+  max: number | null;
 }
+
+/** The API keeps a number of days, and a year has no more than this, so it stands for "all unused days". */
+const CARRY_ALL = 365;
 
 /** Leave Management — ported from pages/leave.html. */
 @Component({
@@ -62,6 +71,7 @@ interface LeaveType {
               <tr>
                 <th>Leave Type</th>
                 <th>Max Days/Year</th>
+                <th>Credit</th>
                 <th>Paid</th>
                 <th>Description</th>
                 <th>Actions</th>
@@ -83,6 +93,13 @@ interface LeaveType {
                       <span style="font-weight: 600">{{ lt.days }}</span> days
                     }
                   </td>
+                  <td style="font-size: 12.5px">
+                    @if (lt.paid) {
+                      {{ creditLabel(lt) }}
+                    } @else {
+                      —
+                    }
+                  </td>
                   <td><span class="badge" [class]="lt.paid ? 'badge-success' : 'badge-warning'">{{ lt.paid ? 'Paid' : 'Unpaid' }}</span></td>
                   <td style="font-size: 13px; color: var(--muted)">{{ lt.desc }}</td>
                   <td>
@@ -100,7 +117,7 @@ interface LeaveType {
                 </tr>
               } @empty {
                 <tr>
-                  <td colspan="5" style="text-align: center; padding: 24px; color: var(--muted);">
+                  <td colspan="6" style="text-align: center; padding: 24px; color: var(--muted);">
                     No leave types configured. Click "+ Add Leave Type" to create one.
                   </td>
                 </tr>
@@ -160,7 +177,7 @@ interface LeaveType {
                           [style.border]="exhausted ? '1px solid rgba(239, 68, 68, 0.35)' : '1px solid rgba(16, 185, 129, 0.35)'"
                           [style.color]="exhausted ? 'var(--danger-text)' : 'var(--success-text)'"
                           style="font-size: 11.5px; padding: 3px 8px;"
-                          [title]="isUnlim ? ('Unlimited (Salary deducted per day) | Used: ' + b.used) : ('Base: ' + (b.baseQuota ?? b.total) + ' | Adj: ' + (b.adjustments ?? 0) + ' | Used: ' + b.used)"
+                          [title]="isUnlim ? ('Unlimited (Salary deducted per day) | Used: ' + b.used) : ('Base: ' + (b.baseQuota ?? b.total) + ' | Credited so far: ' + (b.credited ?? b.total) + ' | Carried forward: ' + (b.carriedForward ?? 0) + ' | Adj: ' + (b.adjustments ?? 0) + ' | Used: ' + b.used)"
                         >
                           <span [style.background]="b.color" style="width: 7px; height: 7px; border-radius: 50%; display: inline-block; margin-right: 4px;"></span>
                           {{ b.type }}:
@@ -178,7 +195,11 @@ interface LeaveType {
                   </td>
                   <td style="text-align: right;">
                     @if (perms.canEdit('Leave')) {
-                      <button type="button" class="btn btn-outline btn-sm" (click)="openAdjustModal(row.employeeId)">Adjust</button>
+                      @if (!session.isOwnRequest(row.employeeId)) {
+                        <button type="button" class="btn btn-outline btn-sm" (click)="openAdjustModal(row.employeeId)">Adjust</button>
+                      } @else {
+                        <span style="font-size: 12px; color: var(--muted);">Someone else must change this</span>
+                      }
                     }
                   </td>
                 </tr>
@@ -277,14 +298,24 @@ interface LeaveType {
                 <td><span class="badge badge-primary">{{ r.t }}</span></td>
                 <td class="leave-col-from">{{ r.f }}</td>
                 <td class="leave-col-to">{{ r.to }}</td>
-                <td>{{ r.d }}</td>
+                <td>
+                  {{ r.d }}
+                  @if (r.api?.isHalfDay) {
+                    <span style="font-size: 11.5px; color: var(--muted)">({{ halfLabel(r.api?.halfDaySession) }})</span>
+                  }
+                </td>
                 <td class="leave-col-reason" style="font-size: 13px; color: var(--muted)">{{ r.r }}</td>
                 <td><span class="badge" [class]="leaveClass(r.s)">{{ r.s }}</span></td>
                 <td>
                   <div style="display: flex; gap: 6px">
                     <button class="btn btn-ghost btn-sm" data-tooltip="View" (click)="view(r)"><span [appIcon]="'eye'"></span></button>
+                    @if (canEditRequest(r)) {
+                      <button class="btn btn-ghost btn-sm" data-tooltip="Edit" aria-label="Edit leave" (click)="openEditRequest(r)"><span [appIcon]="'edit'"></span></button>
+                    }
                     @if (r.s === 'Pending') {
-                      <button class="tbl-btn success" data-tooltip="Approve" (click)="action(r, 'Approved')"><span [appIcon]="'check'"></span></button>
+                      @if (!session.isOwnRequest(r.api?.employeeId)) {
+                        <button class="tbl-btn success" data-tooltip="Approve" (click)="action(r, 'Approved')"><span [appIcon]="'check'"></span></button>
+                      }
                       <button class="tbl-btn danger" data-tooltip="Reject" (click)="promptReject(r)"><span [appIcon]="'x'"></span></button>
                     }
                   </div>
@@ -350,9 +381,13 @@ interface LeaveType {
               </div>
               @if (r.s === 'Pending' && (perms.canEdit('Leave') || perms.canEdit('Approvals'))) {
                 <div class="modal-footer" style="padding: 12px 0 0; border-top: 1px solid var(--border); margin-top: 12px">
-                  <button class="btn btn-success" (click)="action(r, 'Approved'); ui.close('leaveViewModal')">
-                    <span [appIcon]="'check'"></span> Approve
-                  </button>
+                  @if (!session.isOwnRequest(r.api?.employeeId)) {
+                    <button class="btn btn-success" (click)="action(r, 'Approved'); ui.close('leaveViewModal')">
+                      <span [appIcon]="'check'"></span> Approve
+                    </button>
+                  } @else {
+                    <span class="own-request" style="font-size: 12px; color: var(--muted)">Someone else must approve this</span>
+                  }
                   <button class="btn btn-danger" (click)="promptReject(r); ui.close('leaveViewModal')">
                     <span [appIcon]="'x'"></span> Reject
                   </button>
@@ -447,6 +482,27 @@ interface LeaveType {
                 <label class="form-label">Paid Leave</label>
                 <app-select [options]="paidOptions" [value]="typeForm().paid ? 'yes' : 'no'" (valueChange)="patchTypePaid($event)" width="100%" />
               </div>
+              @if (typeForm().paid) {
+                <div class="form-group">
+                  <label class="form-label">Credit</label>
+                  <app-select [options]="creditOptions" [value]="typeForm().credit" (valueChange)="patchType('credit', $event)" width="100%" />
+                </div>
+                <div class="form-group">
+                  <label class="form-label">Maximum Balance (days)</label>
+                  <input class="form-control" type="number" min="0.5" max="1000" step="0.5" placeholder="No limit" [value]="typeForm().max ?? ''" (input)="patchTypeNumber('max', $any($event.target).value)" />
+                </div>
+                <div class="form-group" style="grid-column: 1/-1">
+                  <label style="display: inline-flex; align-items: center; gap: 8px; font-size: 13.5px; font-weight: 600; cursor: pointer;">
+                    <input type="checkbox" [checked]="typeForm().carryOn" (change)="patchCarryOn($any($event.target).checked)" />
+                    Carry forward unused leave to the next year
+                  </label>
+                  @if (typeForm().carryOn) {
+                    <label class="form-label" for="carryLimit" style="margin-top: 10px;">Most days to carry forward (optional)</label>
+                    <input id="carryLimit" class="form-control" type="number" min="0.5" max="365" step="0.5" placeholder="All unused days" [value]="typeForm().carry ?? ''" (input)="patchTypeNumber('carry', $any($event.target).value)" />
+                  }
+                </div>
+                <div style="grid-column: 1/-1; font-size: 12px; color: var(--muted); margin: -4px 0 12px;">{{ creditHelp() }}</div>
+              }
               <div class="form-group">
                 <label class="form-label">Color</label>
                 <input class="form-control" type="color" style="height: 38px; padding: 2px 6px; cursor: pointer" [value]="typeForm().color" (input)="patchType('color', $any($event.target).value)" />
@@ -470,13 +526,20 @@ interface LeaveType {
       <div class="modal-overlay open" (click)="ui.onOverlayClick($event, 'applyModal')">
         <div class="modal" (click)="$event.stopPropagation()">
           <div class="modal-header">
-            <div style="font-size: 1.1rem; font-weight: 700">Apply for Leave</div>
+            <div style="font-size: 1.1rem; font-weight: 700">{{ editingRequest() ? 'Edit Leave' : 'Apply for Leave' }}</div>
             <button class="btn btn-ghost btn-sm" (click)="ui.close('applyModal')"><span [appIcon]="'x'"></span></button>
           </div>
           <div class="modal-body">
+            @if (editingRequest()?.s === 'Approved') {
+              <div style="background: var(--warning-soft, #fef3c7); color: var(--warning-text, #92400e); border-radius: 8px; padding: 10px 12px; margin-bottom: 12px; font-size: 12.5px; font-weight: 600;">
+                This leave is approved. After saving it is pending again, and the days go back to the balance until it is approved.
+              </div>
+            }
             <div class="form-group">
               <label class="form-label">Employee / Applicant <span style="color: var(--danger)">*</span></label>
-              @if (isAdmin()) {
+              @if (editingRequest(); as editing) {
+                <input class="form-control" type="text" [value]="editing.n" readonly style="background: var(--bg); cursor: not-allowed; font-weight: 600;" />
+              } @else if (isAdmin()) {
                 <app-select
                   [options]="applyEmpOptions()"
                   [value]="applyEmployeeId()"
@@ -526,7 +589,7 @@ interface LeaveType {
                 class="form-control" 
                 type="date" 
                 [value]="applyFrom()" 
-                [min]="isAdmin() ? '' : earliestIso"
+                [min]="isAdmin() ? '' : todayIso"
                 (input)="onFromDateChange($any($event.target).value)" 
               />
             </div>
@@ -536,9 +599,10 @@ interface LeaveType {
             </div>
           </div>
             @if (applyFrom() === applyTo() && holidaySummary().leaveDays > 0) {
-              <label style="display: flex; align-items: center; gap: 8px; margin-bottom: 12px; font-size: 13px; cursor: pointer;">
-                <input type="checkbox" [checked]="halfDay()" (change)="halfDay.set($any($event.target).checked)" /> Half day only
-              </label>
+              <div class="form-group">
+                <label class="form-label">Duration</label>
+                <app-select [options]="halfDayOptions" [value]="half()" (valueChange)="half.set($event)" width="100%" />
+              </div>
             }
           @if (holidaySummary().allHolidays) {
             <div style="background: rgba(239,68,68,0.08); border: 1px solid rgba(239,68,68,0.35); border-radius: 8px; padding: 10px 12px; margin-bottom: 12px; font-size: 12px; color: var(--danger-text, #b91c1c); font-weight: 600;">
@@ -556,9 +620,14 @@ interface LeaveType {
               }
             </div>
           }
+          @if (applyFrom() < todayIso) {
+            <div style="font-size: 12px; color: var(--warning-text, #92400e); font-weight: 600; margin-bottom: 12px;">
+              This is a past date. Say why it is recorded late in the reason.
+            </div>
+          }
           <div class="form-group">
-            <label class="form-label">Reason</label>
-            <textarea class="form-control" rows="3" placeholder="Reason for leave..." [value]="applyReason()" (input)="applyReason.set($any($event.target).value)"></textarea>
+            <label class="form-label">Reason <span style="color: var(--danger)">*</span></label>
+            <textarea class="form-control" rows="3" maxlength="500" placeholder="Reason for leave..." [value]="applyReason()" (input)="applyReason.set($any($event.target).value)"></textarea>
           </div>
           <div class="form-group">
             <label class="form-label">Attach Document (optional)</label>
@@ -568,7 +637,7 @@ interface LeaveType {
         </div>
         <div class="modal-footer">
           <button class="btn btn-outline" (click)="ui.close('applyModal')">Cancel</button>
-          <button class="btn btn-primary" (click)="submitApply()">Submit Request</button>
+          <button class="btn btn-primary" (click)="submitApply()">{{ editingRequest() ? 'Save Changes' : 'Submit Request' }}</button>
         </div>
       </div>
     </div>
@@ -793,7 +862,7 @@ export class LeaveComponent implements OnInit, AfterViewInit {
   protected readonly ui = inject(UiService);
   protected readonly perms = inject(PermissionService);
   private readonly toast = inject(ToastService);
-  private readonly session = inject(SessionService);
+  protected readonly session = inject(SessionService);
   private readonly api = inject(ApiService);
   private readonly notifState = inject(NotificationStateService);
   private readonly route = inject(ActivatedRoute);
@@ -861,8 +930,13 @@ export class LeaveComponent implements OnInit, AfterViewInit {
 
   protected readonly adjustEmpOptions = computed<SelectOption[]>(() => [
     { v: '', l: 'Select Employee' },
-    ...this.employees().map((e) => ({ v: e.id, l: `${e.fullName} (${e.employeeCode})` })),
+    ...this.adjustableEmployees().map((e) => ({ v: e.id, l: `${e.fullName} (${e.employeeCode})` })),
   ]);
+
+  /** HR cannot change their own balance, so they are not offered in the list. */
+  private adjustableEmployees() {
+    return this.employees().filter((e) => !this.session.isOwnRequest(e.id));
+  }
 
   protected readonly adjustLeaveTypeOptions = computed<SelectOption[]>(() => [
     { v: '', l: 'Select Leave Type' },
@@ -879,7 +953,7 @@ export class LeaveComponent implements OnInit, AfterViewInit {
     const bals = this.selectedApplyBalances();
     return this.leaveTypes()
       .filter((t) => {
-        if (!t.paid || t.name.toLowerCase().includes('unpaid')) return true;
+        if (!t.paid || t.name.toLowerCase().includes('unpaid') || t.id === this.editingRequest()?.api?.leaveTypeId) return true;
         const match = bals.find((b) => b.type.toLowerCase() === t.name.toLowerCase());
         return match ? match.balance > 0 : t.days > 0;
       })
@@ -913,7 +987,7 @@ export class LeaveComponent implements OnInit, AfterViewInit {
     description: '',
   };
 
-  protected readonly typeForm = signal<LeaveType>({ id: '', name: '', days: 0, paid: true, color: '#2563eb', desc: '' });
+  protected readonly typeForm = signal<LeaveType>(this.newType());
   protected readonly viewTarget = signal<LeaveRequest | null>(null);
   protected readonly rejectTarget = signal<LeaveRequest | null>(null);
   protected readonly rejectionReason = signal('');
@@ -921,7 +995,9 @@ export class LeaveComponent implements OnInit, AfterViewInit {
   protected readonly isRejecting = signal(false);
 
   protected readonly todayIso = localIsoDate();
-  protected readonly earliestIso = localIsoDate(-30);
+  protected readonly editingRequest = signal<LeaveRequest | null>(null);
+  protected readonly halfDayOptions: SelectOption[] = HALF_DAY_OPTIONS;
+  protected readonly halfLabel = halfDayLabel;
   protected readonly applyType = signal('Annual Leave');
   protected readonly applyEmployeeId = signal('');
   protected readonly applyFrom = signal(this.todayIso);
@@ -935,8 +1011,31 @@ export class LeaveComponent implements OnInit, AfterViewInit {
     }
   }
 
+  protected canEditRequest(r: LeaveRequest): boolean {
+    return !!r.api && (r.s === 'Pending' || r.s === 'Approved') && this.perms.canEdit('Leave');
+  }
+
+  protected openEditRequest(r: LeaveRequest): void {
+    const saved = r.api!;
+    this.openApplyModal();
+    this.editingRequest.set(r);
+    this.applyType.set(saved.leaveType);
+    this.applyFrom.set(saved.fromDate.slice(0, 10));
+    this.applyTo.set(saved.toDate.slice(0, 10));
+    this.half.set(saved.isHalfDay ? (saved.halfDaySession ?? '') : '');
+    this.applyReason.set(saved.reason);
+    this.selectedApplyBalances.set([]);
+    this.loadSelectedApplyBalances(saved.employeeId);
+  }
+
   protected openApplyModal(): void {
     const today = localIsoDate();
+    if (this.editingRequest()) {
+      this.editingRequest.set(null);
+      this.applyReason.set('');
+      this.applyTo.set(today);
+      this.half.set('');
+    }
     this.api.company().subscribe({ next: (c) => this.workingDaysPerWeek.set(c.workingDaysPerWeek ?? 5), error: () => {} });
     this.applyFrom.set(today);
     if (!this.applyTo() || this.applyTo() < today) {
@@ -984,8 +1083,8 @@ export class LeaveComponent implements OnInit, AfterViewInit {
     summarizeLeaveHolidays(this.applyFrom(), this.applyTo(), this.holidays(), this.workingDaysPerWeek()),
   );
   protected readonly workingDaysPerWeek = signal(5);
-  protected readonly halfDay = signal(false);
-  protected readonly isHalfDay = computed(() => this.halfDay() && this.applyFrom() === this.applyTo());
+  protected readonly half = signal('');
+  protected readonly isHalfDay = computed(() => !!this.half() && this.applyFrom() === this.applyTo());
   protected readonly calculatedDays = computed(() => (this.isHalfDay() ? 0.5 : this.holidaySummary().leaveDays));
   protected readonly showDate = formatDisplayDate;
 
@@ -1179,8 +1278,10 @@ export class LeaveComponent implements OnInit, AfterViewInit {
   }
 
   protected openAdjustModal(employeeId?: string): void {
+    const people = this.adjustableEmployees();
+    const chosen = employeeId || this.balanceFilterEmpId();
     this.adjustForm = {
-      employeeId: employeeId || this.balanceFilterEmpId() || this.employees()[0]?.id || '',
+      employeeId: people.find((e) => e.id === chosen)?.id ?? (chosen ? '' : people[0]?.id ?? ''),
       leaveTypeId: this.leaveTypes()[0]?.id || '',
       year: this.balanceYear(),
       days: 1,
@@ -1232,6 +1333,10 @@ export class LeaveComponent implements OnInit, AfterViewInit {
             paid: t.isPaid,
             color: t.color,
             desc: t.description ?? '',
+            credit: t.creditFrequency ?? 'Yearly',
+            carryOn: (t.carryForwardMaxDays ?? 0) > 0,
+            carry: (t.carryForwardMaxDays ?? 0) > 0 && t.carryForwardMaxDays! < Math.min(CARRY_ALL, t.maxBalance ?? CARRY_ALL) ? t.carryForwardMaxDays! : null,
+            max: t.maxBalance ?? null,
           })),
         );
         if (types.length > 0 && !this.applyType()) {
@@ -1256,6 +1361,7 @@ export class LeaveComponent implements OnInit, AfterViewInit {
   private toRequest(r: ApiLeaveRequest): LeaveRequest {
     return {
       apiId: r.id,
+      api: r,
       n: r.employeeName,
       t: r.leaveType,
       f: this.shortDate(r.fromDate),
@@ -1317,9 +1423,12 @@ export class LeaveComponent implements OnInit, AfterViewInit {
       ['Leave Type', r.t],
       ['From', r.f],
       ['To', r.to],
-      ['Days', `${r.d} day(s)`],
+      ['Days', `${r.d} day(s)${r.api?.isHalfDay ? ` · ${halfDayLabel(r.api.halfDaySession)}` : ''}`],
       ['Reason', r.r],
     ];
+    if (r.api?.changeLog) {
+      list.push(['Changes (Reason and history)', r.api.changeLog]);
+    }
     if (r.s === 'Rejected' && r.decisionNote) {
       list.push(['HR Rejection Reason', r.decisionNote]);
     }
@@ -1410,12 +1519,44 @@ export class LeaveComponent implements OnInit, AfterViewInit {
       const lt = this.leaveTypes().find((x) => x.id === id);
       if (lt) this.typeForm.set({ ...lt });
     } else {
-      this.typeForm.set({ id: '', name: '', days: 0, paid: true, color: '#2563eb', desc: '' });
+      this.typeForm.set(this.newType());
     }
     this.ui.open('ltModal');
   }
 
-  protected patchType(key: 'name' | 'color' | 'desc', value: string): void {
+  protected readonly creditOptions: SelectOption[] = [
+    { v: 'Yearly', l: 'Yearly (all on 1 January)' },
+    { v: 'Monthly', l: 'Monthly (a part each month)' },
+  ];
+
+  private newType(): LeaveType {
+    return { id: '', name: '', days: 0, paid: true, color: '#2563eb', desc: '', credit: 'Yearly', carryOn: false, carry: null, max: null };
+  }
+
+  protected creditLabel(t: LeaveType): string {
+    const parts = [t.credit === 'Monthly' ? `Monthly, ${Math.round((t.days / 12) * 100) / 100} a month` : 'Yearly'];
+    if (t.carryOn) parts.push(t.carry ? `carry forward up to ${t.carry}` : 'carry forward unused days');
+    if (t.max) parts.push(`limit ${t.max}`);
+    return parts.join(' · ');
+  }
+
+  protected readonly creditHelp = computed(() => {
+    const f = this.typeForm();
+    const how = f.credit === 'Monthly' ? `${Math.round((f.days / 12) * 100) / 100} day(s) are added every month from the joining month.` : 'The full quota is added every year.';
+    const carry = !f.carryOn ? ' Unused days are not carried forward.' : f.carry ? ` Up to ${f.carry} unused day(s) move to the next year.` : ' All unused days move to the next year.';
+    return how + carry + (f.max ? ` The balance never goes above ${f.max}.` : '');
+  });
+
+  protected patchTypeNumber(key: 'carry' | 'max', value: string): void {
+    const number = parseFloat(value);
+    this.typeForm.update((f) => ({ ...f, [key]: Number.isFinite(number) ? number : null }));
+  }
+
+  protected patchCarryOn(on: boolean): void {
+    this.typeForm.update((f) => ({ ...f, carryOn: on, carry: null }));
+  }
+
+  protected patchType(key: 'name' | 'color' | 'desc' | 'credit', value: string): void {
     this.typeForm.update((f) => ({ ...f, [key]: value }));
   }
 
@@ -1433,6 +1574,10 @@ export class LeaveComponent implements OnInit, AfterViewInit {
       this.toast.show('Please fill required fields', 'danger');
       return;
     }
+    if (f.paid && f.carryOn && f.carry !== null && f.carry <= 0) {
+      this.toast.show('Days to carry forward must be more than 0. Leave it empty to carry all unused days.', 'danger');
+      return;
+    }
 
     const body = {
       name: f.name.trim(),
@@ -1440,6 +1585,9 @@ export class LeaveComponent implements OnInit, AfterViewInit {
       isPaid: f.paid,
       color: f.color,
       description: f.desc,
+      creditFrequency: f.credit,
+      carryForwardMaxDays: f.paid && f.carryOn ? (f.carry ?? Math.min(CARRY_ALL, f.max ?? CARRY_ALL)) : 0,
+      maxBalance: f.paid ? f.max : null,
     };
 
     const request = f.id ? this.api.updateLeaveType(f.id, body) : this.api.createLeaveType(body);
@@ -1448,8 +1596,9 @@ export class LeaveComponent implements OnInit, AfterViewInit {
         this.ui.close('ltModal');
         this.toast.show(f.id ? 'Leave type updated!' : 'Leave type added!');
         this.loadTypes();
+        this.loadLeaveBalances();
       },
-      error: (error) => this.toast.show(error?.error?.detail || error?.error?.message || error?.error?.title || 'Could not save the leave type.', 'danger'),
+      error: (error) => this.toast.show(extractApiError(error, 'Could not save the leave type.') || 'Could not save the leave type.', 'danger'),
     });
   }
 
@@ -1510,7 +1659,8 @@ export class LeaveComponent implements OnInit, AfterViewInit {
     const days = this.calculatedDays();
     const matchedBal = this.selectedApplyBalances().find((b) => b.type.toLowerCase() === type.name.toLowerCase());
     const isUnlimited = !type.paid || type.name.toLowerCase().includes('unpaid') || !!matchedBal?.isUnlimited;
-    if (!isUnlimited && matchedBal && days > matchedBal.balance) {
+    // When editing, this leave's own days are still counted as used here, so the server decides.
+    if (!this.editingRequest() && !isUnlimited && matchedBal && days > matchedBal.balance) {
       await this.confirmDialog.alert({
         title: 'Insufficient Leave Balance',
         message: `Available ${type.name} balance is ${matchedBal.balance} day(s), but ${days} day(s) were requested. Please select Unpaid Leave (one day's salary deducted per day) or reduce the requested days.`,
@@ -1523,26 +1673,31 @@ export class LeaveComponent implements OnInit, AfterViewInit {
       ? (this.applyEmployeeId() || this.session.user()?.employeeId || null)
       : (this.session.user()?.employeeId || null);
 
-    this.api
-      .createLeaveRequest({
-        employeeId: employeeId,
-        leaveTypeId: type.id,
-        fromDate: from,
-        toDate: to,
-        isHalfDay: this.isHalfDay(),
-        reason: this.applyReason().trim() || 'Personal',
-      })
+    const body = {
+      leaveTypeId: type.id,
+      fromDate: from,
+      toDate: to,
+      isHalfDay: this.isHalfDay(),
+      halfDaySession: this.isHalfDay() ? this.half() : null,
+      reason: this.applyReason().trim(),
+    };
+    const editing = this.editingRequest();
+
+    (editing ? this.api.updateLeaveRequest(editing.apiId!, body) : this.api.createLeaveRequest({ employeeId, ...body }))
       .subscribe({
-        next: () => {
+        next: (saved) => {
           this.ui.close('applyModal');
           this.toast.show(
-            this.isAdmin()
+            editing
+              ? 'Leave changed. It now needs approval.'
+              : saved.status === 'Approved'
               ? 'Leave recorded & approved directly!'
               : 'Leave request submitted!'
           );
           this.notifState.refresh();
           this.applyReason.set('');
-          this.halfDay.set(false);
+          this.half.set('');
+          this.editingRequest.set(null);
           this.applyFrom.set(this.todayIso);
           this.applyTo.set(this.todayIso);
           this.loadRequests();

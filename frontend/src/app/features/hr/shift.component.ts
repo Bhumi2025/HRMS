@@ -1,7 +1,7 @@
 import { CommonModule } from '@angular/common';
 import { Component, HostListener, OnInit, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { PayrollGroup, ShiftDto } from '../../core/api/api.models';
+import { PayrollGroup, ShiftDto, WeekOffRule } from '../../core/api/api.models';
 import { ApiService } from '../../core/api/api.service';
 import { IconDirective } from '../../core/icons/icon.directive';
 import { ConfirmDialogService } from '../../core/services/confirm-dialog.service';
@@ -42,8 +42,7 @@ export interface UnifiedShiftRow {
   halfDayHours: number;
   defaultPayrollGroupId?: string | null;
   defaultPayrollGroupName: string;
-  monthlyWeekOffDay?: number | null;
-  monthlyWeekOffWeeks?: string | null;
+  weekOffRules: WeekOffRule[];
   templateId?: string;
 }
 
@@ -65,6 +64,13 @@ interface MusterCell {
         text-align: center;
         vertical-align: middle;
         padding: 10px 8px;
+      }
+      .week-off-rule {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        flex-wrap: wrap;
+        margin-bottom: 8px;
       }
       .muster-day-hdr {
         cursor: pointer;
@@ -170,8 +176,10 @@ interface MusterCell {
                   <span class="badge" style="background: var(--bg); border: 1px solid var(--border);">{{ s.workingDays }}</span>
                 </td>
                 <td>
-                  @if (s.monthlyWeekOffDay !== null && s.monthlyWeekOffDay !== undefined && s.monthlyWeekOffWeeks) {
-                    <span class="badge badge-info">{{ formatMonthlyWeekOff(s) }}</span>
+                  @if (s.weekOffRules.length > 0) {
+                    @for (rule of s.weekOffRules; track rule.day) {
+                      <span class="badge badge-info" style="margin: 2px 4px 2px 0">{{ ruleLabel(rule) }}</span>
+                    }
                   } @else {
                     <span style="color: var(--muted); font-size: 12px;">None</span>
                   }
@@ -213,7 +221,7 @@ interface MusterCell {
         <div>
           <div class="card-title" style="margin: 0;">Shift Week-Off Muster</div>
           <div style="font-size: 12px; color: var(--muted);">
-            Click any weekday header to toggle fixed weekly offs, or click a date cell to toggle monthly week-off rules (e.g., 3rd Saturday off).
+            Click any weekday header to toggle fixed weekly offs, or click a date to make that week of the month off (for example, 2nd and 4th Saturday). Several weekdays can have their own rule.
           </div>
         </div>
         <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
@@ -309,7 +317,7 @@ interface MusterCell {
           <div>
             <strong>Working Days:</strong> {{ musterWorkingDaysSummary() }}
             &nbsp;·&nbsp;
-            <strong>Monthly Rule:</strong> {{ musterMonthlyRuleSummary() }}
+            <strong>Monthly Rules:</strong> {{ musterMonthlyRuleSummary() }}
           </div>
           <div>
             <strong>Week Offs in {{ monthOptions[musterMonth() - 1].label }} {{ musterYear() }}:</strong>
@@ -368,7 +376,20 @@ interface MusterCell {
             </div>
             <div class="form-group">
               <label class="form-label">Working Days <span style="color: var(--danger)">*</span></label>
-              <input class="form-control" [(ngModel)]="shiftForm.workingDays" placeholder="Mon, Tue, Wed, Thu, Fri" />
+              <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+                @for (dow of allDays; track dow) {
+                  <button
+                    type="button"
+                    class="btn btn-sm"
+                    [class.btn-primary]="isFormWorkingDay(dow)"
+                    [class.btn-outline]="!isFormWorkingDay(dow)"
+                    [attr.aria-pressed]="isFormWorkingDay(dow)"
+                    (click)="toggleFormWorkingDay(dow)"
+                  >
+                    {{ weekdayShort[dow] }}
+                  </button>
+                }
+              </div>
             </div>
             <div class="form-group">
               <label class="form-label">Default Payroll Group (optional)</label>
@@ -380,27 +401,28 @@ interface MusterCell {
               </select>
             </div>
             <div class="form-group">
-              <label class="form-label">Monthly Week-Off Weekday</label>
-              <select class="form-control" [(ngModel)]="shiftForm.monthlyWeekOffDay">
-                <option value="">None (No monthly rule)</option>
-                @for (dow of allDays; track dow) {
-                  <option [value]="dow">{{ weekdayNames[dow] }}</option>
-                }
-              </select>
-            </div>
-            @if (shiftForm.monthlyWeekOffDay !== '') {
-              <div class="form-group">
-                <label class="form-label">Weeks of the Month (1st to 5th)</label>
-                <div style="display: flex; gap: 12px; flex-wrap: wrap; padding: 6px 0;">
+              <label class="form-label">Monthly Week Offs (optional)</label>
+              @for (rule of shiftForm.rules; track $index) {
+                <div class="week-off-rule">
+                  <select class="form-control" style="width: 140px" aria-label="Weekday" [(ngModel)]="rule.day">
+                    @for (dow of allDays; track dow) {
+                      <option [ngValue]="dow" [disabled]="dow !== rule.day && isRuleDayUsed(dow)">{{ weekdayNames[dow] }}</option>
+                    }
+                  </select>
                   @for (w of [1, 2, 3, 4, 5]; track w) {
-                    <label style="display: inline-flex; align-items: center; gap: 6px; cursor: pointer; font-size: 13px;">
-                      <input type="checkbox" [checked]="isFormWeekSelected(w)" (change)="toggleFormWeek(w)" />
+                    <label style="display: inline-flex; align-items: center; gap: 4px; cursor: pointer; font-size: 13px;">
+                      <input type="checkbox" [checked]="rule.weeks.includes(w)" (change)="toggleRuleWeek(rule, w)" />
                       <span>{{ weekOrdinal(w) }}</span>
                     </label>
                   }
+                  <button type="button" class="tbl-btn danger" aria-label="Remove rule" title="Remove rule" (click)="removeRule($index)"><span [appIcon]="'trash'"></span></button>
                 </div>
-              </div>
-            }
+              }
+              @if (shiftForm.rules.length < 7) {
+                <button type="button" class="btn btn-outline btn-sm" (click)="addRule()">+ Add week-off rule</button>
+              }
+              <div style="font-size: 11.5px; color: var(--muted); margin-top: 6px;">What you save here replaces the earlier week offs of this shift.</div>
+            </div>
           </div>
           <div class="modal-footer">
             <button type="button" class="btn btn-outline" (click)="requestCloseShiftModal()">Cancel</button>
@@ -442,8 +464,7 @@ export class ShiftComponent implements OnInit {
   protected readonly musterMonth = signal<number>(new Date().getMonth() + 1);
   protected readonly musterYear = signal<number>(new Date().getFullYear());
   protected readonly musterWorkingSet = signal<Set<number>>(new Set([1, 2, 3, 4, 5]));
-  protected readonly musterMonthlyDay = signal<number | null>(null);
-  protected readonly musterMonthlyWeeks = signal<number[]>([]);
+  protected readonly musterRules = signal<WeekOffRule[]>([]);
   protected readonly savingMuster = signal(false);
 
   private initialSnapshot = '';
@@ -458,8 +479,7 @@ export class ShiftComponent implements OnInit {
     dailyHours: 9,
     workingDays: 'Mon, Tue, Wed, Thu, Fri',
     defaultPayrollGroupId: '',
-    monthlyWeekOffDay: '',
-    weeks: [] as number[],
+    rules: [] as WeekOffRule[],
   };
 
   protected readonly unifiedShifts = computed<UnifiedShiftRow[]>(() => {
@@ -498,8 +518,7 @@ export class ShiftComponent implements OnInit {
         halfDayHours: tmpl?.halfDayHours ?? Math.round((computedHours / 2) * 100) / 100,
         defaultPayrollGroupId: ms.defaultPayrollGroupId ?? null,
         defaultPayrollGroupName: pg?.name || 'Default',
-        monthlyWeekOffDay: ms.monthlyWeekOffDay,
-        monthlyWeekOffWeeks: ms.monthlyWeekOffWeeks,
+        weekOffRules: this.rulesOf(ms),
         templateId: tmpl?.id,
       };
     });
@@ -517,8 +536,7 @@ export class ShiftComponent implements OnInit {
     const month = this.musterMonth();
     const daysInMonth = new Date(year, month, 0).getDate();
     const workingSet = this.musterWorkingSet();
-    const monthlyDay = this.musterMonthlyDay();
-    const monthlyWeeks = this.musterMonthlyWeeks();
+    const rules = this.musterRules();
 
     const rows: MusterCell[][] = Array.from({ length: 5 }, (_, wIdx) =>
       ALL_DAYS_OF_WEEK.map((dow) => ({
@@ -534,7 +552,7 @@ export class ShiftComponent implements OnInit {
       const date = new Date(year, month - 1, day);
       const dow = date.getDay();
       const weekOfMonth = Math.floor((day - 1) / 7) + 1; // 1..5
-      const isMonthlyRuleOff = monthlyDay === dow && monthlyWeeks.includes(weekOfMonth);
+      const isMonthlyRuleOff = rules.some((x) => x.day === dow && x.weeks.includes(weekOfMonth));
       const isWeekOff = !workingSet.has(dow) || isMonthlyRuleOff;
       rows[weekOfMonth - 1][dow] = {
         day,
@@ -561,10 +579,8 @@ export class ShiftComponent implements OnInit {
   });
 
   protected readonly musterMonthlyRuleSummary = computed(() => {
-    const day = this.musterMonthlyDay();
-    const weeks = this.musterMonthlyWeeks();
-    if (day === null || weeks.length === 0) return 'None';
-    return `${weeks.map((w) => this.weekOrdinal(w)).join(', ')} ${WEEKDAY_NAMES[day]} off`;
+    const rules = this.musterRules();
+    return rules.length > 0 ? rules.map((x) => this.ruleLabel(x)).join('; ') : 'None';
   });
 
   @HostListener('document:keydown.escape')
@@ -654,15 +670,20 @@ export class ShiftComponent implements OnInit {
 
   private syncMusterStateFromShift(shift: ShiftDto): void {
     this.musterWorkingSet.set(this.parseWorkingDaysSet(shift.workingDays));
-    this.musterMonthlyDay.set(
-      shift.monthlyWeekOffDay !== null && shift.monthlyWeekOffDay !== undefined ? shift.monthlyWeekOffDay : null
-    );
-    const weeks = (shift.monthlyWeekOffWeeks || '')
-      .split(',')
-      .map((x) => parseInt(x.trim(), 10))
-      .filter((n) => !isNaN(n))
-      .sort((a, b) => a - b);
-    this.musterMonthlyWeeks.set(weeks);
+    this.musterRules.set(this.rulesOf(shift));
+  }
+
+  /** A copy, so editing never changes the loaded shift. */
+  private rulesOf(shift: ShiftDto): WeekOffRule[] {
+    return (shift.weekOffRules ?? []).map((x) => ({ day: x.day, weeks: [...x.weeks] }));
+  }
+
+  private toggledWeek(weeks: number[], week: number): number[] {
+    return weeks.includes(week) ? weeks.filter((w) => w !== week) : [...weeks, week].sort((a, b) => a - b);
+  }
+
+  private workingDaysText(days: Set<number>): string {
+    return [1, 2, 3, 4, 5, 6, 0].filter((d) => days.has(d)).map((d) => WEEKDAY_SHORT[d]).join(', ');
   }
 
   private parseWorkingDaysSet(raw?: string | null): Set<number> {
@@ -694,10 +715,8 @@ export class ShiftComponent implements OnInit {
       next.add(dow);
     }
     this.musterWorkingSet.set(next);
-    if (!next.has(dow) && this.musterMonthlyDay() === dow) {
-      this.musterMonthlyDay.set(null);
-      this.musterMonthlyWeeks.set([]);
-    }
+    // A day that is always off needs no monthly rule.
+    this.musterRules.update((rules) => rules.filter((x) => x.day !== dow));
   }
 
   protected toggleMusterCell(cell: MusterCell): void {
@@ -705,33 +724,17 @@ export class ShiftComponent implements OnInit {
     const dow = cell.dayOfWeek;
     const wom = cell.weekOfMonth;
 
-    // If this entire weekday is a fixed weekly off, bring it into Working Days and mark all other weeks off?
-    // Simpler: if weekday is fixed off, switch it to Working and set monthly rule for the remaining weeks, or prompt via toast.
+    let weeks: number[];
     if (!this.musterWorkingSet().has(dow)) {
-      const nextWorking = new Set(this.musterWorkingSet());
-      nextWorking.add(dow);
-      this.musterWorkingSet.set(nextWorking);
-      this.musterMonthlyDay.set(dow);
-      this.musterMonthlyWeeks.set([1, 2, 3, 4, 5].filter((w) => w !== wom));
-      return;
-    }
-
-    if (this.musterMonthlyDay() !== dow) {
-      this.musterMonthlyDay.set(dow);
-      this.musterMonthlyWeeks.set([wom]);
-      return;
-    }
-
-    const currentWeeks = this.musterMonthlyWeeks();
-    if (currentWeeks.includes(wom)) {
-      const filtered = currentWeeks.filter((w) => w !== wom);
-      this.musterMonthlyWeeks.set(filtered);
-      if (filtered.length === 0) {
-        this.musterMonthlyDay.set(null);
-      }
+      // The weekday was always off: only the clicked week becomes a working day.
+      this.musterWorkingSet.set(new Set([...this.musterWorkingSet(), dow]));
+      weeks = [1, 2, 3, 4, 5].filter((w) => w !== wom);
     } else {
-      this.musterMonthlyWeeks.set([...currentWeeks, wom].sort((a, b) => a - b));
+      weeks = this.toggledWeek(this.musterRules().find((x) => x.day === dow)?.weeks ?? [], wom);
     }
+
+    const others = this.musterRules().filter((x) => x.day !== dow);
+    this.musterRules.set(weeks.length > 0 ? [...others, { day: dow, weeks }].sort((a, b) => a.day - b.day) : others);
   }
 
   protected saveMusterWeekOffs(): void {
@@ -744,9 +747,6 @@ export class ShiftComponent implements OnInit {
       return;
     }
 
-    const monthlyDay = this.musterMonthlyDay();
-    const monthlyWeeks = this.musterMonthlyWeeks();
-
     this.savingMuster.set(true);
     this.api
       .updateShift(shift.id, {
@@ -756,8 +756,7 @@ export class ShiftComponent implements OnInit {
         dailyHours: shift.dailyHours || 9,
         workingDays,
         defaultPayrollGroupId: shift.defaultPayrollGroupId || null,
-        monthlyWeekOffDay: monthlyDay,
-        monthlyWeekOffWeeks: monthlyDay !== null && monthlyWeeks.length > 0 ? monthlyWeeks.join(',') : null,
+        weekOffRules: this.musterRules(),
         lateGraceMinutes: shift.gracePeriodMinutes,
       })
       .subscribe({
@@ -777,28 +776,40 @@ export class ShiftComponent implements OnInit {
     return w === 1 ? '1st' : w === 2 ? '2nd' : w === 3 ? '3rd' : `${w}th`;
   }
 
-  protected formatMonthlyWeekOff(ms: { monthlyWeekOffDay?: number | null; monthlyWeekOffWeeks?: string | null }): string {
-    const dayName = ms.monthlyWeekOffDay !== null && ms.monthlyWeekOffDay !== undefined ? WEEKDAY_NAMES[ms.monthlyWeekOffDay] : '';
-    const weeks = (ms.monthlyWeekOffWeeks || '')
-      .split(',')
-      .map((x) => parseInt(x.trim(), 10))
-      .filter((n) => !isNaN(n))
-      .map((n) => this.weekOrdinal(n))
-      .join(', ');
-    return weeks && dayName ? `${weeks} ${dayName} off` : 'None';
+  protected ruleLabel(rule: WeekOffRule): string {
+    return `${rule.weeks.map((w) => this.weekOrdinal(w)).join(', ')} ${WEEKDAY_NAMES[rule.day]} off`;
   }
 
-  protected isFormWeekSelected(w: number): boolean {
-    return this.shiftForm.weeks.includes(w);
+  protected isFormWorkingDay(dow: number): boolean {
+    return this.parseWorkingDaysSet(this.shiftForm.workingDays).has(dow);
   }
 
-  protected toggleFormWeek(w: number): void {
-    const idx = this.shiftForm.weeks.indexOf(w);
-    if (idx >= 0) {
-      this.shiftForm.weeks = this.shiftForm.weeks.filter((x) => x !== w);
-    } else {
-      this.shiftForm.weeks = [...this.shiftForm.weeks, w].sort((a, b) => a - b);
+  protected toggleFormWorkingDay(dow: number): void {
+    const days = this.parseWorkingDaysSet(this.shiftForm.workingDays);
+    if (!days.delete(dow)) days.add(dow);
+    if (days.size === 0) {
+      this.toast.show('Select at least one working weekday.', 'warning');
+      return;
     }
+    this.shiftForm.workingDays = this.workingDaysText(days);
+    if (!days.has(dow)) this.shiftForm.rules = this.shiftForm.rules.filter((x) => x.day !== dow);
+  }
+
+  protected isRuleDayUsed(dow: number): boolean {
+    return this.shiftForm.rules.some((x) => x.day === dow);
+  }
+
+  protected addRule(): void {
+    const day = [6, 0, 1, 2, 3, 4, 5].find((d) => !this.isRuleDayUsed(d) && this.isFormWorkingDay(d)) ?? [6, 0, 1, 2, 3, 4, 5].find((d) => !this.isRuleDayUsed(d))!;
+    this.shiftForm.rules = [...this.shiftForm.rules, { day, weeks: [] }];
+  }
+
+  protected removeRule(index: number): void {
+    this.shiftForm.rules = this.shiftForm.rules.filter((_, i) => i !== index);
+  }
+
+  protected toggleRuleWeek(rule: WeekOffRule, week: number): void {
+    rule.weeks = this.toggledWeek(rule.weeks, week);
   }
 
   protected formatTimeDisplay(raw?: string | null): string {
@@ -842,8 +853,7 @@ export class ShiftComponent implements OnInit {
       dailyHours: 9,
       workingDays: this.companyWeekPolicyLabel(),
       defaultPayrollGroupId: '',
-      monthlyWeekOffDay: '',
-      weeks: [],
+      rules: [],
     };
     this.initialSnapshot = this.captureSnapshot();
     this.showShiftModal.set(true);
@@ -862,11 +872,7 @@ export class ShiftComponent implements OnInit {
       dailyHours: s.dailyHours || 9,
       workingDays: s.workingDays || this.companyWeekPolicyLabel(),
       defaultPayrollGroupId: s.defaultPayrollGroupId || '',
-      monthlyWeekOffDay: s.monthlyWeekOffDay !== null && s.monthlyWeekOffDay !== undefined ? String(s.monthlyWeekOffDay) : '',
-      weeks: (s.monthlyWeekOffWeeks || '')
-        .split(',')
-        .map((x) => parseInt(x.trim(), 10))
-        .filter((n) => !isNaN(n)),
+      rules: s.weekOffRules.map((x) => ({ day: x.day, weeks: [...x.weeks] })),
     };
     this.initialSnapshot = this.captureSnapshot();
     this.showShiftModal.set(true);
@@ -914,8 +920,10 @@ export class ShiftComponent implements OnInit {
         .toUpperCase()
         .slice(0, 4) ||
       'SHF';
-    const dayVal = this.shiftForm.monthlyWeekOffDay !== '' ? Number(this.shiftForm.monthlyWeekOffDay) : null;
-    const weeksVal = dayVal !== null && this.shiftForm.weeks.length > 0 ? this.shiftForm.weeks.join(',') : null;
+    if (this.shiftForm.rules.some((x) => x.weeks.length === 0)) {
+      this.toast.show('Choose at least one week for every week-off rule, or remove the rule.', 'warning');
+      return;
+    }
     const workingDays = (this.shiftForm.workingDays || this.companyWeekPolicyLabel()).trim();
 
     const parsedGrace = Number(this.shiftForm.gracePeriodMinutes);
@@ -936,8 +944,7 @@ export class ShiftComponent implements OnInit {
       dailyHours: Math.max(1, Math.min(24, Math.round(fullDayHours))),
       workingDays,
       defaultPayrollGroupId: this.shiftForm.defaultPayrollGroupId || null,
-      monthlyWeekOffDay: dayVal,
-      monthlyWeekOffWeeks: weeksVal,
+      weekOffRules: this.shiftForm.rules,
       lateGraceMinutes: gracePeriodMinutes,
     };
 

@@ -73,6 +73,18 @@ export class SessionService {
   /** Role used for layout decisions, defaulting to Super Admin like the original. */
   readonly activeRole = computed<Role>(() => this._role() ?? 'Super Admin');
 
+  /** A role the company made itself. It uses the employee pages plus the modules it was given. */
+  readonly isCustomRole = computed(() => {
+    const role = readClaims(this._token()).role;
+    return !!role && toRole(role) === null;
+  });
+
+  /** HR and custom roles cannot approve their own requests. The server refuses them too. */
+  isOwnRequest(employeeId: string | null | undefined): boolean {
+    const role = this._role();
+    return role !== 'Super Admin' && role !== 'Company Admin' && !!employeeId && employeeId === this.user()?.employeeId;
+  }
+
   readonly landingPath = computed(() => ROLE_LANDING[this._role() ?? 'Super Admin']);
   readonly companyLogo = computed(() => this._user()?.companyLogoUrl ?? null);
 
@@ -155,7 +167,11 @@ export class SessionService {
     if (typeof sessionStorage === 'undefined') return null;
     sessionStorage.removeItem(LEGACY_ROLE_KEY);
     const token = this._token();
-    if (token) return toRole(readClaims(token).role);
+    if (token) {
+      // A role the company made itself uses the employee pages, the same as right after signing in.
+      const role = readClaims(token).role;
+      return toRole(role) ?? (role ? 'Employee' : null);
+    }
     return environment.allowOfflineFallback ? toRole(sessionStorage.getItem(DEMO_ROLE_KEY)) : null;
   }
 

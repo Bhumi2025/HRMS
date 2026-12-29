@@ -15,6 +15,7 @@ import { TablePaginationComponent, paginateSlice } from '../../shared/table-pagi
 
 interface Approval {
   apiId?: string;
+  employeeId?: string;
   n: string;
   t: string;
   type: 'leave' | 'overtime' | 'reg';
@@ -108,7 +109,11 @@ interface Approval {
                       <td><span class="badge" [class]="priorityClass(r.p)">{{ r.p }}</span></td>
                       <td>
                         <div style="display: flex; gap: 6px">
-                          <button class="btn btn-success btn-sm" data-tooltip="Approve" (click)="decide(r, true)"><span [appIcon]="'check'"></span></button>
+                          @if (!session.isOwnRequest(r.employeeId)) {
+                            <button class="btn btn-success btn-sm" data-tooltip="Approve" (click)="decide(r, true)"><span [appIcon]="'check'"></span></button>
+                          } @else {
+                            <span class="own-request" style="font-size: 12px; color: var(--muted)">Someone else must approve this</span>
+                          }
                           <button class="btn btn-danger btn-sm" data-tooltip="Reject" (click)="promptReject(r)"><span [appIcon]="'x'"></span></button>
                         </div>
                       </td>
@@ -169,7 +174,11 @@ interface Approval {
                       <td><span class="badge" [class]="priorityClass(r.p)">{{ r.p }}</span></td>
                       <td>
                         <div style="display: flex; gap: 6px">
-                          <button class="btn btn-success btn-sm" data-tooltip="Approve" (click)="decide(r, true)"><span [appIcon]="'check'"></span></button>
+                          @if (!session.isOwnRequest(r.employeeId)) {
+                            <button class="btn btn-success btn-sm" data-tooltip="Approve" (click)="decide(r, true)"><span [appIcon]="'check'"></span></button>
+                          } @else {
+                            <span class="own-request" style="font-size: 12px; color: var(--muted)">Someone else must approve this</span>
+                          }
                           <button class="btn btn-danger btn-sm" data-tooltip="Reject" (click)="promptReject(r)"><span [appIcon]="'x'"></span></button>
                           <button class="btn btn-ghost btn-sm" data-tooltip="View" (click)="view(r)"><span [appIcon]="'eye'"></span></button>
                         </div>
@@ -218,7 +227,11 @@ interface Approval {
         <div class="modal-footer">
           <button class="btn btn-outline" (click)="ui.close('approvalModal')">Close</button>
           <button class="btn btn-danger" (click)="promptRejectFromModal()"><span [appIcon]="'x'"></span> Reject</button>
-          <button class="btn btn-success" (click)="decideFromModal(true)"><span [appIcon]="'check'"></span> Approve</button>
+          @if (!session.isOwnRequest(viewTarget()?.employeeId)) {
+            <button class="btn btn-success" (click)="decideFromModal(true)"><span [appIcon]="'check'"></span> Approve</button>
+          } @else {
+            <span class="own-request" style="font-size: 12px; color: var(--muted)">Someone else must approve this</span>
+          }
         </div>
       </div>
     </div>
@@ -364,7 +377,7 @@ interface Approval {
 export class ApprovalsComponent implements OnInit {
   protected readonly ui = inject(UiService);
   private readonly toast = inject(ToastService);
-  private readonly session = inject(SessionService);
+  protected readonly session = inject(SessionService);
   private readonly api = inject(ApiService);
   private readonly notifState = inject(NotificationStateService);
 
@@ -432,6 +445,7 @@ export class ApprovalsComponent implements OnInit {
         this.allData.set(
           rows.map((a) => ({
             apiId: a.id,
+            employeeId: a.employeeId,
             n: a.employeeName,
             t: a.title,
             type: (a.type === 'Overtime' ? 'overtime' : a.type === 'Regularization' ? 'reg' : 'leave') as Approval['type'],
@@ -454,6 +468,7 @@ export class ApprovalsComponent implements OnInit {
             .filter((r) => r.status === 'Pending')
             .map((r) => ({
               apiId: r.id,
+              employeeId: r.employeeId,
               n: r.employeeName,
               t: 'Regularization',
               type: 'reg' as const,
@@ -652,8 +667,8 @@ export class ApprovalsComponent implements OnInit {
   }
 
   protected async approveAll(): Promise<void> {
-    const corrections = this.canReg() ? this.regData().filter((r) => !!r.apiId) : [];
-    const total = this.allData().filter((r) => r.type !== 'reg').length + corrections.length;
+    const corrections = this.canReg() ? this.regData().filter((r) => !!r.apiId && !this.session.isOwnRequest(r.employeeId)) : [];
+    const total = this.allData().filter((r) => r.type !== 'reg' && !this.session.isOwnRequest(r.employeeId)).length + corrections.length;
     if (total === 0) {
       this.toast.show('There is nothing waiting for approval.', 'info');
       return;

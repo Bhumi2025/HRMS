@@ -96,6 +96,8 @@ public interface ILeaveService
 
     Task<LeaveRequestDto> CreateAsync(CreateLeaveRequest request, CancellationToken ct = default);
 
+    Task<LeaveRequestDto> UpdateAsync(Guid id, UpdateLeaveRequest request, CancellationToken ct = default);
+
     Task<LeaveRequestDto> DecideAsync(Guid id, bool approved, LeaveDecisionRequest? request, CancellationToken ct = default);
 
     Task<IReadOnlyList<LeaveBalanceDto>> GetBalancesAsync(Guid employeeId, CancellationToken ct = default);
@@ -121,6 +123,12 @@ public interface IAttendanceService
     Task<IReadOnlyList<RegularizationDto>> GetRegularizationsAsync(CancellationToken ct = default);
 
     Task<RegularizationDto> CreateRegularizationAsync(CreateRegularizationRequest request, CancellationToken ct = default);
+
+    Task<BulkAttendanceResultDto> ApplyBulkAttendanceAsync(BulkAttendanceRequest request, CancellationToken ct = default);
+
+    Task<IReadOnlyList<BulkAttendanceHistoryDto>> GetBulkAttendanceHistoryAsync(CancellationToken ct = default);
+
+    Task<IReadOnlyList<BulkAttendanceChangeDto>> GetBulkAttendanceChangesAsync(Guid id, CancellationToken ct = default);
 
     Task<RegularizationDto> DecideRegularizationAsync(Guid id, bool approved, CancellationToken ct = default, string? note = null);
 

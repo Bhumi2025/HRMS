@@ -105,6 +105,7 @@ public class HrmsDbContext : DbContext
     public DbSet<OffboardingRecord> OffboardingRecords => Set<OffboardingRecord>();
 
     public DbSet<LeaveBalanceAdjustment> LeaveBalanceAdjustments => Set<LeaveBalanceAdjustment>();
+    public DbSet<AttendanceBulkAction> AttendanceBulkActions => Set<AttendanceBulkAction>();
 
     public DbSet<PayrollGroup> PayrollGroups => Set<PayrollGroup>();
 

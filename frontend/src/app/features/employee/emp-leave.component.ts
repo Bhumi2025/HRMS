@@ -8,7 +8,7 @@ import { ConfirmDialogService } from '../../core/services/confirm-dialog.service
 import { ToastService } from '../../core/services/toast.service';
 import { UiService } from '../../core/services/ui.service';
 import { extractApiError } from '../../core/utils/validation.util';
-import { summarizeLeaveHolidays } from '../../shared/leave-holiday.util';
+import { HALF_DAY_OPTIONS, halfDayLabel, summarizeLeaveHolidays } from '../../shared/leave-holiday.util';
 import { SelectComponent, SelectOption } from '../../shared/select.component';
 
 interface LeaveBalance {
@@ -30,6 +30,8 @@ interface LeaveHistory {
   r: string;
   s: string;
   decisionNote?: string | null;
+  half: string;
+  api: LeaveRequest;
 }
 
 /** My Leave — ported from pages/emp-leave.html. */
@@ -131,13 +133,18 @@ interface LeaveHistory {
       <div class="card">
         <div class="card-header" style="margin-bottom: 12px"><div class="card-title">Leave History</div></div>
         <div class="card-body" style="padding-top: 0">
-          @for (r of history(); track r.t + r.f + r.s) {
+          @for (r of history(); track r.api.id) {
             <div style="padding: 11px 0; border-bottom: 1px solid var(--border)">
               <div style="display: flex; justify-content: space-between; margin-bottom: 3px">
                 <div style="font-size: 13px; font-weight: 700">{{ r.t }}</div>
                 <span class="badge" [class]="historyClass(r.s)">{{ r.s }}</span>
               </div>
-              <div style="font-size: 13px; color: var(--muted)">{{ r.f }} – {{ r.to }} · {{ r.d }}d · {{ r.r }}</div>
+              <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px">
+                <div style="font-size: 13px; color: var(--muted)">{{ r.f }} – {{ r.to }} · {{ r.d }}d{{ r.half }} · {{ r.r }}</div>
+                @if (canEdit(r.api)) {
+                  <button type="button" class="btn btn-ghost btn-sm" aria-label="Edit leave" title="Edit leave" (click)="openEdit(r.api)"><span [appIcon]="'edit'"></span></button>
+                }
+              </div>
               @if (r.s === 'Rejected' && r.decisionNote) {
                 <div style="margin-top: 5px; font-size: 12px; color: var(--danger); background: rgba(239, 68, 68, 0.08); border: 1px solid rgba(239, 68, 68, 0.2); border-radius: 6px; padding: 6px 10px;">
                   <strong style="display: block; margin-bottom: 2px;">Rejection Reason:</strong>
@@ -154,10 +161,15 @@ interface LeaveHistory {
       <div class="modal-overlay open" (click)="ui.onOverlayClick($event, 'applyModal')">
         <div class="modal" (click)="$event.stopPropagation()">
           <div class="modal-header">
-            <div style="font-size: 1.1rem; font-weight: 700">Apply for Leave</div>
+            <div style="font-size: 1.1rem; font-weight: 700">{{ editing() ? 'Edit Leave' : 'Apply for Leave' }}</div>
             <button class="btn btn-ghost btn-sm" (click)="ui.close('applyModal')"><span [appIcon]="'x'"></span></button>
           </div>
           <div class="modal-body">
+            @if (editing()?.status === 'Approved') {
+              <div style="background: var(--warning-soft, #fef3c7); color: var(--warning-text, #92400e); border-radius: 8px; padding: 10px 12px; margin-bottom: 12px; font-size: 12.5px; font-weight: 600;">
+                This leave is already approved. After you save, it must be approved again.
+              </div>
+            }
             @if (balances().length > 0) {
               <div style="display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px;">
                 @for (b of balances(); track b.t) {
@@ -189,19 +201,20 @@ interface LeaveHistory {
                   class="form-control" 
                   type="date" 
                   [value]="from()" 
-                  [min]="earliestIso"
+                  [min]="todayIso"
                   (input)="onFromDateChange($any($event.target).value)" 
                 />
               </div>
               <div class="form-group">
                 <label class="form-label">To Date</label>
-                <input class="form-control" type="date" [value]="to()" [min]="from() || earliestIso" (input)="to.set($any($event.target).value)" />
+                <input class="form-control" type="date" [value]="to()" [min]="from() || todayIso" (input)="to.set($any($event.target).value)" />
               </div>
             </div>
             @if (from() === to() && holidaySummary().leaveDays > 0) {
-              <label style="display: flex; align-items: center; gap: 8px; margin-bottom: 12px; font-size: 13px; cursor: pointer;">
-                <input type="checkbox" [checked]="halfDay()" (change)="halfDay.set($any($event.target).checked)" /> Half day only
-              </label>
+              <div class="form-group">
+                <label class="form-label">Duration</label>
+                <app-select [options]="halfDayOptions" [value]="half()" (valueChange)="half.set($event)" width="100%" />
+              </div>
             }
             @if (holidaySummary().allHolidays) {
               <div style="background: rgba(239,68,68,0.08); border: 1px solid rgba(239,68,68,0.35); border-radius: 8px; padding: 10px 12px; margin-bottom: 12px; font-size: 12px; color: var(--danger-text, #b91c1c); font-weight: 600;">
@@ -226,7 +239,7 @@ interface LeaveHistory {
           </div>
           <div class="modal-footer">
             <button class="btn btn-outline" (click)="ui.close('applyModal')">Cancel</button>
-            <button class="btn btn-primary" (click)="submit()">Submit</button>
+            <button class="btn btn-primary" (click)="submit()">{{ editing() ? 'Save Changes' : 'Submit' }}</button>
           </div>
         </div>
       </div>
@@ -250,8 +263,10 @@ export class EmpLeaveComponent implements OnInit {
     summarizeLeaveHolidays(this.from(), this.to(), this.holidays().length > 0 ? this.holidays() : (this.dashboard()?.upcomingHolidays ?? []), this.workingDaysPerWeek()),
   );
   protected readonly workingDaysPerWeek = signal(5);
-  protected readonly halfDay = signal(false);
-  protected readonly isHalfDay = computed(() => this.halfDay() && this.from() === this.to());
+  protected readonly half = signal('');
+  protected readonly halfDayOptions: SelectOption[] = HALF_DAY_OPTIONS;
+  protected readonly editing = signal<LeaveRequest | null>(null);
+  protected readonly isHalfDay = computed(() => !!this.half() && this.from() === this.to());
   protected readonly requestDays = computed(() => (this.isHalfDay() ? 0.5 : this.holidaySummary().leaveDays));
 
   protected readonly balances = computed<LeaveBalance[]>(() =>
@@ -274,7 +289,7 @@ export class EmpLeaveComponent implements OnInit {
     const bals = this.balances();
     return this.types()
       .filter((t) => {
-        if (!t.isPaid || t.name.toLowerCase().includes('unpaid')) return true;
+        if (!t.isPaid || t.name.toLowerCase().includes('unpaid') || t.id === this.editing()?.leaveTypeId) return true;
         const match = bals.find((b) => b.fullName.toLowerCase() === t.name.toLowerCase());
         return match ? match.bal > 0 : t.maxDaysPerYear > 0;
       })
@@ -350,18 +365,41 @@ export class EmpLeaveComponent implements OnInit {
       r: r.reason || '—',
       s: r.status,
       decisionNote: r.decisionNote,
+      half: r.isHalfDay ? ` (${halfDayLabel(r.halfDaySession)})` : '',
+      api: r,
     })),
   );
 
   protected readonly todayIso = localIsoDate();
-  /** The server accepts leave that started up to 30 days ago, e.g. sick leave applied for afterwards. */
-  protected readonly earliestIso = localIsoDate(-30);
   protected readonly type = signal('');
   protected readonly from = signal(this.todayIso);
   protected readonly to = signal(this.todayIso);
   protected readonly reason = signal('');
 
+  /** Approved leave can be changed until it starts; after that HR does it. */
+  protected canEdit(r: LeaveRequest): boolean {
+    return r.status === 'Pending' || (r.status === 'Approved' && r.fromDate.slice(0, 10) >= this.todayIso);
+  }
+
+  protected openEdit(r: LeaveRequest): void {
+    this.openApplyModal();
+    this.editing.set(r);
+    if (r.leaveTypeId) this.type.set(r.leaveTypeId);
+    this.from.set(r.fromDate.slice(0, 10));
+    this.to.set(r.toDate.slice(0, 10));
+    this.half.set(r.isHalfDay ? (r.halfDaySession ?? '') : '');
+    this.reason.set(r.reason);
+  }
+
   protected openApplyModal(): void {
+    if (this.editing()) {
+      this.editing.set(null);
+      this.from.set(this.todayIso);
+      this.to.set(this.todayIso);
+      this.half.set('');
+      this.reason.set('');
+      this.type.set(this.typeOptions()[0]?.v ?? '');
+    }
     this.loadHolidays();
     this.ui.open('applyModal');
   }
@@ -470,7 +508,7 @@ export class EmpLeaveComponent implements OnInit {
     const chosenType = this.types().find((t) => t.id === this.type());
     const days = this.requestDays();
     const matchedBal = this.balances().find((b) => chosenType && b.fullName.toLowerCase() === chosenType.name.toLowerCase());
-    if (matchedBal && !matchedBal.isUnlimited && days > matchedBal.bal) {
+    if (!this.editing() && matchedBal && !matchedBal.isUnlimited && days > matchedBal.bal) {
       await this.confirmDialog.alert({
         title: 'Insufficient Leave Balance',
         message: `You have ${matchedBal.bal} day(s) of ${matchedBal.fullName} remaining, but requested ${days} day(s). Please select Unpaid Leave (one day's salary deducted per day) or reduce your dates.`,
@@ -479,21 +517,24 @@ export class EmpLeaveComponent implements OnInit {
       return;
     }
 
-    this.api
-      .createLeaveRequest({
-        employeeId,
-        leaveTypeId: this.type(),
-        fromDate: this.from(),
-        toDate: this.to(),
-        isHalfDay: this.isHalfDay(),
-        reason: this.reason().trim(),
-      })
+    const body = {
+      leaveTypeId: this.type(),
+      fromDate: this.from(),
+      toDate: this.to(),
+      isHalfDay: this.isHalfDay(),
+      halfDaySession: this.isHalfDay() ? this.half() : null,
+      reason: this.reason().trim(),
+    };
+    const editing = this.editing();
+
+    (editing ? this.api.updateLeaveRequest(editing.id, body) : this.api.createLeaveRequest({ employeeId, ...body }))
       .subscribe({
         next: () => {
           this.ui.close('applyModal');
-          this.toast.show('Leave submitted!');
+          this.toast.show(editing ? 'Leave changed and sent for approval.' : 'Leave submitted!');
+          this.editing.set(null);
           this.reason.set('');
-          this.halfDay.set(false);
+          this.half.set('');
           this.reload();
         },
         error: async (error) => {

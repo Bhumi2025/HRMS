@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using Hrms.Application.Abstractions.Persistence;
+using Hrms.Application.Abstractions.Tenancy;
 using Hrms.Application.Common;
 using Hrms.Domain.Enums;
 using Microsoft.AspNetCore.Authorization;
@@ -76,6 +77,7 @@ public sealed class PermissionAuthorizationFilter : IAsyncActionFilter
             if (endpoint.Metadata.GetMetadata<IAllowAnonymous>() != null ||
                 endpoint.Metadata.GetMetadata<OptOutPermissionAttribute>() != null)
             {
+                await LimitCustomRoleAsync(context.HttpContext);
                 await next();
                 return;
             }
@@ -109,10 +111,6 @@ public sealed class PermissionAuthorizationFilter : IAsyncActionFilter
             await next();
             return;
         }
-
-        // Lockout protection: Company Admin ALWAYS retains full access to Settings, Roles, Permissions, Navigation
-        bool isCompanyAdmin = roleName.Equals("Company Admin", StringComparison.OrdinalIgnoreCase) ||
-                              roleName.Equals("CompanyAdmin", StringComparison.OrdinalIgnoreCase);
 
         var isEmployeeRole = roleName.Equals("Employee", StringComparison.OrdinalIgnoreCase);
 
@@ -164,9 +162,43 @@ public sealed class PermissionAuthorizationFilter : IAsyncActionFilter
             )) ||
             (context.HttpContext.Request.Method == "POST" && path.StartsWith("/api/options/multiple", StringComparison.OrdinalIgnoreCase)))
         {
+            await LimitCustomRoleAsync(context.HttpContext);
             await next();
             return;
         }
+
+        context.Result = await CheckModuleAsync(context.HttpContext, path, roleName);
+        if (context.Result is null)
+        {
+            await next();
+        }
+    }
+
+    /// <summary>
+    /// Self-service endpoints skip the module check. A company-made role that lacks the module's permission may
+    /// still use them, but only for its own records.
+    /// </summary>
+    private static async Task LimitCustomRoleAsync(HttpContext http)
+    {
+        var role = http.User.FindFirstValue(ClaimTypes.Role);
+        var path = http.Request.Path.Value ?? string.Empty;
+        if (http.User.Identity?.IsAuthenticated != true || !RoleGuard.IsCustom(role) ||
+            path.StartsWith("/api/notifications", StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        if (await CheckModuleAsync(http, path, role!, allowUnknownModule: false) is not null)
+        {
+            http.Items[Services.CurrentUser.OwnRecordsOnlyKey] = true;
+        }
+    }
+
+    /// <summary>Null when the role may use the module behind this path; otherwise the refusal to send.</summary>
+    private static async Task<IActionResult?> CheckModuleAsync(HttpContext http, string path, string roleName, bool allowUnknownModule = true)
+    {
+        var isCompanyAdmin = roleName.Equals("Company Admin", StringComparison.OrdinalIgnoreCase) ||
+                             roleName.Equals("CompanyAdmin", StringComparison.OrdinalIgnoreCase);
 
         // 5. Determine target module code from route path
         string? moduleCode = null;
@@ -182,26 +214,23 @@ public sealed class PermissionAuthorizationFilter : IAsyncActionFilter
         // If not mapped to a known module, deny by default for non-admin roles
         if (moduleCode == null)
         {
-            context.Result = new ObjectResult(new { message = $"Access denied: endpoint '{path}' is not mapped to an authorized module." })
+            return new ObjectResult(new { message = $"Access denied: endpoint '{path}' is not mapped to an authorized module." })
             {
                 StatusCode = StatusCodes.Status403Forbidden
             };
-            return;
         }
 
         // Lockout protection: Company Admin is guaranteed full read/write access to Settings
         if (isCompanyAdmin && moduleCode == "SETT")
         {
-            await next();
-            return;
+            return null;
         }
 
         // 6. Check database permissions via tenant UnitOfWork
-        var uow = context.HttpContext.RequestServices.GetService(typeof(IUnitOfWork)) as IUnitOfWork;
+        var uow = http.RequestServices.GetService(typeof(IUnitOfWork)) as IUnitOfWork;
         if (uow == null)
         {
-            await next();
-            return;
+            return null;
         }
 
         var dbRole = await uow.Roles.FirstOrDefaultAsync(
@@ -209,11 +238,10 @@ public sealed class PermissionAuthorizationFilter : IAsyncActionFilter
 
         if (dbRole == null)
         {
-            context.Result = new ObjectResult(new { message = $"Access denied: role '{roleName}' not found." })
+            return new ObjectResult(new { message = $"Access denied: role '{roleName}' not found." })
             {
                 StatusCode = StatusCodes.Status403Forbidden
             };
-            return;
         }
 
         var navItem = await uow.NavigationItems.FirstOrDefaultAsync(
@@ -222,9 +250,13 @@ public sealed class PermissionAuthorizationFilter : IAsyncActionFilter
         // Onboarding creates employees via /api/employees and checks /api/employees/email-available:
         // allow callers granted ONBD when EMPL is absent/restricted.
         Domain.Entities.NavigationItem? secondaryNavItem = null;
-        if (moduleCode == "EMPL" &&
+        if ((moduleCode == "EMPL" &&
             (path.StartsWith("/api/employees/email-available", StringComparison.OrdinalIgnoreCase) ||
-             (context.HttpContext.Request.Method == "POST" && path.Equals("/api/employees", StringComparison.OrdinalIgnoreCase))))
+             (http.Request.Method == "POST" && path.Equals("/api/employees", StringComparison.OrdinalIgnoreCase)))) ||
+            // Onboarding can add a missing department or designation without leaving the form.
+            (moduleCode == "COMP" && http.Request.Method == "POST" &&
+             (path.Equals("/api/organization/departments", StringComparison.OrdinalIgnoreCase) ||
+              path.Equals("/api/organization/designations", StringComparison.OrdinalIgnoreCase))))
         {
             secondaryNavItem = await uow.NavigationItems.FirstOrDefaultAsync(
                 uow.NavigationItems.Query().Where(n => n.Code.ToLower() == "onbd"));
@@ -233,11 +265,12 @@ public sealed class PermissionAuthorizationFilter : IAsyncActionFilter
         if (navItem == null && secondaryNavItem == null)
         {
             // If the navigation item doesn't exist yet, proceed
-            await next();
-            return;
+            return allowUnknownModule ? null : new ForbidResult();
         }
 
-        var method = context.HttpContext.Request.Method;
+        var method = http.Request.Method;
+        // Whoever may apply for leave may correct that request; the service checks whose it is.
+        bool isLeaveEdit = path.StartsWith("/api/leave/requests/", StringComparison.OrdinalIgnoreCase);
         bool isCompanyProfileEdit = path.StartsWith("/api/organization/company", StringComparison.OrdinalIgnoreCase);
         bool IsPermAllowed(Domain.Entities.RoleNavigation? p)
         {
@@ -247,7 +280,7 @@ public sealed class PermissionAuthorizationFilter : IAsyncActionFilter
             {
                 "GET" => p.IsView,
                 "POST" => isCompanyProfileEdit ? p.IsEdit : p.IsCreate,
-                "PUT" or "PATCH" => p.IsEdit,
+                "PUT" or "PATCH" => p.IsEdit || (isLeaveEdit && p.IsCreate),
                 "DELETE" => p.IsDelete,
                 _ => true
             };
@@ -265,23 +298,21 @@ public sealed class PermissionAuthorizationFilter : IAsyncActionFilter
 
         if (perm == null && secondaryPerm == null)
         {
-            context.Result = new ObjectResult(new { errorCode = "PERMISSION_DENIED", message = $"Access denied: no permissions granted for module '{navItem?.Title ?? secondaryNavItem?.Title ?? moduleCode}'." })
+            return new ObjectResult(new { errorCode = "PERMISSION_DENIED", message = $"Access denied: no permissions granted for module '{navItem?.Title ?? secondaryNavItem?.Title ?? moduleCode}'." })
             {
                 StatusCode = StatusCodes.Status403Forbidden
             };
-            return;
         }
 
         if (!IsPermAllowed(perm) && !IsPermAllowed(secondaryPerm))
         {
-            context.Result = new ObjectResult(new { errorCode = "PERMISSION_DENIED", message = $"Access denied: you do not have permission for {method} operations on '{navItem?.Title ?? secondaryNavItem?.Title ?? moduleCode}'." })
+            return new ObjectResult(new { errorCode = "PERMISSION_DENIED", message = $"Access denied: you do not have permission for {method} operations on '{navItem?.Title ?? secondaryNavItem?.Title ?? moduleCode}'." })
             {
                 StatusCode = StatusCodes.Status403Forbidden
             };
-            return;
         }
 
-        await next();
+        return null;
     }
 
     private static async Task<IActionResult?> CheckSessionAsync(HttpContext http)
@@ -296,10 +327,22 @@ public sealed class PermissionAuthorizationFilter : IAsyncActionFilter
 
         Guid? employeeId = Guid.TryParse(user.FindFirstValue("employeeId"), out var claimEmployeeId) ? claimEmployeeId : null;
 
-        // Not found is expected for a Super Admin who is viewing another company's database.
         var dbUser = await uow.Users.GetByIdAsync(userId);
-        if (dbUser != null)
+        var tokenRole = user.FindFirstValue(ClaimTypes.Role);
+        if (dbUser == null)
         {
+            // Expected for a Super Admin viewing another company: their account is in the platform's own database.
+            // For anyone else the account was deleted, so the session ends with it.
+            return RoleGuard.IsSuperAdmin(tokenRole) ? await CheckPlatformAdminAsync(http) : SessionEnded("Your account no longer exists. Please contact HR.");
+        }
+        else
+        {
+            var dbRole = await uow.Roles.GetByIdAsync(dbUser.RoleId);
+            if (dbRole != null && RoleGuard.Normalize(dbRole.Name) != RoleGuard.Normalize(tokenRole) && RoleGuard.Normalize(dbRole.Code) != RoleGuard.Normalize(tokenRole))
+            {
+                return SessionEnded("Your role was changed. Please sign in again.");
+            }
+
             if (!dbUser.IsActive)
             {
                 return Deactivated();
@@ -308,15 +351,7 @@ public sealed class PermissionAuthorizationFilter : IAsyncActionFilter
             var stamp = user.FindFirstValue(CredentialStamp.ClaimType);
             if (stamp != null && stamp != CredentialStamp.Compute(dbUser.PasswordHash))
             {
-                return new ObjectResult(new
-                {
-                    errorCode = "SESSION_EXPIRED",
-                    title = "Your password was changed. Please sign in again.",
-                    message = "Your password was changed. Please sign in again."
-                })
-                {
-                    StatusCode = StatusCodes.Status401Unauthorized
-                };
+                return SessionEnded("Your password was changed. Please sign in again.");
             }
 
             employeeId ??= dbUser.EmployeeId;
@@ -336,6 +371,29 @@ public sealed class PermissionAuthorizationFilter : IAsyncActionFilter
         var employee = await uow.Employees.GetByIdAsync(employeeId.Value);
         return await EmployeeAccess.IsBlockedAsync(uow, employee) ? Deactivated() : null;
     }
+
+    private static async Task<IActionResult?> CheckPlatformAdminAsync(HttpContext http)
+    {
+        var tenants = http.RequestServices.GetService<ITenantResolutionService>();
+        var database = http.RequestServices.GetService<ITenantDatabaseService>();
+        var email = http.User.FindFirstValue(ClaimTypes.Email);
+        if (tenants is null || database is null || string.IsNullOrWhiteSpace(email)) return null;
+
+        var home = await tenants.ResolveDefaultAsync(http.RequestAborted);
+        var account = home?.DatabaseName is { Length: > 0 } name
+            ? await database.FindUserByEmailAsync(name, email, http.RequestAborted)
+            : null;
+        if (account is null || !RoleGuard.IsSuperAdmin(account.RoleCode)) return SessionEnded("Your session is not valid. Please sign in again.");
+        if (!account.IsActive) return Deactivated();
+
+        var stamp = http.User.FindFirstValue(CredentialStamp.ClaimType);
+        return stamp != null && stamp != CredentialStamp.Compute(account.PasswordHash)
+            ? SessionEnded("Your password was changed. Please sign in again.")
+            : null;
+    }
+
+    private static ObjectResult SessionEnded(string message) =>
+        new(new { errorCode = "SESSION_EXPIRED", title = message, message }) { StatusCode = StatusCodes.Status401Unauthorized };
 
     private static ObjectResult Deactivated() => new(new
     {

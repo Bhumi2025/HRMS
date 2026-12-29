@@ -11,6 +11,7 @@ import { KeyGroupSelectComponent } from '../../shared/key-select.component';
 import { SessionService } from '../../core/services/session.service';
 import { KeyGroupCacheService } from '../../core/services/key-group-cache.service';
 import { ACCEPT_IMG_TYPES, validateImageFile } from '../../core/utils/file-validator';
+import { sameNameError, validatePersonName } from '../../core/utils/validation.util';
 
 /**
  * My Profile (employee) — ported from pages/emp-profile.html. The original's
@@ -617,6 +618,15 @@ export class EmpProfileComponent implements OnInit {
     const firstName = personal.firstName.trim() || detail.firstName;
     const middleName = personal.middleName?.trim() || null;
     const lastName = personal.lastName.trim() || detail.lastName;
+    const nameError =
+      validatePersonName(firstName, 'First Name', true, 50) ??
+      validatePersonName(middleName, 'Middle Name', false, 50) ??
+      validatePersonName(lastName, 'Last Name', true, 50) ??
+      sameNameError(firstName, middleName, lastName);
+    if (nameError) {
+      this.toast.show(nameError, 'danger');
+      return;
+    }
     const email = (personal.email || detail.email).trim().toLowerCase();
     const phone = personal.phone || detail.phone;
 

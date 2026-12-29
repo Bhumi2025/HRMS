@@ -218,4 +218,37 @@ public sealed record FacePunchResultDto(
     string Status,
     string Message);
 
+/// <param name="Preview">True only counts what would change, for the confirmation step.</param>
+/// <param name="IncludeDaysOff">Also change holidays and weekly offs, which are skipped otherwise.</param>
+public sealed record BulkAttendanceRequest(
+    [Required] IReadOnlyList<Guid> EmployeeIds,
+    [Required] IReadOnlyList<DateOnly> Dates,
+    [Required] string Action,
+    [Required, MaxLength(500)] string Reason,
+    bool Preview = false,
+    bool IncludeDaysOff = false);
 
+public sealed record BulkAttendanceChangeDto(string EmployeeCode, string EmployeeName, DateOnly Date, string OldStatus, string NewStatus);
+
+public sealed record BulkAttendanceSkipDto(string EmployeeCode, string EmployeeName, DateOnly Date, string Why);
+
+public sealed record BulkAttendanceResultDto(
+    bool Preview,
+    string Action,
+    int EmployeeCount,
+    int AppliedCount,
+    int SkippedCount,
+    IReadOnlyList<BulkAttendanceChangeDto> Changes,
+    IReadOnlyList<BulkAttendanceSkipDto> Skipped);
+
+public sealed record BulkAttendanceHistoryDto(
+    Guid Id,
+    string Action,
+    string Reason,
+    DateOnly FromDate,
+    DateOnly ToDate,
+    int EmployeeCount,
+    int AppliedCount,
+    int SkippedCount,
+    string DoneBy,
+    DateTime CreatedAtUtc);

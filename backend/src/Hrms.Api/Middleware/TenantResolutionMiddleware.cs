@@ -29,6 +29,18 @@ public sealed class TenantResolutionMiddleware
         {
             var isSuperAdmin = context.User.IsInRole("Super Admin") || context.User.IsInRole("SuperAdmin");
 
+            // Platform administrators exist only in the platform's own company. A role with that name in any
+            // other company must never open the rest.
+            if (isSuperAdmin && Guid.TryParse(context.User.FindFirstValue("companyId"), out var homeId))
+            {
+                var home = await resolver.ResolveByIdAsync(homeId, context.RequestAborted);
+                if (home is not { IsDefault: true })
+                {
+                    await WriteProblemAsync(context, StatusCodes.Status401Unauthorized, "Your session is not valid. Please sign in again.");
+                    return;
+                }
+            }
+
             ResolvedTenant? tenant = null;
 
             // Only Super Admins are permitted to switch company database contexts dynamically via headers,

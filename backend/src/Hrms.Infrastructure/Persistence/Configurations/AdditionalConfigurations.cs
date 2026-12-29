@@ -376,3 +376,15 @@ public sealed class PayrollGroupConfiguration : IEntityTypeConfiguration<Payroll
         builder.Property(g => g.PayFrequency).HasMaxLength(30).IsRequired();
     }
 }
+
+public sealed class AttendanceBulkActionConfiguration : IEntityTypeConfiguration<AttendanceBulkAction>
+{
+    public void Configure(EntityTypeBuilder<AttendanceBulkAction> builder)
+    {
+        builder.ToTable("AttendanceBulkActions");
+        builder.HasKey(a => a.Id);
+        builder.Property(a => a.Action).HasMaxLength(20).IsRequired();
+        builder.Property(a => a.Reason).HasMaxLength(500).IsRequired();
+        builder.Property(a => a.DoneBy).HasMaxLength(200).IsRequired();
+    }
+}

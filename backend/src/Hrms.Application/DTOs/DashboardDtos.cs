@@ -56,4 +56,5 @@ public sealed record PendingApprovalDto(
     string EmployeeName,
     string Type,
     string Detail,
-    string Priority);
+    string Priority,
+    Guid? EmployeeId = null);

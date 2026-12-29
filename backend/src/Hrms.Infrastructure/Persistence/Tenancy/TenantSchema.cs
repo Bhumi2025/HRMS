@@ -318,5 +318,39 @@ BEGIN
     ALTER TABLE CompanySettings ADD OfficeLatitude FLOAT NULL, OfficeLongitude FLOAT NULL, OfficeRadiusMeters INT NULL;
     EXEC(N'UPDATE CompanySettings SET OfficeLatitude = 21.2385574033792, OfficeLongitude = 72.89013466219234;');
 END
+
+-- 19. Several week-off rules per shift, leave credit rules, half-day session and leave change history
+IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'Shifts' AND COLUMN_NAME = 'WeekOffRules')
+    ALTER TABLE Shifts ADD WeekOffRules NVARCHAR(200) NULL;
+IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'LeaveTypes' AND COLUMN_NAME = 'CreditFrequency')
+    ALTER TABLE LeaveTypes ADD CreditFrequency NVARCHAR(10) NOT NULL CONSTRAINT DF_LeaveTypes_CreditFrequency DEFAULT 'Yearly';
+IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'LeaveTypes' AND COLUMN_NAME = 'CarryForwardMaxDays')
+    ALTER TABLE LeaveTypes ADD CarryForwardMaxDays DECIMAL(18,2) NOT NULL CONSTRAINT DF_LeaveTypes_CarryForwardMaxDays DEFAULT 0;
+IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'LeaveTypes' AND COLUMN_NAME = 'CarryForwardFromYear')
+    ALTER TABLE LeaveTypes ADD CarryForwardFromYear INT NULL;
+IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'LeaveTypes' AND COLUMN_NAME = 'MaxBalance')
+    ALTER TABLE LeaveTypes ADD MaxBalance DECIMAL(18,2) NULL;
+IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'LeaveRequests' AND COLUMN_NAME = 'HalfDaySession')
+    ALTER TABLE LeaveRequests ADD HalfDaySession NVARCHAR(20) NULL;
+IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'LeaveRequests' AND COLUMN_NAME = 'ChangeLog')
+    ALTER TABLE LeaveRequests ADD ChangeLog NVARCHAR(MAX) NULL;
+
+-- 20. History of attendance changes made to many days or people at once
+IF OBJECT_ID('AttendanceBulkActions', 'U') IS NULL
+    CREATE TABLE AttendanceBulkActions (
+        Id UNIQUEIDENTIFIER NOT NULL PRIMARY KEY DEFAULT NEWID(),
+        Action NVARCHAR(20) NOT NULL,
+        Reason NVARCHAR(500) NOT NULL,
+        FromDate DATE NOT NULL,
+        ToDate DATE NOT NULL,
+        EmployeeCount INT NOT NULL,
+        AppliedCount INT NOT NULL,
+        SkippedCount INT NOT NULL,
+        DoneByUserId UNIQUEIDENTIFIER NULL,
+        DoneBy NVARCHAR(200) NOT NULL,
+        Details NVARCHAR(MAX) NOT NULL,
+        CreatedAtUtc DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME(),
+        UpdatedAtUtc DATETIME2 NULL
+    );
 ";
 }

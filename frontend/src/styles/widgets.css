@@ -146,22 +146,18 @@
 .card:has(.csel-open),
 .card:has(.csel-host-open),
 .card:has(.key-select-wrap.csel-open),
-.card:has(.csel-menu),
 .card.has-open-dropdown,
 .grid-2:has(.csel-open),
 .grid-2:has(.csel-host-open),
 .grid-2:has(.key-select-wrap.csel-open),
-.grid-2:has(.csel-menu),
 .grid-2.has-open-dropdown,
 .grid-3:has(.csel-open),
 .grid-3:has(.csel-host-open),
 .grid-3:has(.key-select-wrap.csel-open),
-.grid-3:has(.csel-menu),
 .grid-3.has-open-dropdown,
 .grid-4:has(.csel-open),
 .grid-4:has(.csel-host-open),
 .grid-4:has(.key-select-wrap.csel-open),
-.grid-4:has(.csel-menu),
 .grid-4.has-open-dropdown {
   position: relative !important;
   z-index: 50 !important;

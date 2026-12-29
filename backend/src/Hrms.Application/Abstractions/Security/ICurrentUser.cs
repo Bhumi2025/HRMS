@@ -18,6 +18,12 @@ public interface ICurrentUser
 
     string? ClientUserAgent => null;
 
+    /// <summary>
+    /// True when a company-made role reached a self-service endpoint without permission for that module,
+    /// so for this request it may only see its own records.
+    /// </summary>
+    bool IsLimitedToOwnRecords => false;
+
     bool IsInRole(string role);
 }
 
@@ -45,6 +51,11 @@ public static class CurrentUserExtensions
 
     public static bool IsHrOrAdmin(this ICurrentUser currentUser)
     {
+        if (currentUser.IsLimitedToOwnRecords)
+        {
+            return false;
+        }
+
         if (currentUser.IsInRole("Admin") ||
             currentUser.IsInRole("HR") ||
             currentUser.IsInRole("SuperAdmin") ||

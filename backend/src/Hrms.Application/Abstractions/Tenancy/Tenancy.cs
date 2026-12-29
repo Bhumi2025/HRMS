@@ -118,6 +118,9 @@ public interface ITenantDatabaseService
 
     Task SetUserPasswordAsync(string databaseName, string email, string passwordHash, CancellationToken ct = default);
 
+    /// <summary>Tells that company's admins and HR that this account's password was set. Never includes the password.</summary>
+    Task NotifyPasswordChangedAsync(string databaseName, string email, string how, CancellationToken ct = default) => Task.CompletedTask;
+
     Task<bool> EmailExistsAsync(string databaseName, string email, CancellationToken ct = default);
 
     Task SyncCompanyMetadataAsync(

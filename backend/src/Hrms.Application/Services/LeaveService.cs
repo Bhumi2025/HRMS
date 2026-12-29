@@ -10,8 +10,8 @@ namespace Hrms.Application.Services;
 
 public sealed class LeaveService : ILeaveService
 {
-    /// <summary>How far back an employee may apply without going through HR.</summary>
-    private const int EmployeeBackdateDays = 30;
+    public const string FirstHalf = "FirstHalf";
+    public const string SecondHalf = "SecondHalf";
 
     private readonly IUnitOfWork _uow;
     private readonly ICurrentUser _currentUser;
@@ -51,6 +51,7 @@ public sealed class LeaveService : ILeaveService
             Color = request.Color,
             Description = request.Description,
         };
+        ApplyCreditRules(type, request);
 
         await _uow.LeaveTypes.AddAsync(type, ct);
         await _uow.SaveChangesAsync(ct);
@@ -72,10 +73,33 @@ public sealed class LeaveService : ILeaveService
         type.IsPaid = request.IsPaid;
         type.Color = request.Color;
         type.Description = request.Description;
+        ApplyCreditRules(type, request);
 
         _uow.LeaveTypes.Update(type);
         await _uow.SaveChangesAsync(ct);
         return ToTypeDto(type);
+    }
+
+    private static void ApplyCreditRules(LeaveType type, SaveLeaveTypeRequest request)
+    {
+        if (request.CreditFrequency is not (LeaveCredit.Yearly or LeaveCredit.Monthly))
+        {
+            throw new ValidationException("Leave credit must be Yearly or Monthly.");
+        }
+        if (request.CarryForwardMaxDays < 0)
+        {
+            throw new ValidationException("Carry forward days cannot be negative.");
+        }
+        if (request.IsPaid && request.MaxBalance is { } limit && (limit <= 0 || limit < request.CarryForwardMaxDays))
+        {
+            throw new ValidationException("The maximum balance must be more than 0 and at least as much as the carry forward days.");
+        }
+
+        // Unpaid leave has no balance to build up.
+        type.CreditFrequency = request.IsPaid ? request.CreditFrequency : LeaveCredit.Yearly;
+        type.CarryForwardMaxDays = request.IsPaid ? request.CarryForwardMaxDays : 0;
+        type.MaxBalance = request.IsPaid ? request.MaxBalance : null;
+        type.CarryForwardFromYear = type.CarryForwardMaxDays > 0 ? type.CarryForwardFromYear ?? DateTime.UtcNow.Year : null;
     }
 
     public async Task DeleteLeaveTypeAsync(Guid id, CancellationToken ct = default)
@@ -117,8 +141,15 @@ public sealed class LeaveService : ILeaveService
         return items.Select(ToRequestDto).ToList();
     }
 
-    public async Task<LeaveRequestDto> CreateAsync(CreateLeaveRequest request, CancellationToken ct = default)
+    /// <summary>Every rule a leave must pass, shared by a new request and an edited one. Returns the days it uses.</summary>
+    private async Task<(LeaveType Type, decimal Days, string? Session)> CheckAsync(
+        Employee targetEmp, UpdateLeaveRequest request, Guid? ignoreId, CancellationToken ct)
     {
+        var employeeId = targetEmp.Id;
+        if (string.IsNullOrWhiteSpace(request.Reason))
+        {
+            throw new ValidationException("Enter the reason first");
+        }
         if (request.ToDate < request.FromDate)
         {
             throw new ValidationException("The end date must be on or after the start date.");
@@ -127,15 +158,15 @@ public sealed class LeaveService : ILeaveService
         {
             throw new ValidationException("A half-day leave must start and end on the same date.");
         }
+        var session = request.IsHalfDay ? request.HalfDaySession : null;
+        if (request.IsHalfDay && session is not (FirstHalf or SecondHalf))
+        {
+            throw new ValidationException("Choose the first half or the second half of the day.");
+        }
         if (request.ToDate.DayNumber - request.FromDate.DayNumber > 366)
         {
             throw new ValidationException("A single leave request cannot be longer than one year.");
         }
-
-        var employeeId = await ResolveEmployeeIdAsync(request.EmployeeId, ct);
-        var targetEmp = await _uow.Employees.GetWithDetailsAsync(employeeId, ct)
-                        ?? await _uow.Employees.GetByIdAsync(employeeId, ct)
-                        ?? throw NotFoundException.For("Employee", employeeId);
 
         var type = await _uow.LeaveTypes.GetByIdAsync(request.LeaveTypeId, ct)
                    ?? throw NotFoundException.For("Leave type", request.LeaveTypeId);
@@ -149,10 +180,9 @@ public sealed class LeaveService : ILeaveService
         {
             throw new ValidationException($"Leave cannot start before the joining date ({targetEmp.JoinDate:MMM d, yyyy}).");
         }
-        if (!_currentUser.IsHrOrAdmin() && request.FromDate < localToday.AddDays(-EmployeeBackdateDays))
+        if (!_currentUser.IsHrOrAdmin() && request.FromDate < localToday)
         {
-            throw new ValidationException(
-                $"Leave can only be backdated up to {EmployeeBackdateDays} days. Please ask HR to record older leave.");
+            throw new ValidationException("Leave cannot be applied for a past date. Please ask HR to record it.");
         }
         var overlappingHolidays = (await _uow.Holidays.ToListAsync(
             _uow.Holidays.Query().Where(h => h.Date <= request.ToDate && (h.EndDate ?? h.Date) >= request.FromDate),
@@ -193,11 +223,15 @@ public sealed class LeaveService : ILeaveService
         }
 
         await EnsurePayrollOpenAsync(request.FromDate, request.ToDate, ct);
-        await EnsureNoOverlapAsync(_uow, employeeId, request.FromDate, request.ToDate, request.IsHalfDay, null, true, ct);
+        await EnsureNoOverlapAsync(_uow, employeeId, request.FromDate, request.ToDate, request.IsHalfDay, session, ignoreId, true, ct);
 
         if (!IsUnlimitedLeaveType(type))
         {
-            var existingRequests = await _uow.LeaveRequests.ListForEmployeeAsync(employeeId, ct);
+            var occupying = (await _uow.LeaveRequests.ListForEmployeeAsync(employeeId, ct))
+                .Where(r => r.Id != ignoreId && (r.Status == LeaveStatus.Approved || r.Status == LeaveStatus.Pending))
+                .ToList();
+            var adjustments = await _uow.LeaveBalanceAdjustments.ToListAsync(
+                _uow.LeaveBalanceAdjustments.Query().Where(a => a.EmployeeId == employeeId && a.LeaveTypeId == type.Id), ct);
             for (var yr = request.FromDate.Year; yr <= request.ToDate.Year; yr++)
             {
                 var jan1 = new DateOnly(yr, 1, 1);
@@ -207,29 +241,31 @@ public sealed class LeaveService : ILeaveService
                 var sliceDays = CountLeaveDays(sliceFrom, sliceTo);
                 if (sliceDays == 0) continue;
 
-                var yearAdjustments = await _uow.LeaveBalanceAdjustments.ToListAsync(
-                    _uow.LeaveBalanceAdjustments.Query().Where(a => a.EmployeeId == employeeId && a.LeaveTypeId == type.Id && a.Year == yr),
-                    ct);
-                var allocated = Math.Max(0, type.MaxDaysPerYear + yearAdjustments.Sum(a => a.Days));
-                var occupied = existingRequests
-                    .Where(r => r.LeaveTypeId == type.Id && (r.Status == LeaveStatus.Approved || r.Status == LeaveStatus.Pending) && r.FromDate <= dec31 && r.ToDate >= jan1)
-                    .Sum(r =>
-                    {
-                        var f = r.FromDate > jan1 ? r.FromDate : jan1;
-                        var t = r.ToDate < dec31 ? r.ToDate : dec31;
-                        var overlap = (t.DayNumber - f.DayNumber) + 1;
-                        return Math.Min(r.Days, Math.Max(0, overlap));
-                    });
-                var available = Math.Max(0, allocated - occupied);
+                // Monthly credit counts up to the month the leave starts in, so days not earned by then cannot be used.
+                var available = LeaveCredit.For(type, targetEmp.JoinDate, yr, sliceFrom, occupying, adjustments).Balance;
                 if (sliceDays > available)
                 {
                     throw new ValidationException(
-                        $"Insufficient {type.Name} balance for {yr}. Available: {available:0.#} day(s), Requested: {sliceDays:0.#} day(s). Please apply for Unpaid Leave (one day's salary deducted per day) or reduce your requested days.");
+                        $"Insufficient {type.Name} balance for {yr}. Available: {available:0.##} day(s), Requested: {sliceDays:0.##} day(s). Please apply for Unpaid Leave (one day's salary deducted per day) or reduce your requested days.");
                 }
             }
         }
 
-        var isHrDirect = _currentUser.IsHrOrAdmin();
+        return (type, requestedDays, session);
+    }
+
+    public async Task<LeaveRequestDto> CreateAsync(CreateLeaveRequest request, CancellationToken ct = default)
+    {
+        var employeeId = await ResolveEmployeeIdAsync(request.EmployeeId, ct);
+        var targetEmp = await _uow.Employees.GetWithDetailsAsync(employeeId, ct)
+                        ?? await _uow.Employees.GetByIdAsync(employeeId, ct)
+                        ?? throw NotFoundException.For("Employee", employeeId);
+        var (type, requestedDays, session) = await CheckAsync(
+            targetEmp,
+            new UpdateLeaveRequest(request.LeaveTypeId, request.FromDate, request.ToDate, request.Reason, request.IsHalfDay, request.HalfDaySession),
+            null, ct);
+
+        var isHrDirect = _currentUser.IsHrOrAdmin() && !await RoleGuard.IsOwnRequestAsync(_uow, _currentUser, employeeId, ct);
         var leave = new LeaveRequest
         {
             EmployeeId = employeeId,
@@ -238,6 +274,7 @@ public sealed class LeaveService : ILeaveService
             ToDate = request.ToDate,
             Days = requestedDays,
             IsHalfDay = request.IsHalfDay,
+            HalfDaySession = session,
             Reason = request.Reason.Trim(),
             Status = isHrDirect ? LeaveStatus.Approved : LeaveStatus.Pending,
             SubmittedAtUtc = DateTime.UtcNow,
@@ -280,6 +317,100 @@ public sealed class LeaveService : ILeaveService
         return await LoadDtoAsync(leave.Id, ct);
     }
 
+    /// <summary>
+    /// Changes a leave. An approved one goes back to Pending, which returns its days to the balance until it is
+    /// approved again.
+    /// </summary>
+    public async Task<LeaveRequestDto> UpdateAsync(Guid id, UpdateLeaveRequest request, CancellationToken ct = default)
+    {
+        var leave = await _uow.LeaveRequests.GetWithDetailsAsync(id, ct)
+                    ?? throw NotFoundException.For("Leave request", id);
+        _currentUser.EnsureCanAccessEmployee(leave.EmployeeId);
+
+        if (leave.Status is not (LeaveStatus.Pending or LeaveStatus.Approved))
+        {
+            throw new ConflictException("A rejected or cancelled leave cannot be edited. Please apply again.");
+        }
+
+        var wasApproved = leave.Status == LeaveStatus.Approved;
+        if (wasApproved && !_currentUser.IsHrOrAdmin() && leave.FromDate < await CompanyTodayAsync(ct))
+        {
+            throw new ValidationException("This leave has already started. Please ask HR to change it.");
+        }
+        if (wasApproved)
+        {
+            await EnsurePayrollOpenAsync(leave.FromDate, leave.ToDate, ct);
+        }
+
+        var employee = await _uow.Employees.GetWithDetailsAsync(leave.EmployeeId, ct) ?? leave.Employee
+                       ?? throw NotFoundException.For("Employee", leave.EmployeeId);
+        var (type, days, session) = await CheckAsync(employee, request, leave.Id, ct);
+
+        var before = Describe(leave.LeaveType?.Name, leave.FromDate, leave.ToDate, leave.Days, leave.HalfDaySession);
+        var after = Describe(type.Name, request.FromDate, request.ToDate, days, session);
+        var actor = _currentUser.Email ?? _currentUser.Role ?? "User";
+        var line = $"{DateTime.UtcNow:yyyy-MM-dd HH:mm} UTC, {actor}: {before} -> {after}{(wasApproved ? " (was approved, needs approval again)" : string.Empty)}";
+
+        if (wasApproved)
+        {
+            // Days the closeout already filled in from this leave are cleared; real punches are kept.
+            var filled = await _uow.Attendance.ToListAsync(
+                _uow.Attendance.Query().Where(a =>
+                    a.EmployeeId == leave.EmployeeId && a.Date >= leave.FromDate && a.Date <= leave.ToDate && a.CheckIn == null &&
+                    (a.Notes == "[Approved Leave]" || a.Notes == "[Approved Half-Day Leave]")), ct);
+            if (filled.Count > 0) _uow.Attendance.RemoveRange(filled);
+        }
+
+        leave.LeaveTypeId = type.Id;
+        leave.LeaveType = type;
+        leave.FromDate = request.FromDate;
+        leave.ToDate = request.ToDate;
+        leave.Days = days;
+        leave.IsHalfDay = request.IsHalfDay;
+        leave.HalfDaySession = session;
+        leave.Reason = request.Reason.Trim();
+        leave.ChangeLog = string.IsNullOrEmpty(leave.ChangeLog) ? line : $"{leave.ChangeLog}\n{line}";
+        leave.Status = LeaveStatus.Pending;
+        leave.DecidedAtUtc = null;
+        leave.DecidedByUserId = null;
+        leave.DecisionNote = null;
+        _uow.LeaveRequests.Update(leave);
+
+        await _uow.Notifications.AddAsync(new Notification
+        {
+            IconKey = "check",
+            Title = wasApproved ? "Approved Leave Changed" : "Leave Request Changed",
+            Message = $"{employee.FullName}: {before} was changed to {after}. It needs approval.",
+            TimeLabel = "Just now",
+        }, ct);
+
+        await _uow.SaveChangesAsync(ct);
+        return await LoadDtoAsync(leave.Id, ct);
+    }
+
+    private static string Describe(string? type, DateOnly from, DateOnly to, decimal days, string? session) =>
+        $"{type ?? "Leave"}, {from:MMM d, yyyy}{(to > from ? $" to {to:MMM d, yyyy}" : string.Empty)}, {days:0.#} day(s){SessionLabel(session)}";
+
+    internal static string SessionLabel(string? session) => session switch
+    {
+        FirstHalf => " (first half)",
+        SecondHalf => " (second half)",
+        _ => string.Empty,
+    };
+
+    private async Task<DateOnly> CompanyTodayAsync(CancellationToken ct)
+    {
+        var settings = await _uow.CompanySettings.FirstOrDefaultAsync(_uow.CompanySettings.Query().OrderBy(c => c.CreatedAtUtc), ct);
+        return DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, Formatting.ResolveTimeZone(settings?.TimeZone)));
+    }
+
+    /// <summary>Last checks before a request becomes an approved leave, from whichever screen it is approved.</summary>
+    internal static async Task EnsureCanApproveAsync(IUnitOfWork uow, LeaveRequest leave, CancellationToken ct)
+    {
+        await EnsureNoOverlapAsync(uow, leave.EmployeeId, leave.FromDate, leave.ToDate, leave.IsHalfDay, leave.HalfDaySession, leave.Id, false, ct);
+        await EnsurePayrollOpenAsync(uow, leave.FromDate, leave.ToDate, ct);
+    }
+
     public async Task<LeaveRequestDto> DecideAsync(Guid id, bool approved, LeaveDecisionRequest? request, CancellationToken ct = default)
     {
         var leave = await _uow.LeaveRequests.GetWithDetailsAsync(id, ct)
@@ -297,7 +428,8 @@ public sealed class LeaveService : ILeaveService
 
         if (approved)
         {
-            await EnsureNoOverlapAsync(_uow, leave.EmployeeId, leave.FromDate, leave.ToDate, leave.IsHalfDay, leave.Id, false, ct);
+            await RoleGuard.EnsureNotOwnRequestAsync(_uow, _currentUser, leave.EmployeeId, ct);
+            await EnsureCanApproveAsync(_uow, leave, ct);
         }
 
         leave.Status = approved ? LeaveStatus.Approved : LeaveStatus.Rejected;
@@ -343,10 +475,11 @@ public sealed class LeaveService : ILeaveService
             ct);
         var requests = await _uow.LeaveRequests.ListForEmployeeAsync(employeeId, ct);
         var adjustments = await _uow.LeaveBalanceAdjustments.ToListAsync(
-            _uow.LeaveBalanceAdjustments.Query().Where(a => a.EmployeeId == employeeId && a.Year == year),
+            _uow.LeaveBalanceAdjustments.Query().Where(a => a.EmployeeId == employeeId),
             ct);
+        var joinDate = (await _uow.Employees.GetByIdAsync(employeeId, ct))?.JoinDate;
 
-        return BuildBalancesForEmployee(year, types, requests, adjustments);
+        return BuildBalancesForEmployee(year, types, requests, adjustments, joinDate);
     }
 
     public async Task<IReadOnlyList<EmployeeLeaveBalanceSummaryDto>> GetAllBalancesAsync(
@@ -362,6 +495,10 @@ public sealed class LeaveService : ILeaveService
             _uow.LeaveTypes.Query().Where(t => t.IsActive).OrderBy(t => t.Name),
             ct);
 
+        // Older years are only needed when unused days were carried from them.
+        var firstCarriedYear = types.Min(t => t.CarryForwardFromYear) ?? targetYear;
+        var historyFrom = firstCarriedYear < targetYear ? new DateOnly(firstCarriedYear, 1, 1) : jan1;
+
         var employees = await _uow.Employees.ListWithDepartmentAsync(ct);
         var filteredEmployees = employees
             .Where(e => e.Status != EmploymentStatus.Terminated && e.Status != EmploymentStatus.Resigned)
@@ -373,11 +510,11 @@ public sealed class LeaveService : ILeaveService
             _uow.LeaveRequests.Query().Where(r =>
                 r.Status == LeaveStatus.Approved &&
                 r.FromDate <= dec31 &&
-                r.ToDate >= jan1),
+                r.ToDate >= historyFrom),
             ct);
 
         var adjustments = await _uow.LeaveBalanceAdjustments.ToListAsync(
-            _uow.LeaveBalanceAdjustments.Query().Where(a => a.Year == targetYear),
+            _uow.LeaveBalanceAdjustments.Query().Where(a => a.Year <= targetYear),
             ct);
 
         var reqsByEmp = requests.GroupBy(r => r.EmployeeId).ToDictionary(g => g.Key, g => g.ToList());
@@ -392,7 +529,7 @@ public sealed class LeaveService : ILeaveService
                 emp.EmployeeCode,
                 $"{emp.FirstName} {emp.LastName}".Trim(),
                 emp.Department?.Name ?? "—",
-                BuildBalancesForEmployee(targetYear, types, empReqs, empAdjs));
+                BuildBalancesForEmployee(targetYear, types, empReqs, empAdjs, emp.JoinDate));
         }).ToList();
     }
 
@@ -411,6 +548,7 @@ public sealed class LeaveService : ILeaveService
 
         var employee = await _uow.Employees.GetByIdAsync(request.EmployeeId, ct)
                        ?? throw NotFoundException.For("Employee", request.EmployeeId);
+        await RoleGuard.EnsureNotOwnLeaveBalanceAsync(_uow, _currentUser, employee.Id, ct);
         var type = await _uow.LeaveTypes.GetByIdAsync(request.LeaveTypeId, ct)
                    ?? throw NotFoundException.For("Leave type", request.LeaveTypeId);
 
@@ -432,9 +570,9 @@ public sealed class LeaveService : ILeaveService
         var types = await _uow.LeaveTypes.ToListAsync(
             _uow.LeaveTypes.Query().Where(t => t.IsActive).OrderBy(t => t.Name), ct);
         var adjustments = await _uow.LeaveBalanceAdjustments.ToListAsync(
-            _uow.LeaveBalanceAdjustments.Query().Where(a => a.EmployeeId == employee.Id && a.Year == request.Year), ct);
+            _uow.LeaveBalanceAdjustments.Query().Where(a => a.EmployeeId == employee.Id), ct);
 
-        return BuildBalancesForEmployee(request.Year, types, requests, adjustments);
+        return BuildBalancesForEmployee(request.Year, types, requests, adjustments, employee.JoinDate);
     }
 
     internal static bool IsUnlimitedLeaveType(LeaveType type) =>
@@ -444,38 +582,25 @@ public sealed class LeaveService : ILeaveService
         int year,
         IReadOnlyList<LeaveType> types,
         IReadOnlyList<LeaveRequest> requests,
-        IReadOnlyList<LeaveBalanceAdjustment> adjustments)
+        IReadOnlyList<LeaveBalanceAdjustment> adjustments,
+        DateOnly? joinDate = null)
     {
-        var jan1 = new DateOnly(year, 1, 1);
-        var dec31 = new DateOnly(year, 12, 31);
+        var today = DateOnly.FromDateTime(DateTime.UtcNow);
+        var asOf = year == today.Year ? today : year < today.Year ? new DateOnly(year, 12, 31) : new DateOnly(year, 1, 1);
+        var approved = LeaveCredit.Approved(requests).ToList();
 
         return types.Select(type =>
         {
-            var used = requests
-                .Where(r => r.LeaveTypeId == type.Id && r.Status == LeaveStatus.Approved && r.FromDate <= dec31 && r.ToDate >= jan1)
-                .Sum(r =>
-                {
-                    var from = r.FromDate > jan1 ? r.FromDate : jan1;
-                    var to = r.ToDate < dec31 ? r.ToDate : dec31;
-                    var overlap = (to.DayNumber - from.DayNumber) + 1;
-                    return Math.Min(r.Days, Math.Max(0, overlap));
-                });
-
-            var adj = adjustments.Where(a => a.LeaveTypeId == type.Id).Sum(a => a.Days);
-            if (IsUnlimitedLeaveType(type))
-            {
-                return new LeaveBalanceDto(type.Name, 0, 0, used, type.Color, 0, adj, type.Id, false, true);
-            }
-
-            var total = Math.Max(0, type.MaxDaysPerYear + adj);
-            var remaining = Math.Max(0, total - used);
-
-            return new LeaveBalanceDto(type.Name, remaining, total, used, type.Color, type.MaxDaysPerYear, adj, type.Id, true, false);
+            var p = LeaveCredit.For(type, joinDate, year, asOf, approved, adjustments);
+            return IsUnlimitedLeaveType(type)
+                ? new LeaveBalanceDto(type.Name, 0, 0, p.Used, type.Color, 0, (int)p.Adjusted, type.Id, false, true)
+                : new LeaveBalanceDto(type.Name, p.Balance, p.Total, p.Used, type.Color, type.MaxDaysPerYear, (int)p.Adjusted, type.Id, true, false,
+                    p.CarriedForward, p.Credited);
         }).ToList();
     }
 
     /// <summary>
-    /// Refuses a second leave on days that already have one. Two half days on one date are allowed.
+    /// Refuses a second leave on days that already have one. The two halves of one date are allowed.
     /// Pending requests only block new requests, not the approval of one of them.
     /// </summary>
     internal static async Task EnsureNoOverlapAsync(
@@ -484,6 +609,7 @@ public sealed class LeaveService : ILeaveService
         DateOnly from,
         DateOnly to,
         bool isHalfDay,
+        string? session,
         Guid? ignoreId,
         bool includePending,
         CancellationToken ct)
@@ -496,7 +622,8 @@ public sealed class LeaveService : ILeaveService
             ct);
         existing = existing.Where(l => l.Id != ignoreId).ToList();
         if (existing.Count == 0) return;
-        if (isHalfDay && existing.Count == 1 && existing[0].IsHalfDay) return;
+        if (isHalfDay && existing.Count == 1 && existing[0].IsHalfDay &&
+            (session is null || existing[0].HalfDaySession is null || existing[0].HalfDaySession != session)) return;
 
         var clash = existing[0];
         throw new ConflictException(
@@ -504,18 +631,20 @@ public sealed class LeaveService : ILeaveService
             + $"{clash.FromDate:MMM d, yyyy} to {clash.ToDate:MMM d, yyyy} covering these dates.");
     }
 
-    private async Task EnsurePayrollOpenAsync(DateOnly from, DateOnly to, CancellationToken ct)
+    private Task EnsurePayrollOpenAsync(DateOnly from, DateOnly to, CancellationToken ct) => EnsurePayrollOpenAsync(_uow, from, to, ct);
+
+    private static async Task EnsurePayrollOpenAsync(IUnitOfWork uow, DateOnly from, DateOnly to, CancellationToken ct)
     {
         var first = from.Year * 12 + from.Month;
         var last = to.Year * 12 + to.Month;
-        var locked = await _uow.PayrollRuns.FirstOrDefaultAsync(
-            _uow.PayrollRuns.Query().Where(p =>
+        var locked = await uow.PayrollRuns.FirstOrDefaultAsync(
+            uow.PayrollRuns.Query().Where(p =>
                 p.Status == PayrollStatus.Processed && p.Year * 12 + p.Month >= first && p.Year * 12 + p.Month <= last),
             ct);
         if (locked is not null)
         {
             throw new ConflictException(
-                $"Payroll for {Formatting.MonthYear(locked.Month, locked.Year)} is finalized, so leave cannot be added to that month. HR must reopen it first.");
+                $"Payroll for {Formatting.MonthYear(locked.Month, locked.Year)} is finalized, so leave cannot be added or changed in that month. HR must reopen it first.");
         }
     }
 
@@ -544,7 +673,7 @@ public sealed class LeaveService : ILeaveService
     }
 
     private static LeaveTypeDto ToTypeDto(LeaveType t) =>
-        new(t.Id, t.Name, t.MaxDaysPerYear, t.IsPaid, t.Color, t.Description);
+        new(t.Id, t.Name, t.MaxDaysPerYear, t.IsPaid, t.Color, t.Description, t.CreditFrequency, t.CarryForwardMaxDays, t.MaxBalance, t.CarryForwardFromYear);
 
     public async Task<LeaveSummaryDto> GetSummaryAsync(CancellationToken ct = default)
     {
@@ -592,6 +721,10 @@ public sealed class LeaveService : ILeaveService
             r.SubmittedAtUtc,
             Formatting.Relative(r.SubmittedAtUtc),
             r.DecisionNote,
-            r.DecidedAtUtc);
+            r.DecidedAtUtc,
+            r.IsHalfDay,
+            r.HalfDaySession,
+            r.LeaveTypeId,
+            r.ChangeLog);
     }
 }

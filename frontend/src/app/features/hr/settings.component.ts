@@ -443,8 +443,8 @@ export interface FlatNavigationItem {
                         <button 
                           class="tbl-btn danger" 
                           (click)="deleteNav(item.id, item.code)" 
-                          [disabled]="item.code === 'SETT' || item.route === '/settings'"
-                          [attr.data-tooltip]="item.code === 'SETT' ? 'Settings is protected and cannot be deleted' : 'Delete'"
+                          [disabled]="isBuiltIn(item.code)"
+                          [attr.data-tooltip]="isBuiltIn(item.code) ? 'Built-in page: make it inactive to hide it' : 'Delete'"
                         >
                           <span [appIcon]="'trash'"></span>
                         </button>
@@ -695,7 +695,7 @@ export interface FlatNavigationItem {
             <div class="grid grid-2" style="gap: 12px; margin-bottom: 12px;">
               <div class="form-group">
                 <label class="form-label">Code *</label>
-                <input class="form-control" [(ngModel)]="navForm.code" placeholder="e.g. SHIF, KEYG" />
+                <input class="form-control" [(ngModel)]="navForm.code" [disabled]="isBuiltIn(originalEditingNavCode)" placeholder="e.g. SHIF, KEYG" />
                 @if (isDuplicateNavCode()) {
                   <div style="font-size: 11px; color: #dc2626; margin-top: 4px; font-weight: 600;">
                     ⚠️ Code already in use by another navigation item. Please enter a unique code.
@@ -747,7 +747,7 @@ export interface FlatNavigationItem {
                 <input class="form-control" type="number" [(ngModel)]="navForm.orderIndex" />
               </div>
               <div class="form-group" style="display: flex; align-items: center; gap: 8px; margin-top: 24px;">
-                <input type="checkbox" [(ngModel)]="navForm.isActive" id="navActiveCheck" />
+                <input type="checkbox" [(ngModel)]="navForm.isActive" [disabled]="originalEditingNavCode === 'SETT'" id="navActiveCheck" />
                 <label for="navActiveCheck" style="font-weight: 600; cursor: pointer;">Is Active</label>
               </div>
             </div>
@@ -1028,7 +1028,7 @@ export class SettingsComponent implements OnInit {
   protected readonly showNavModal = signal(false);
   protected readonly editingNavId = signal<string | null>(null);
   protected readonly savingNav = signal(false);
-  private originalEditingNavCode = '';
+  protected originalEditingNavCode = '';
   protected navForm = {
     title: '',
     code: '',
@@ -1544,6 +1544,11 @@ export class SettingsComponent implements OnInit {
     this.showNavModal.set(true);
   }
 
+  /** The server protects the same pages: permissions depend on their codes. */
+  protected isBuiltIn(code: string | null | undefined): boolean {
+    return ['DASH', 'COMP', 'EMPL', 'PROF', 'SHIF', 'ATTD', 'LEAV', 'PAYR', 'PAYS', 'ONBD', 'OFFB', 'APPR', 'REPT', 'SETT'].includes((code || '').toUpperCase());
+  }
+
   protected saveNav(): void {
     if (!this.navForm.title?.trim()) {
       this.toast.show('Please enter navigation title', 'danger');
@@ -1625,8 +1630,8 @@ export class SettingsComponent implements OnInit {
   }
 
   protected async deleteNav(id: string, code: string): Promise<void> {
-    if (code === 'SETT') {
-      this.toast.show('Settings navigation item is protected and cannot be deleted', 'danger');
+    if (this.isBuiltIn(code)) {
+      this.toast.show('Built-in pages cannot be deleted. Make it inactive to hide it from the menu.', 'danger');
       return;
     }
     const ok = await this.confirmDialog.confirm({

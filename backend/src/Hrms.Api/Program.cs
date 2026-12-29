@@ -184,11 +184,12 @@ builder.Services.AddCors(options =>
             try
             {
                 var uri = new Uri(origin);
-                // Allow local development on any port
-                if (uri.Host.Equals("localhost", StringComparison.OrdinalIgnoreCase) ||
-                    uri.Host.Equals("127.0.0.1", StringComparison.OrdinalIgnoreCase))
+                // Developer machines may call a development API on any port, but never the live one
+                var isLocal = uri.IsLoopback || (System.Net.IPAddress.TryParse(uri.Host, out var ip) && ip.ToString().StartsWith("192.168.", StringComparison.Ordinal));
+                if (isLocal)
                 {
-                    return true;
+                    return !builder.Environment.IsProduction() &&
+                           (uri.IsLoopback || allowedOrigins.Contains(origin.TrimEnd('/'), StringComparer.OrdinalIgnoreCase));
                 }
                 // Allow exact configured origins
                 var normalizedOrigin = origin.TrimEnd('/');
@@ -250,6 +251,11 @@ await DatabaseBootstrap.InitializeAsync(app.Services, builder.Configuration);
 // ── Pipeline ──
 // ForwardedHeaders MUST execute first so subsequent middleware and logging see the true RemoteIpAddress
 app.UseForwardedHeaders();
+app.UseMiddleware<SecurityHeadersMiddleware>();
+if (app.Environment.IsProduction())
+{
+    app.UseHsts();
+}
 app.UseCors("Angular");
 app.UseMiddleware<ExceptionHandlingMiddleware>();
 app.UseResponseCompression();

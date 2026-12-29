@@ -7,6 +7,7 @@ import { FaceRecognitionService } from '../../core/services/face-recognition.ser
 import { ToastService } from '../../core/services/toast.service';
 import { SelectOption } from '../../shared/select.component';
 import { KeyGroupSelectComponent } from '../../shared/key-select.component';
+import { sameNameError, validatePersonName } from '../../core/utils/validation.util';
 
 /**
  * First-run welcome onboarding — ported from pages/emp-onboarding.html.
@@ -886,6 +887,18 @@ export class EmpOnboardingComponent implements OnDestroy {
       this.toast.show('Please fill all required fields', 'danger');
       setTimeout(() => this.invalid.set(new Set()), 2000);
       return false;
+    }
+    if (this.step() === 0) {
+      const p = this.personal();
+      const nameError =
+        validatePersonName(p.firstName, 'First Name', true, 50) ??
+        validatePersonName(p.middleName, 'Middle Name', false, 50) ??
+        validatePersonName(p.lastName, 'Last Name', true, 50) ??
+        sameNameError(p.firstName, p.middleName, p.lastName);
+      if (nameError) {
+        this.toast.show(nameError, 'danger');
+        return false;
+      }
     }
     return true;
   }

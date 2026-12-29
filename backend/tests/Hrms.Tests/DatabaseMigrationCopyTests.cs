@@ -131,6 +131,14 @@ public sealed class DatabaseMigrationCopyTests
                         ("PayrollGroups", "DefaultBasicSalary"),
                         ("Payslips", "UnpaidDays"),
                         ("CompanySettings", "OfficeLatitude"),
+                        ("Shifts", "WeekOffRules"),
+                        ("LeaveTypes", "CreditFrequency"),
+                        ("LeaveTypes", "CarryForwardMaxDays"),
+                        ("LeaveTypes", "CarryForwardFromYear"),
+                        ("LeaveTypes", "MaxBalance"),
+                        ("LeaveRequests", "HalfDaySession"),
+                        ("LeaveRequests", "ChangeLog"),
+                        ("AttendanceBulkActions", "Reason"),
                     };
 
                     foreach (var (table, col) in expectedColumns)

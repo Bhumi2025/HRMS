@@ -56,6 +56,7 @@ public sealed class UnitOfWork : IUnitOfWork
     private IRepository<SupportRequest>? _supportRequests;
     private IRepository<OffboardingRecord>? _offboardingRecords;
     private IRepository<LeaveBalanceAdjustment>? _leaveBalanceAdjustments;
+    private IRepository<AttendanceBulkAction>? _attendanceBulkActions;
     private IRepository<PayrollGroup>? _payrollGroups;
 
     public UnitOfWork(HrmsDbContext db)
@@ -160,6 +161,7 @@ public sealed class UnitOfWork : IUnitOfWork
     public IRepository<OffboardingRecord> OffboardingRecords => _offboardingRecords ??= new Repository<OffboardingRecord>(_db);
 
     public IRepository<LeaveBalanceAdjustment> LeaveBalanceAdjustments => _leaveBalanceAdjustments ??= new Repository<LeaveBalanceAdjustment>(_db);
+    public IRepository<AttendanceBulkAction> AttendanceBulkActions => _attendanceBulkActions ??= new Repository<AttendanceBulkAction>(_db);
 
     public IRepository<PayrollGroup> PayrollGroups => _payrollGroups ??= new Repository<PayrollGroup>(_db);
 

@@ -1,3 +1,4 @@
+using Hrms.Application.Common;
 using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
@@ -79,6 +80,16 @@ public sealed class FilesController : ControllerBase
             return BadRequest(new { message = "Company logo must be a PNG or JPG image (up to 2MB)." });
         }
 
+        var header = new byte[8];
+        await using (var content = file.OpenReadStream())
+        {
+            var read = await content.ReadAtLeastAsync(header, header.Length, throwOnEndOfStream: false, ct);
+            if (!FileSignature.Matches(header.AsSpan(0, read), ext))
+            {
+                return BadRequest(new { message = $"This file is not a real {ext.TrimStart('.').ToUpperInvariant()} file. Please choose another one." });
+            }
+        }
+
         // The folder always comes from the caller's own session; the companyCode query value is ignored.
         var sanitizedCompanyCode = CompanyFolder();
 
@@ -149,7 +160,7 @@ public sealed class FilesController : ControllerBase
                     if (doc.RootElement.TryGetProperty("secure_url", out var secUrl))
                     {
                         cloudinaryUrl = secUrl.GetString();
-                        _logger.LogInformation("Cloudinary upload successful: {Url}", cloudinaryUrl);
+                        _logger.LogInformation("Cloudinary upload finished.");
                     }
                 }
                 else
@@ -177,7 +188,7 @@ public sealed class FilesController : ControllerBase
                     if (doc.RootElement.TryGetProperty("secure_url", out var secUrl))
                     {
                         cloudinaryUrl = secUrl.GetString();
-                        _logger.LogInformation("Cloudinary unsigned upload successful: {Url}", cloudinaryUrl);
+                        _logger.LogInformation("Cloudinary unsigned upload finished.");
                     }
                 }
             }

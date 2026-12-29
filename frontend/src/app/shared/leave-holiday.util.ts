@@ -83,3 +83,14 @@ export function summarizeLeaveHolidays(
     overlappingHolidayLabels: Array.from(matchedLabels.values()),
   };
 }
+
+/** Which part of a single day a leave covers. An empty value is the full day. */
+export const HALF_DAY_OPTIONS = [
+  { v: '', l: 'Full day' },
+  { v: 'FirstHalf', l: 'First half' },
+  { v: 'SecondHalf', l: 'Second half' },
+];
+
+export function halfDayLabel(session?: string | null): string {
+  return session === 'FirstHalf' ? 'First half' : session === 'SecondHalf' ? 'Second half' : 'Half day';
+}

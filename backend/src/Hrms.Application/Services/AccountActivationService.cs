@@ -253,6 +253,7 @@ public sealed class AccountActivationService : IAccountActivationService
         }
 
         await _tenantDb.SetUserPasswordAsync(dbName, email, _passwordHasher.Hash(request.NewPassword), ct);
+        await _tenantDb.NotifyPasswordChangedAsync(dbName, email, "set a new password using the link sent to them", ct);
 
         var user = await _tenantDb.FindUserByEmailAsync(dbName, email, ct)
                    ?? throw new NotFoundException("The employee account was not found.");

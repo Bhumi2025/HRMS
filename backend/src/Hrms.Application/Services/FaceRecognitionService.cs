@@ -193,13 +193,13 @@ public sealed class FaceRecognitionService : IFaceRecognitionService
 
             if (target.IsOffboarded || target.EmployeeStatus is not (EmploymentStatus.Active or EmploymentStatus.Offboarding) || !target.UserIsActive)
             {
-                return new FaceMatchResultDto(false, 0, 1.0, 0, target.EmployeeId, target.EmployeeCode, target.FullName, target.Email, "Employee account is inactive or offboarded.");
+                return new FaceMatchResultDto(false, 0, 1.0, 0, null, null, null, null, "Employee account is inactive or offboarded.");
             }
 
             var stored = FaceBiometricMatcher.TryParseDescriptor(target.FaceDescriptor);
             if (stored is null || FaceBiometricMatcher.IsPlaceholderDescriptor(stored, target.FacePhotoUrl, _options.ExpectedDescriptorLength))
             {
-                return new FaceMatchResultDto(false, 0, 1.0, 0, target.EmployeeId, target.EmployeeCode, target.FullName, target.Email, "Stored biometric profile is a placeholder and must be re-enrolled.");
+                return new FaceMatchResultDto(false, 0, 1.0, 0, null, null, null, null, "Stored biometric profile is a placeholder and must be re-enrolled.");
             }
 
             var metrics = FaceBiometricMatcher.CompareUnitDescriptors(stored, candidateVector);
@@ -280,7 +280,7 @@ public sealed class FaceRecognitionService : IFaceRecognitionService
         }
 
         if (_currentUser.IsAuthenticated &&
-            _currentUser.IsInRole("Employee") &&
+            _currentUser.IsSelfServiceOnly() &&
             _currentUser.EmployeeId is { } ownId &&
             ownId != targetId.Value)
         {

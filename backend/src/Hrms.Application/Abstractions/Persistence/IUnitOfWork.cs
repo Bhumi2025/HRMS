@@ -99,6 +99,7 @@ public interface IUnitOfWork
     IRepository<OffboardingRecord> OffboardingRecords { get; }
 
     IRepository<LeaveBalanceAdjustment> LeaveBalanceAdjustments { get; }
+    IRepository<AttendanceBulkAction> AttendanceBulkActions { get; }
 
     IRepository<PayrollGroup> PayrollGroups { get; }
 

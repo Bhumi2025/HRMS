@@ -97,6 +97,11 @@ public sealed class LeaveController : ControllerBase
         return CreatedAtAction(nameof(ForEmployee), new { employeeId = created.EmployeeId }, created);
     }
 
+    [HttpPut("requests/{id:guid}")]
+    [ProducesResponseType(typeof(LeaveRequestDto), StatusCodes.Status200OK)]
+    public async Task<ActionResult<LeaveRequestDto>> Update(Guid id, [FromBody] UpdateLeaveRequest request, CancellationToken ct) =>
+        Ok(await _leave.UpdateAsync(id, request, ct));
+
     [HttpPost("requests/{id:guid}/approve")]
     [Authorize(Policy = "ManagerOrAbove")]
     [ProducesResponseType(typeof(LeaveRequestDto), StatusCodes.Status200OK)]

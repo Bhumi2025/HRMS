@@ -3,6 +3,7 @@ using Hrms.Application.Abstractions.Security;
 using Hrms.Application.Abstractions.Services;
 using Hrms.Application.Abstractions.Tenancy;
 using Hrms.Application.Common;
+using Hrms.Application.Services;
 using Hrms.Domain.Entities;
 using Hrms.Domain.Enums;
 using Hrms.Infrastructure.Persistence;
@@ -1203,7 +1204,7 @@ IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_AttendanceRecords_Empl
         }
     }
 
-    private static async Task EnsureNavigationItemsSeededAsync(
+    public static async Task EnsureNavigationItemsSeededAsync(
         HrmsDbContext db,
         ILogger logger,
         CancellationToken ct)
@@ -1212,6 +1213,7 @@ IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_AttendanceRecords_Empl
         {
             // 1. Remove any legacy /loans, /erp, /kiosk, /announcements, /analytics, /documents navigation items
             var toRemove = await db.NavigationItems
+                .Where(n => !NavigationService.BuiltInCodes.Contains(n.Code))
                 .Where(n => n.Route.ToLower().Contains("/loans") ||
                             n.Route.ToLower().Contains("/erp") ||
                             n.Route.ToLower().Contains("/kiosk") ||
@@ -1297,12 +1299,10 @@ IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_AttendanceRecords_Empl
                     };
                     db.NavigationItems.Add(nav);
                 }
-                else
+                else if (code == "SETT")
                 {
-                    nav.Title = title;
+                    // The way back into Settings must always be there. Everything else keeps what the company saved.
                     nav.Route = route;
-                    nav.Icon = icon;
-                    nav.OrderIndex = order;
                     nav.IsActive = true;
                 }
             }

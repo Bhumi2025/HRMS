@@ -1,5 +1,6 @@
 import { CommonModule } from '@angular/common';
 import { Component, OnInit, computed, inject, signal } from '@angular/core';
+import { SessionService } from '../../core/services/session.service';
 import { ApiService } from '../../core/api/api.service';
 import { IconDirective } from '../../core/icons/icon.directive';
 import { ToastService } from '../../core/services/toast.service';
@@ -10,6 +11,7 @@ import { TablePaginationComponent, paginateSlice } from '../../shared/table-pagi
 
 interface Loan {
   apiId?: string;
+  employeeId?: string;
   n: string;
   t: string;
   amt: number;
@@ -84,7 +86,9 @@ interface Loan {
                 <td>
                   <div style="display: flex; gap: 4px; align-items: center">
                     @if (r.s === 'Pending') {
-                      <button class="btn btn-success btn-sm" data-tooltip="Approve" (click)="approve(r, true)"><span [appIcon]="'check'"></span></button>
+                      @if (!session.isOwnRequest(r.employeeId)) {
+                        <button class="btn btn-success btn-sm" data-tooltip="Approve" (click)="approve(r, true)"><span [appIcon]="'check'"></span></button>
+                      }
                       <button class="btn btn-danger btn-sm" data-tooltip="Reject" (click)="approve(r, false)"><span [appIcon]="'x'"></span></button>
                     } @else {
                       <button class="btn btn-ghost btn-sm" data-tooltip="View" (click)="toast.show(r.n + ' · ' + r.t)"><span [appIcon]="'eye'"></span></button>
@@ -170,6 +174,7 @@ interface Loan {
 export class LoansComponent implements OnInit {
   protected readonly ui = inject(UiService);
   protected readonly toast = inject(ToastService);
+  protected readonly session = inject(SessionService);
   private readonly api = inject(ApiService);
   protected readonly currencyService = inject(CurrencyService);
 
@@ -249,6 +254,7 @@ export class LoansComponent implements OnInit {
         this.loans.set(
           (rows || []).map((loan) => ({
             apiId: loan.id,
+            employeeId: loan.employeeId,
             n: loan.employeeName,
             t: loan.loanType,
             amt: loan.amount,

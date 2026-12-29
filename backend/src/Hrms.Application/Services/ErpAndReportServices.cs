@@ -260,14 +260,22 @@ public sealed class ReportService : IReportService
 
         // Without an "Annual" type, the balance covers every paid type the company has.
         var balanceTypes = annual is null ? types.Where(t => t.IsPaid).ToList() : [annual];
-        var balanceTypeIds = balanceTypes.Select(t => t.Id).ToHashSet();
+        var historyFrom = new DateOnly(Math.Min(targetYear, balanceTypes.Min(t => t.CarryForwardFromYear) ?? targetYear), 1, 1);
+        var history = (await _uow.LeaveRequests.ToListAsync(
+            _uow.LeaveRequests.Query().Where(l => l.Status == LeaveStatus.Approved && l.FromDate <= dec31 && l.ToDate >= historyFrom), ct))
+            .ToLookup(l => l.EmployeeId);
+        var allAdjustments = (await _uow.LeaveBalanceAdjustments.ToListAsync(
+            _uow.LeaveBalanceAdjustments.Query().Where(a => a.Year <= targetYear), ct)).ToLookup(a => a.EmployeeId);
 
         return employees.Select(employee =>
         {
             var annualUsed = annual is null ? UsedByName(employee.Id, "Annual Leave") : Used(employee.Id, annual.Id);
-            var balanceAdj = adjustments.Where(a => a.EmployeeId == employee.Id && balanceTypeIds.Contains(a.LeaveTypeId)).Sum(a => a.Days);
-            var totalAllocated = Math.Max(0, balanceTypes.Sum(t => t.MaxDaysPerYear) + balanceAdj);
-            var balance = Math.Max(0, totalAllocated - balanceTypes.Sum(t => Used(employee.Id, t.Id)));
+            // The same credit rules as the leave screens, so the two never disagree.
+            var balances = LeaveService.BuildBalancesForEmployee(
+                targetYear, balanceTypes, history[employee.Id].ToList(), allAdjustments[employee.Id].ToList(), employee.JoinDate)
+                .Where(b => !b.IsUnlimited).ToList();
+            var totalAllocated = balances.Sum(b => b.Total);
+            var balance = balances.Sum(b => b.Balance);
             var otherUsed = otherTypes.Sum(t => Used(employee.Id, t.Id));
             var totalAdj = adjustments.Where(a => a.EmployeeId == employee.Id).Sum(a => a.Days);
 

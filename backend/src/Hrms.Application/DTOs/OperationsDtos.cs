@@ -159,7 +159,7 @@ public sealed record LeaveReportRowDto(
     decimal UnpaidUsed,
     decimal Balance,
     decimal OtherUsed = 0,
-    int TotalAllocated = 0,
+    decimal TotalAllocated = 0,
     int Adjustments = 0,
     string? Department = null);
 

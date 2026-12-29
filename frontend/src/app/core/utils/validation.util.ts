@@ -1,4 +1,5 @@
-const PERSON_NAME_REGEX = /^[A-Za-z][A-Za-z\s'.-]*$/;
+/** Letters of any language with their vowel signs and joiners, as the server allows (PersonName.cs). */
+const PERSON_NAME_REGEX = /^\p{L}[\p{L}\p{M}\u200C\u200D\s'\u2019.-]*$/u;
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
 export function validatePersonName(
@@ -14,10 +15,16 @@ export function validatePersonName(
   if (trimmed.length > maxLength) {
     return `${label} must be ${maxLength} characters or fewer.`;
   }
-  if (!/[A-Za-z]/.test(trimmed) || !PERSON_NAME_REGEX.test(trimmed)) {
+  if (!PERSON_NAME_REGEX.test(trimmed)) {
     return `${label} can only contain letters, spaces, apostrophes, periods, or hyphens (no numbers or special symbols).`;
   }
   return null;
+}
+
+/** The same word may not be used twice in the first, middle and last name. */
+export function sameNameError(first?: string | null, middle?: string | null, last?: string | null): string | null {
+  const words = [first, middle, last].map((w) => (w ?? '').trim().replace(/\s+/g, ' ').normalize('NFC').toLowerCase()).filter(Boolean);
+  return new Set(words).size < words.length ? 'First, middle and last name cannot be the same word.' : null;
 }
 
 /** Phone numbers from any country: 7 to 15 digits, with an optional + and country code. */

@@ -174,9 +174,9 @@ public sealed class DashboardService : IDashboardService
             _uow.LeaveTypes.Query().Where(t => t.IsActive).OrderBy(t => t.Name), ct);
         var ownLeaves = await _uow.LeaveRequests.ListForEmployeeAsync(employeeId, ct);
         var adjustments = await _uow.LeaveBalanceAdjustments.ToListAsync(
-            _uow.LeaveBalanceAdjustments.Query().Where(a => a.EmployeeId == employeeId && a.Year == today.Year), ct);
+            _uow.LeaveBalanceAdjustments.Query().Where(a => a.EmployeeId == employeeId), ct);
 
-        var balances = LeaveService.BuildBalancesForEmployee(today.Year, types, ownLeaves, adjustments).ToList();
+        var balances = LeaveService.BuildBalancesForEmployee(today.Year, types, ownLeaves, adjustments, employee.JoinDate).ToList();
 
         var recentLeaves = ownLeaves.Take(5).Select(l => new RecentLeaveDto(
             l.Id,
@@ -723,6 +723,7 @@ public sealed class DashboardService : IDashboardService
                 .Select(a => new
                 {
                     a.Id,
+                    a.EmployeeId,
                     a.Title,
                     a.Details,
                     Priority = a.Priority.ToString(),
@@ -743,6 +744,7 @@ public sealed class DashboardService : IDashboardService
                 .Select(r => new
                 {
                     r.Id,
+                    r.EmployeeId,
                     r.Date,
                     r.InTime,
                     r.OutTime,
@@ -760,7 +762,8 @@ public sealed class DashboardService : IDashboardService
                 a.EmployeeName is null ? "—" : a.EmployeeName.Trim(),
                 a.Title,
                 a.Details,
-                a.Priority))));
+                a.Priority,
+                a.EmployeeId))));
 
         list.AddRange(pendingLeaves.Select(l => (
             l.SubmittedAtUtc,
@@ -769,7 +772,8 @@ public sealed class DashboardService : IDashboardService
                 l.Employee != null ? $"{l.Employee.FirstName} {l.Employee.LastName}".Trim() : "—",
                 l.LeaveType?.Name ?? "Leave Request",
                 $"{l.Days:0.#} day(s) · {l.FromDate:dd/MM} - {l.ToDate:dd/MM}",
-                "Medium"))));
+                "Medium",
+                l.EmployeeId))));
 
         list.AddRange(pendingRegs.Select(r => (
             r.SubmittedAtUtc,
@@ -778,7 +782,8 @@ public sealed class DashboardService : IDashboardService
                 r.EmployeeName is null ? "—" : r.EmployeeName.Trim(),
                 "Attendance Regularization",
                 $"{r.Date:dd/MM} ({r.InTime:hh\\:mm} - {r.OutTime:hh\\:mm}) · {r.Reason}",
-                "Medium"))));
+                "Medium",
+                r.EmployeeId))));
 
         return list.OrderByDescending(x => x.submitted).Select(x => x.dto).Take(count).ToList();
     }
@@ -1051,8 +1056,9 @@ public sealed class DashboardService : IDashboardService
             var types = await _uow.LeaveTypes.ToListAsync(_uow.LeaveTypes.Query().Where(t => t.IsActive).OrderBy(t => t.Name), ct);
             var ownLeaves = await _uow.LeaveRequests.ListForEmployeeAsync(targetEmpId, ct);
             var adjustments = await _uow.LeaveBalanceAdjustments.ToListAsync(
-                _uow.LeaveBalanceAdjustments.Query().Where(a => a.EmployeeId == targetEmpId && a.Year == today.Year), ct);
-            leaveBalances = LeaveService.BuildBalancesForEmployee(today.Year, types, ownLeaves, adjustments).ToList();
+                _uow.LeaveBalanceAdjustments.Query().Where(a => a.EmployeeId == targetEmpId), ct);
+            var joinDate = (await _uow.Employees.GetByIdAsync(targetEmpId, ct))?.JoinDate;
+            leaveBalances = LeaveService.BuildBalancesForEmployee(today.Year, types, ownLeaves, adjustments, joinDate).ToList();
         }
 
         return new DashboardTemplateDataDto(
