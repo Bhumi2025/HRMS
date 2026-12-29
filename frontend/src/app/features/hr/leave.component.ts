@@ -4,7 +4,7 @@ import { formatDisplayDate, localIsoDate } from '../../core/utils/date.util';
 import { ActivatedRoute } from '@angular/router';
 import { FormsModule } from '@angular/forms';
 import { ApiService } from '../../core/api/api.service';
-import { EmployeeLeaveBalanceSummary, EmployeeListItem, HolidayDto, LeaveBalance } from '../../core/api/api.models';
+import { EmployeeLeaveBalanceSummary, EmployeeListItem, HolidayDto, LeaveBalance, LeaveRequest as ApiLeaveRequest } from '../../core/api/api.models';
 import { IconDirective } from '../../core/icons/icon.directive';
 import { ConfirmDialogService } from '../../core/services/confirm-dialog.service';
 import { PermissionService } from '../../core/services/permission.service';
@@ -18,6 +18,8 @@ import { SelectComponent, SelectOption } from '../../shared/select.component';
 import { TablePaginationComponent, paginateSlice } from '../../shared/table-pagination.component';
 import { NoAutofillDirective } from '../../shared/no-autofill.directive';
 import { summarizeLeaveHolidays } from '../../shared/leave-holiday.util';
+import { serverSearch } from '../../core/server-search';
+import { map } from 'rxjs';
 
 interface LeaveRequest {
   apiId?: string;
@@ -987,24 +989,17 @@ export class LeaveComponent implements OnInit, AfterViewInit {
   protected readonly calculatedDays = computed(() => (this.isHalfDay() ? 0.5 : this.holidaySummary().leaveDays));
   protected readonly showDate = formatDisplayDate;
 
+  private readonly found = serverSearch(
+    this.search,
+    (search) => this.api.leaveRequests({ search, page: 1, pageSize: 500 }).pipe(map((page) => page.items.map((r) => this.toRequest(r)))),
+    this.requests,
+  );
+
   protected readonly filtered = computed(() => {
-    const q = this.search().toLowerCase().trim();
     const t = this.typeFilter().toLowerCase().trim();
     const s = this.statusFilter().toLowerCase().trim();
-
-    return this.requests()
-      .filter((r) => {
-        const matchSearch =
-          !q ||
-          r.n.toLowerCase().includes(q) ||
-          r.t.toLowerCase().includes(q) ||
-          r.r.toLowerCase().includes(q);
-
-        const matchType = !t || r.t.toLowerCase() === t || r.t.toLowerCase().includes(t);
-        const matchStatus = !s || r.s.toLowerCase() === s;
-
-        return matchSearch && matchType && matchStatus;
-      })
+    return (this.found() ?? this.requests())
+      .filter((r) => (!t || r.t.toLowerCase().includes(t)) && (!s || r.s.toLowerCase() === s))
       .sort((a, b) => (a.s === 'Pending' ? 0 : 1) - (b.s === 'Pending' ? 0 : 1));
   });
   protected readonly requestsPage = signal(1);
@@ -1251,25 +1246,26 @@ export class LeaveComponent implements OnInit, AfterViewInit {
 
   private loadRequests(): void {
     this.api.leaveRequests({ page: 1, pageSize: 500 }).subscribe({
-      next: (page) =>
-        this.requests.set(
-          page.items.map((r) => ({
-            apiId: r.id,
-            n: r.employeeName,
-            t: r.leaveType,
-            f: this.shortDate(r.fromDate),
-            to: this.shortDate(r.toDate),
-            d: r.days,
-            r: r.reason,
-            s: r.status as LeaveRequest['s'],
-            decisionNote: r.decisionNote,
-            decidedAtUtc: r.decidedAtUtc,
-          })),
-        ),
+      next: (page) => this.requests.set(page.items.map((r) => this.toRequest(r))),
       error: () => {
         /* API offline — keep the demo requests. */
       },
     });
+  }
+
+  private toRequest(r: ApiLeaveRequest): LeaveRequest {
+    return {
+      apiId: r.id,
+      n: r.employeeName,
+      t: r.leaveType,
+      f: this.shortDate(r.fromDate),
+      to: this.shortDate(r.toDate),
+      d: r.days,
+      r: r.reason,
+      s: r.status as LeaveRequest['s'],
+      decisionNote: r.decisionNote,
+      decidedAtUtc: r.decidedAtUtc,
+    };
   }
 
   private shortDate(value: string): string {

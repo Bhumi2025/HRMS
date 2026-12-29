@@ -114,6 +114,12 @@ public sealed class FaceRecognitionOptions
     /// <summary>Maximum unit-normalized Euclidean distance considered a duplicate across distinct employees.</summary>
     public double DuplicateMaxUnitDistance { get; set; } = 0.24;
 
+    /// <summary>When true, the server refuses a punch unless a live face scan matches (and, when an office is set, the location is inside it).</summary>
+    public bool EnforceOnPunch { get; set; }
+
+    /// <summary>Maximum unit-normalized Euclidean distance allowed when matching a punch to its employee.</summary>
+    public double PunchMaxUnitDistance { get; set; } = 0.33;
+
     /// <summary>Maximum face login/verify attempts permitted per IP per minute.</summary>
     public int RateLimitPerMinute { get; set; } = 30;
 }

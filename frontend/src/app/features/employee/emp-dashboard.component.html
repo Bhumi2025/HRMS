@@ -306,6 +306,21 @@
           </div>
         </div>
 
+        <!-- Action Buttons: each opens the face check -->
+        <div class="punch-buttons" (click)="$event.stopPropagation()">
+          @if (punchService.state() === 'idle') {
+            <button type="button" class="btn-punch btn-clockin" (click)="punchService.requestClockIn()">Clock In</button>
+          } @else {
+            <div class="punch-active-row">
+              <button type="button" class="btn-punch btn-break" [class.active]="punchService.onBreak()"
+                (click)="punchService.onBreak() ? punchService.requestEndBreak() : punchService.requestStartBreak()">
+                {{ punchService.onBreak() ? 'End Break' : 'Break' }}
+              </button>
+              <button type="button" class="btn-punch btn-clockout" (click)="punchService.requestClockOut()">Clock Out</button>
+            </div>
+          }
+        </div>
+
         <!-- Attendance Activity Timeline -->
         <div class="punch-history">
           <div class="history-title">

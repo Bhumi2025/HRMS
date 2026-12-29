@@ -2,7 +2,6 @@ import { CommonModule } from '@angular/common';
 import { Component, ElementRef, HostListener, OnInit, computed, inject, signal, viewChild } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute } from '@angular/router';
-import jsPDF from 'jspdf';
 import { ApiService } from '../../core/api/api.service';
 import { CompanySettings, EmployeeDetail, EmployeeListItem, Payslip } from '../../core/api/api.models';
 import { IconDirective } from '../../core/icons/icon.directive';
@@ -687,12 +686,13 @@ export class PayslipComponent implements OnInit {
     window.print();
   }
 
-  protected downloadPdf(): void {
+  protected async downloadPdf(): Promise<void> {
     const payslip = this.selectedPayslip();
     const emp = this.employee();
     const comp = this.company();
     const month = this.selectedMonthFull();
 
+    const { jsPDF } = await import('jspdf');
     const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
 
     // Top Header Background Bar

@@ -96,7 +96,10 @@ public sealed record CreatePunchRequest(
     string? Note,
     string? Device,
     DateOnly? PunchDate = null,
-    TimeOnly? PunchTime = null);
+    TimeOnly? PunchTime = null,
+    float[]? FaceDescriptor = null,
+    double? Latitude = null,
+    double? Longitude = null);
 
 public sealed record CreateManualAttendanceRequest(
     Guid EmployeeId,
@@ -202,7 +205,8 @@ public sealed record FacePunchRequest(
     string? Device,
     string? SnapshotBase64,
     double? Latitude = null,
-    double? Longitude = null);
+    double? Longitude = null,
+    float[]? FaceDescriptor = null);
 
 public sealed record FacePunchResultDto(
     bool Success,

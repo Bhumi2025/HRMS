@@ -224,7 +224,7 @@
   position: relative;
 }
 
-.auth-page .iw span {
+.auth-page .iw > span {
   position: absolute;
   left: 13px;
   top: 50%;
@@ -264,7 +264,12 @@
   color: var(--light);
 }
 
+.auth-page .iw:has(.eye) input {
+  padding-right: 44px;
+}
+
 .auth-page .eye {
+  display: flex;
   position: absolute;
   right: 13px;
   top: 50%;
@@ -744,7 +749,7 @@
   margin-bottom: 20px;
 }
 
-.auth-forgot .iw span {
+.auth-forgot .iw > span {
   position: absolute;
   left: 13px;
   top: 50%;

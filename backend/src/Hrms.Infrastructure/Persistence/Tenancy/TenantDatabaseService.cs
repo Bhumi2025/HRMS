@@ -720,6 +720,13 @@ END";
             cmd.CommandText = sql;
             cmd.Parameters.Add(new SqlParameter("@dbName", databaseName));
             await cmd.ExecuteNonQueryAsync(ct);
+
+            // Forget kept-open connections, in case a company with the same database name is created later.
+            await using (var pooled = new SqlConnection(_factory.BuildTenant(databaseName)))
+            {
+                SqlConnection.ClearPool(pooled);
+            }
+
             _logger.LogInformation("Tenant database {DbName} dropped successfully from SQL Server.", databaseName);
         }
         catch (Exception ex)

@@ -1,3 +1,4 @@
+using Hrms.Application.Common;
 using Hrms.Application.Abstractions.Services;
 using Hrms.Application.DTOs;
 using Microsoft.AspNetCore.Authorization;
@@ -19,8 +20,8 @@ public sealed class NotificationsController : ControllerBase
 
     [HttpGet]
     [ProducesResponseType(typeof(IReadOnlyList<NotificationDto>), StatusCodes.Status200OK)]
-    public async Task<ActionResult<IReadOnlyList<NotificationDto>>> List(CancellationToken ct) =>
-        Ok(await _notifications.ListAsync(ct));
+    public async Task<ActionResult<IReadOnlyList<NotificationDto>>> List(CancellationToken ct, [FromQuery] string? search = null) =>
+        Ok((await _notifications.ListAsync(ct)).Matching(search, n => n.Title, n => n.Message));
 
     [HttpPost("{id:guid}/read")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]

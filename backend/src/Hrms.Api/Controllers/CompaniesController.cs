@@ -1,3 +1,4 @@
+using Hrms.Application.Common;
 using Hrms.Application.Abstractions.Services;
 using Hrms.Application.DTOs;
 using Microsoft.AspNetCore.Authorization;
@@ -36,6 +37,16 @@ public sealed class CompaniesController : ControllerBase
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<ActionResult<CompanyDetailDto>> Get(Guid id, CancellationToken ct) =>
         Ok(await _companies.GetAsync(id, ct));
+
+    /// <summary>Searches the employees of one company.</summary>
+    [HttpGet("{id:guid}/employees")]
+    [ProducesResponseType(typeof(IReadOnlyList<CompanyEmployeeSummaryDto>), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<IReadOnlyList<CompanyEmployeeSummaryDto>>> Employees(
+        Guid id,
+        [FromQuery] string? search,
+        CancellationToken ct) =>
+        Ok(await _companies.SearchEmployeesAsync(id, search, ct));
 
     /// <summary>Creates a company and provisions its dedicated database.</summary>
     [HttpPost]

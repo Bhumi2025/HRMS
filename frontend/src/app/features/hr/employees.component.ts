@@ -15,6 +15,8 @@ import { ConfirmDialogService } from '../../core/services/confirm-dialog.service
 import { ACCEPT_IMG_TYPES, validateImageFile } from '../../core/utils/file-validator';
 import { extractApiError, isValidEmail, validatePersonName } from '../../core/utils/validation.util';
 import { NoAutofillDirective } from '../../shared/no-autofill.directive';
+import { serverSearch } from '../../core/server-search';
+import { map } from 'rxjs';
 
 interface Employee {
   id: string;
@@ -654,51 +656,18 @@ export class EmployeesComponent implements OnInit, AfterViewInit {
   protected uploadedPhotoBase64: string | null = null;
   private cameraStream?: MediaStream;
 
+  private readonly found = serverSearch(
+    this.search,
+    (search) => this.api.employees({ search, page: 1, pageSize: 500 }).pipe(map((page) => page.items.map((item) => this.mapEmployee(item)))),
+    this.employees,
+  );
+
   protected readonly filtered = computed(() => {
-    // 1. Normalize unicode spaces, trim, lowercase
-    const raw = (this.search() || '')
-      .replace(/[\u00A0\u1680\u180e\u2000-\u200b\u202f\u205f\u3000\ufeff]/g, ' ')
-      .trim()
-      .toLowerCase();
-
-    const dept = this.dept();
-    const status = this.status();
-    const tokens = raw ? raw.split(/\s+/).filter(Boolean) : [];
-
-    return this.employees().filter((e) => {
-      // 1. Department filter
-      if (dept && e.dept.toLowerCase() !== dept.toLowerCase()) return false;
-
-      // 2. Status filter
-      if (status && e.status.toLowerCase() !== status.toLowerCase()) return false;
-
-      // 3. Search query
-      if (tokens.length === 0) return true;
-
-      const name = (e.name || '').toLowerCase();
-      const id = (e.id || '').toLowerCase();
-      const email = (e.email || '').toLowerCase();
-      const department = (e.dept || '').toLowerCase();
-      const empStatus = (e.status || '').toLowerCase();
-      const role = (e.role || '').toLowerCase();
-      const roleLabel = this.displayRole(e).toLowerCase();
-      const combined = `${name} ${id} ${email} ${department} ${empStatus} ${role} ${roleLabel}`;
-
-      // Match full phrase directly
-      if (combined.includes(raw)) return true;
-
-      // Match each token anywhere in employee info
-      return tokens.every(
-        (token) =>
-          name.includes(token) ||
-          id.includes(token) ||
-          email.includes(token) ||
-          department.includes(token) ||
-          empStatus.includes(token) ||
-          role.includes(token) ||
-          roleLabel.includes(token),
-      );
-    });
+    const dept = this.dept().toLowerCase();
+    const status = this.status().toLowerCase();
+    return (this.found() ?? this.employees()).filter(
+      (e) => (!dept || e.dept.toLowerCase() === dept) && (!status || e.status.toLowerCase() === status),
+    );
   });
 
   protected readonly totalPages = computed(() => {

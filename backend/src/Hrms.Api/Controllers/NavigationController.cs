@@ -1,3 +1,4 @@
+using Hrms.Application.Common;
 using Hrms.Application.Abstractions.Security;
 using Hrms.Application.Abstractions.Services;
 using Hrms.Application.DTOs;
@@ -25,6 +26,20 @@ public sealed class NavigationController : ControllerBase
     [ProducesResponseType(typeof(IReadOnlyList<NavigationItemDto>), StatusCodes.Status200OK)]
     public async Task<ActionResult<IReadOnlyList<NavigationItemDto>>> GetTree(CancellationToken ct) =>
         Ok(await _navigation.GetNavigationTreeAsync(ct));
+
+    /// <summary>Finds menu items at any level by title or code. Matches come back as a flat list.</summary>
+    [HttpGet("search")]
+    [ProducesResponseType(typeof(IReadOnlyList<NavigationItemDto>), StatusCodes.Status200OK)]
+    public async Task<ActionResult<IReadOnlyList<NavigationItemDto>>> Search([FromQuery] string? search, CancellationToken ct)
+    {
+        static IEnumerable<NavigationItemDto> Flatten(IEnumerable<NavigationItemDto> items) =>
+            items.SelectMany(i => Flatten(i.Children).Prepend(i));
+
+        var all = Flatten(await _navigation.GetNavigationTreeAsync(ct))
+            .Select(i => i with { Children = Array.Empty<NavigationItemDto>() })
+            .ToList();
+        return Ok(all.Matching(search, i => i.Title, i => i.Code));
+    }
 
     [HttpGet("user")]
     [ProducesResponseType(typeof(IReadOnlyList<NavigationItemDto>), StatusCodes.Status200OK)]

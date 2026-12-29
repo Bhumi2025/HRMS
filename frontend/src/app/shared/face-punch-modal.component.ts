@@ -3,9 +3,10 @@ import { Component, ElementRef, OnDestroy, OnInit, ViewChild, computed, inject, 
 import { ApiService } from '../core/api/api.service';
 import { EnrolledFace } from '../core/api/api.models';
 import { IconDirective } from '../core/icons/icon.directive';
-import { FaceMatchEvaluation, FaceRecognitionService } from '../core/services/face-recognition.service';
+import { FaceRecognitionService } from '../core/services/face-recognition.service';
 import { PunchService } from '../core/services/punch.service';
 import { SessionService } from '../core/services/session.service';
+import { extractApiError } from '../core/utils/validation.util';
 import { ToastService } from '../core/services/toast.service';
 
 @Component({
@@ -114,42 +115,15 @@ import { ToastService } from '../core/services/toast.service';
               @if (faceStatus() === 'scanning') {
                 <span class="tag-pulse"></span> Analyzing Biometrics…
               } @else if (faceStatus() === 'matched') {
-                ✅ Face Verified: {{ faceMatchScore() }}% Match (≥80%)
+                Face verified
               } @else if (faceStatus() === 'failed') {
-                ❌ Face Mismatch: {{ faceMatchScore() ?? 0 }}% (&lt;80%)
+                Not recorded
               } @else {
                 Face Recognition HUD Active
               }
             </div>
           </div>
         </div>
-
-        <!-- Biometric Match Score Meter -->
-        @if (faceMatchScore() !== null) {
-          <div class="face-score-card">
-            <div class="score-header">
-              <span class="score-label">Biometric Match Confidence</span>
-              <span
-                class="score-number"
-                [class.score-pass]="(faceMatchScore() ?? 0) >= 80"
-                [class.score-fail]="(faceMatchScore() ?? 0) < 80"
-              >
-                {{ faceMatchScore() }}%
-              </span>
-            </div>
-            <div class="score-track">
-              <div
-                class="score-fill"
-                [style.width.%]="faceMatchScore()"
-                [class.fill-pass]="(faceMatchScore() ?? 0) >= 80"
-                [class.fill-fail]="(faceMatchScore() ?? 0) < 80"
-              ></div>
-              <div class="score-marker" title="Required Threshold: 80%">
-                <span class="marker-text">80% Req</span>
-              </div>
-            </div>
-          </div>
-        }
 
         <!-- Status Message Banner -->
         <div class="face-status-banner" [class.success]="faceStatus() === 'matched'" [class.error]="faceStatus() === 'failed'">
@@ -169,7 +143,7 @@ import { ToastService } from '../core/services/toast.service';
         <div class="face-modal-footer">
           <div class="footer-note">
             <span [appIcon]="'shield'"></span>
-            <span>Security Rule: Must match <strong>≥ 80%</strong> to log attendance &amp; working hours.</span>
+            <span>Security Rule: Your face, and your location if the office has one set, are checked before attendance is recorded.</span>
           </div>
 
           <div class="face-buttons-row">
@@ -203,6 +177,7 @@ import { ToastService } from '../core/services/toast.service';
                 }
               </button>
 
+              @if (canReEnroll) {
               <button
                 type="button"
                 class="btn-re-enroll"
@@ -212,17 +187,8 @@ import { ToastService } from '../core/services/toast.service';
               >
                 🔄 Re-enroll
               </button>
+              }
             }
-
-            <button
-              type="button"
-              class="btn-bypass-punch"
-              title="Record punch directly without camera"
-              [disabled]="faceVerifying()"
-              (click)="directPunch()"
-            >
-              ⚡ Direct Punch
-            </button>
           </div>
         </div>
       </div>
@@ -461,15 +427,6 @@ import { ToastService } from '../core/services/toast.service';
     }
     .btn-re-enroll:hover:not(:disabled) { background: rgba(255, 255, 255, 0.1); color: #fff; }
 
-    .btn-bypass-punch {
-      padding: 0 14px; border: 1px solid rgba(255, 255, 255, 0.2); border-radius: 10px;
-      background: rgba(255, 255, 255, 0.08); color: #e2e8f0; font-size: 12px; font-weight: 600;
-      cursor: pointer; transition: all 0.15s; display: inline-flex; align-items: center; gap: 5px;
-    }
-    .btn-bypass-punch:hover:not(:disabled) {
-      background: rgba(255, 255, 255, 0.16); color: #fff; border-color: rgba(255, 255, 255, 0.35);
-    }
-
     .spinner-sm {
       width: 14px; height: 14px; border: 2px solid rgba(255, 255, 255, 0.3);
       border-top-color: #fff; border-radius: 50%; animation: spin 0.8s linear infinite;
@@ -502,7 +459,8 @@ export class FacePunchModalComponent implements OnInit, OnDestroy {
   protected readonly isFaceEnrolled = signal(false);
   protected readonly faceVerifying = signal(false);
   protected readonly faceStatus = signal<'idle' | 'scanning' | 'matched' | 'failed'>('idle');
-  protected readonly faceMatchScore = signal<number | null>(null);
+  /** Replacing a registered face is HR's job, or a colleague's could be swapped in. */
+  protected readonly canReEnroll = this.session.user()?.role !== 'Employee';
   protected readonly statusMessage = signal('Initializing face detection…');
 
   private mediaStream?: MediaStream;
@@ -603,7 +561,6 @@ export class FacePunchModalComponent implements OnInit, OnDestroy {
   protected reEnrollFace(): void {
     this.isFaceEnrolled.set(false);
     this.referenceFaceFeatures = null;
-    this.faceMatchScore.set(null);
     this.faceStatus.set('idle');
     this.statusMessage.set('Position face in reticle and click "Register Face" to capture your face.');
     this.toast.show('Ready to re-register face.', 'info');
@@ -663,7 +620,6 @@ export class FacePunchModalComponent implements OnInit, OnDestroy {
       next: () => {
         this.faceVerifying.set(false);
         this.faceStatus.set('idle');
-        this.faceMatchScore.set(null);
         this.statusMessage.set(`✅ Face enrolled! Now click Verify Face & ${this.actionLabel()}.`);
         this.toast.show(`Face profile registered for ${empName}!`, 'success');
       },
@@ -689,94 +645,42 @@ export class FacePunchModalComponent implements OnInit, OnDestroy {
     const video = this.faceVideoRef.nativeElement;
     const canvas = this.faceCanvasRef?.nativeElement;
 
-    let bestEvaluation: FaceMatchEvaluation | null = null;
-    let faceDetected = false;
-
+    // Keep the clearer of two frames; the server decides whether it matches.
+    let descriptor: number[] | null = null;
+    let bestScore = -1;
     for (let i = 0; i < 2; i++) {
       const scan = await this.faceService.detectFace(video, canvas);
       if (scan.hasFace && scan.descriptor) {
-        faceDetected = true;
-        const evaluation = this.faceService.compareFaces(
-          scan.descriptor,
-          this.referenceFaceFeatures,
-          this.faceThreshold
-        );
-        if (!bestEvaluation || evaluation.matchScore > bestEvaluation.matchScore) {
-          bestEvaluation = evaluation;
+        const score = this.faceService.compareFaces(scan.descriptor, this.referenceFaceFeatures, this.faceThreshold).matchScore;
+        if (score > bestScore) {
+          bestScore = score;
+          descriptor = scan.descriptor;
         }
-        if (evaluation.matched) break;
       }
       if (i === 0) await new Promise((r) => setTimeout(r, 100));
     }
 
-    this.faceVerifying.set(false);
-
-    if (!faceDetected || !bestEvaluation) {
+    if (!descriptor) {
+      this.faceVerifying.set(false);
       this.faceStatus.set('failed');
-      this.faceMatchScore.set(0);
-      this.statusMessage.set('❌ No face detected by AI model. Look straight at the camera.');
-      this.toast.show('No face detected in camera frame.', 'warning');
+      this.statusMessage.set('No face detected. Look straight at the camera.');
       return;
     }
 
-    const evaluation = bestEvaluation;
-    this.faceMatchScore.set(evaluation.matchScore);
-
-    if (evaluation.matched) {
-      // ✅ SUCCESS: Score >= 80%
+    this.statusMessage.set('Checking your face and location…');
+    try {
+      await this.punch.punchWithFace(this.action(), descriptor);
       this.faceStatus.set('matched');
-      const isClockIn = this.action() === 'ClockIn';
-
-      if (this.action() === 'ClockIn') {
-        this.statusMessage.set(`✅ Face Verified: ${evaluation.matchScore}% Match! Clocking you in…`);
-        this.punch.clockIn();
-        this.toast.show(`Face Verified (${evaluation.matchScore}%) — Clock In recorded! Shift timer started.`, 'success');
-      } else if (this.action() === 'ClockOut') {
-        this.statusMessage.set(`✅ Face Verified: ${evaluation.matchScore}% Match! Clocking you out…`);
-        const hoursWorked = this.punch.workTime();
-        this.punch.clockOut();
-        this.toast.show(`Face Verified (${evaluation.matchScore}%) — Clock Out recorded! Total shift: ${hoursWorked}.`, 'success');
-      } else if (this.action() === 'StartBreak') {
-        this.statusMessage.set(`✅ Face Verified: ${evaluation.matchScore}% Match! Starting break…`);
-        this.punch.startBreak();
-        this.toast.show(`Face Verified (${evaluation.matchScore}%) — Break Started. Shift timer paused.`, 'warning');
-      } else if (this.action() === 'EndBreak') {
-        this.statusMessage.set(`✅ Face Verified: ${evaluation.matchScore}% Match! Ending break and resuming shift…`);
-        this.punch.endBreak();
-        this.toast.show(`Face Verified (${evaluation.matchScore}%) — Break Ended. Shift resumed!`, 'success');
-      }
-
-      setTimeout(() => {
-        this.closeModal();
-      }, 850);
-    } else {
-      // ❌ FAILED: Score < 80% (somebody else)
+      this.statusMessage.set(`Face verified. ${this.actionLabel()} recorded.`);
+      this.toast.show(`${this.actionLabel()} recorded.`, 'success');
+      setTimeout(() => this.closeModal(), 850);
+    } catch (err) {
+      const msg = extractApiError(err, 'Could not record your punch.');
       this.faceStatus.set('failed');
-      this.statusMessage.set(
-        `❌ Face Mismatch: ${evaluation.matchScore}% (Must be ≥ ${this.faceThreshold}%). Somebody else's face detected! Clocking denied.`
-      );
-      this.toast.show(
-        `Biometric mismatch (${evaluation.matchScore}% < ${this.faceThreshold}%). You cannot clock in/out for another employee!`,
-        'danger'
-      );
+      this.statusMessage.set(msg);
+      this.toast.show(msg, 'danger');
+    } finally {
+      this.faceVerifying.set(false);
     }
-  }
-
-  protected directPunch(): void {
-    const act = this.action();
-    if (act === 'ClockIn') {
-      this.punch.clockIn();
-      this.toast.show('Clock In recorded directly.', 'success');
-    } else if (act === 'ClockOut') {
-      this.punch.clockOut();
-      this.toast.show('Clock Out recorded directly.', 'success');
-    } else if (act === 'StartBreak') {
-      this.punch.startBreak();
-      this.toast.show('Break started directly.', 'warning');
-    } else {
-      this.punch.endBreak();
-      this.toast.show('Break ended directly.', 'success');
-    }
-    this.closeModal();
   }
 }

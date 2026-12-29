@@ -1,7 +1,6 @@
 import { CommonModule } from '@angular/common';
 import { Component, OnInit, computed, inject, signal } from '@angular/core';
 import { formatDisplayDate } from '../../core/utils/date.util';
-import jsPDF from 'jspdf';
 import { ApiService } from '../../core/api/api.service';
 import { CompanySettings, EmployeeDetail, Payslip as ApiPayslip } from '../../core/api/api.models';
 import { IconDirective } from '../../core/icons/icon.directive';
@@ -231,10 +230,11 @@ export class EmpPayslipsComponent implements OnInit {
     this.ui.close('viewModal');
   }
 
-  private createAndSavePdf(payslip: ApiPayslip, month: string): void {
+  private async createAndSavePdf(payslip: ApiPayslip, month: string): Promise<void> {
     const emp = this.employee();
     const comp = this.company();
 
+    const { jsPDF } = await import('jspdf');
     const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
 
     // Top Header Background Bar

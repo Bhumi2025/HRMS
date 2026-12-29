@@ -12,13 +12,15 @@ import { ConfirmDialogService } from '../../core/services/confirm-dialog.service
 import { TablePaginationComponent, paginateSlice } from '../../shared/table-pagination.component';
 import { NoAutofillDirective } from '../../shared/no-autofill.directive';
 import { SelectComponent, SelectOption } from '../../shared/select.component';
+import { serverSearch } from '../../core/server-search';
+import { TenantActionsComponent, TenantDatabaseComponent, TenantStatusComponent, tenantStatusQuestion } from '../../shared/tenant-table.component';
 
 @Component({
   selector: 'app-super-admin-dashboard',
-  imports: [CommonModule, FormsModule, IconDirective, DatePipe, TablePaginationComponent, NoAutofillDirective, SelectComponent],
+  imports: [CommonModule, FormsModule, IconDirective, DatePipe, TablePaginationComponent, NoAutofillDirective, SelectComponent, TenantActionsComponent, TenantDatabaseComponent, TenantStatusComponent],
   template: `
     <div class="super-admin-dashboard">
-      <!-- 4 Top KPI Cards for Super Admin Platform -->
+      <!-- Top KPI Cards for Super Admin Platform -->
       <div class="kpi-cards-grid">
         <div class="kpi-card">
           <div class="kpi-card-header">
@@ -70,24 +72,6 @@ import { SelectComponent, SelectOption } from '../../shared/select.component';
             <span class="meta-pill" [class.alert]="suspendedCompanies() > 0" [class.neutral]="suspendedCompanies() === 0">
               {{ suspendedCompanies() > 0 ? 'Action Required' : 'All Running' }}
             </span>
-          </div>
-        </div>
-
-        <div class="kpi-card">
-          <div class="kpi-card-header">
-            <div class="kpi-icon-wrap icon-amber">
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
-                <circle cx="9" cy="7" r="4" />
-                <path d="M23 21v-2a4 4 0 0 0-3-3.87" />
-                <path d="M16 3.13a4 4 0 0 1 0 7.75" />
-              </svg>
-            </div>
-            <span class="kpi-label">Administrators</span>
-          </div>
-          <div class="kpi-card-val">{{ totalAdmins() }}</div>
-          <div class="kpi-card-meta">
-            <span class="meta-pill neutral">Tenant Admins</span>
           </div>
         </div>
       </div>
@@ -160,6 +144,7 @@ import { SelectComponent, SelectOption } from '../../shared/select.component';
                 <th>Tenant Code</th>
                 <th>Administrator</th>
                 <th>Database</th>
+                <th>Status</th>
                 <th style="text-align: right; min-width: 180px;">Actions</th>
               </tr>
             </thead>
@@ -168,8 +153,8 @@ import { SelectComponent, SelectOption } from '../../shared/select.component';
                 <tr class="table-row">
                   <td>
                     <div class="org-cell">
-                      <div class="org-avatar" (click)="openCompanyDetails(c)" role="button" title="View {{ c.name }} details & employees" style="cursor: pointer;">
-                        {{ c.name.charAt(0) }}
+                      <div class="org-avatar" [class.has-logo]="c.logoUrl" (click)="openCompanyDetails(c)" role="button" title="View {{ c.name }} details & employees" style="cursor: pointer;">
+                        @if (c.logoUrl) { <img [src]="c.logoUrl" alt="" /> } @else { {{ c.name.charAt(0) }} }
                       </div>
                       <div class="org-info">
                         <button type="button" class="org-name-btn" (click)="openCompanyDetails(c)" title="View {{ c.name }} details & employees">
@@ -191,58 +176,29 @@ import { SelectComponent, SelectOption } from '../../shared/select.component';
                     <div class="admin-email">{{ c.adminEmail }}</div>
                   </td>
                   <td>
-                    <span class="db-badge">
-                      <span [appIcon]="'grid'"></span>
-                      {{ c.databaseName || 'HRMS (Default)' }}
-                    </span>
+                    <app-tenant-database [name]="c.databaseName" />
                   </td>
+                  <td><app-tenant-status [status]="c.status" /></td>
                   <td style="text-align: right;">
-                    <div class="actions-group">
-                      @if (!c.isDefault) {
-                        <button
-                          type="button"
-                          class="btn-status-outline"
-                          [class.status-active]="(c.status || '').toLowerCase() === 'active'"
-                          [class.status-suspended]="(c.status || '').toLowerCase() === 'suspended'"
-                          (click)="toggleCompanyStatus(c)"
-                          [attr.data-tooltip]="(c.status || '').toLowerCase() === 'suspended' ? 'Click to Activate tenant' : 'Click to Suspend tenant'"
-                        >
-                          {{ (c.status || '').toLowerCase() === 'suspended' ? 'Suspended' : 'Active' }}
-                        </button>
-                      }
-
-                      <button
-                        class="action-btn btn-neutral"
-                        (click)="openCompanyDetails(c)"
-                        data-tooltip="View Details & Employees"
-                        title="View {{ c.name }} Details & Employees"
-                      >
-                        <span [appIcon]="'eye'"></span>
-                        Details
-                      </button>
-
-                      @if (!c.isDefault) {
-                        <button
-                          type="button"
-                          class="action-btn"
-                          style="color: #ef4444; border: 1px solid rgba(239, 68, 68, 0.3); background: rgba(239, 68, 68, 0.05);"
-                          (click)="confirmDeleteCompany(c)"
-                          data-tooltip="Delete Company & Drop Database"
-                          title="Delete {{ c.name }} & Drop Database"
-                        >
-                          <span [appIcon]="'trash'"></span>
-                          Delete
-                        </button>
-                      }
-                    </div>
+                    <app-tenant-actions
+                      [company]="c"
+                      [busy]="busyCompanyId() === c.id"
+                      (toggleStatus)="toggleCompanyStatus(c)"
+                      (view)="openCompanyDetails(c)"
+                      (edit)="editCompany(c)"
+                      (retry)="retryCompany(c)"
+                      (remove)="confirmDeleteCompany(c)"
+                    />
                   </td>
                 </tr>
               } @empty {
                 <tr>
-                  <td colspan="5" class="empty-state">
-                    <div class="empty-icon">🏢</div>
-                    <div class="empty-title">No tenant organizations found</div>
-                    <div class="empty-desc">Try clearing your search query or filter</div>
+                  <td colspan="6">
+                    <div class="empty-state">
+                      <div class="empty-icon">🏢</div>
+                      <div class="empty-title">No tenant organizations found</div>
+                      <div class="empty-desc">Try clearing your search query or filter</div>
+                    </div>
                   </td>
                 </tr>
               }
@@ -256,8 +212,8 @@ import { SelectComponent, SelectOption } from '../../shared/select.component';
             <div class="m-tenant-card">
               <div class="m-card-header">
                 <div class="org-cell">
-                  <div class="org-avatar" (click)="openCompanyDetails(c)" role="button" title="View {{ c.name }} details & employees" style="cursor: pointer;">
-                    {{ c.name.charAt(0) }}
+                  <div class="org-avatar" [class.has-logo]="c.logoUrl" (click)="openCompanyDetails(c)" role="button" title="View {{ c.name }} details & employees" style="cursor: pointer;">
+                    @if (c.logoUrl) { <img [src]="c.logoUrl" alt="" /> } @else { {{ c.name.charAt(0) }} }
                   </div>
                   <div class="org-info">
                     <button type="button" class="org-name-btn" (click)="openCompanyDetails(c)" title="View {{ c.name }} details & employees">
@@ -268,14 +224,7 @@ import { SelectComponent, SelectOption } from '../../shared/select.component';
                     }
                   </div>
                 </div>
-                <span
-                  class="badge"
-                  [style.background]="(c.status || '').toLowerCase() === 'active' ? 'rgba(16, 185, 129, 0.15)' : 'rgba(239, 68, 68, 0.15)'"
-                  [style.color]="(c.status || '').toLowerCase() === 'active' ? '#059669' : '#dc2626'"
-                  style="font-weight: 700; font-size: 11px; padding: 3px 10px; border-radius: 12px;"
-                >
-                  {{ (c.status || '').toLowerCase() === 'suspended' ? 'Suspended' : 'Active' }}
-                </span>
+                <app-tenant-status [status]="c.status" />
               </div>
 
               <div class="m-card-body">
@@ -285,7 +234,7 @@ import { SelectComponent, SelectOption } from '../../shared/select.component';
                 </div>
                 <div class="m-info-line">
                   <span class="m-info-label">Database</span>
-                  <span class="db-badge"><span [appIcon]="'grid'"></span> {{ c.databaseName || 'HRMS (Default)' }}</span>
+                  <app-tenant-database [name]="c.databaseName" />
                 </div>
                 <div class="m-info-line">
                   <span class="m-info-label">Administrator</span>
@@ -297,34 +246,15 @@ import { SelectComponent, SelectOption } from '../../shared/select.component';
               </div>
 
               <div class="m-card-footer">
-                @if (!c.isDefault) {
-                  <button
-                    type="button"
-                    class="btn-status-outline"
-                    [class.status-active]="(c.status || '').toLowerCase() === 'active'"
-                    [class.status-suspended]="(c.status || '').toLowerCase() === 'suspended'"
-                    (click)="toggleCompanyStatus(c)"
-                  >
-                    {{ (c.status || '').toLowerCase() === 'suspended' ? 'Activate Tenant' : 'Suspend Tenant' }}
-                  </button>
-                }
-                <button
-                  class="action-btn btn-neutral"
-                  (click)="openCompanyDetails(c)"
-                  title="View {{ c.name }} Details & Employees"
-                >
-                  <span [appIcon]="'eye'"></span> Details
-                </button>
-                @if (!c.isDefault) {
-                  <button
-                    type="button"
-                    class="action-btn"
-                    style="color: #ef4444; border: 1px solid rgba(239, 68, 68, 0.3); background: rgba(239, 68, 68, 0.05);"
-                    (click)="confirmDeleteCompany(c)"
-                  >
-                    <span [appIcon]="'trash'"></span> Delete
-                  </button>
-                }
+                <app-tenant-actions
+                  [company]="c"
+                  [busy]="busyCompanyId() === c.id"
+                  (toggleStatus)="toggleCompanyStatus(c)"
+                  (view)="openCompanyDetails(c)"
+                  (edit)="editCompany(c)"
+                  (retry)="retryCompany(c)"
+                  (remove)="confirmDeleteCompany(c)"
+                />
               </div>
             </div>
           } @empty {
@@ -555,23 +485,7 @@ import { SelectComponent, SelectOption } from '../../shared/select.component';
             </div>
 
             <!-- Modal Footer -->
-            <div class="modal-footer" style="padding: 16px 24px; border-top: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center;">
-              @if (selectedCompanyListItem(); as item) {
-                @if (!item.isDefault) {
-                  <button
-                    type="button"
-                    class="action-btn"
-                    style="color: #ef4444; border: 1px solid rgba(239, 68, 68, 0.3); background: rgba(239, 68, 68, 0.05); display: inline-flex; align-items: center; gap: 6px;"
-                    (click)="closeCompanyDetails(); confirmDeleteCompany(item)"
-                  >
-                    <span [appIcon]="'trash'"></span> Delete Organization & Drop Database
-                  </button>
-                } @else {
-                  <div></div>
-                }
-              } @else {
-                <div></div>
-              }
+            <div class="modal-footer" style="padding: 16px 24px; border-top: 1px solid var(--border); display: flex; justify-content: flex-end; align-items: center;">
               <button class="btn-cancel" type="button" (click)="closeCompanyDetails()" style="min-width: 80px;">Close</button>
             </div>
           </div>
@@ -881,6 +795,12 @@ import { SelectComponent, SelectOption } from '../../shared/select.component';
         font-size: 14.5px;
         flex-shrink: 0;
       }
+      .org-avatar.has-logo {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        overflow: hidden;
+      }
+      .org-avatar img { width: 100%; height: 100%; object-fit: contain; padding: 2px; }
       .org-name {
         font-weight: 700;
         color: var(--text, #0f172a);
@@ -936,20 +856,6 @@ import { SelectComponent, SelectOption } from '../../shared/select.component';
         margin-top: 1px;
       }
 
-      .db-badge {
-        display: inline-flex;
-        align-items: center;
-        gap: 6px;
-        padding: 4px 10px;
-        background: rgba(15, 23, 42, 0.04);
-        border: 1px solid var(--border, #cbd5e1);
-        border-radius: 6px;
-        font-size: 11.5px;
-        font-weight: 600;
-        color: var(--text, #334155);
-        font-family: monospace;
-      }
-
       .status-badge {
         display: inline-flex;
         align-items: center;
@@ -982,11 +888,6 @@ import { SelectComponent, SelectOption } from '../../shared/select.component';
       }
       .status-provisioning .dot { background: #f59e0b; }
 
-      .actions-group {
-        display: inline-flex;
-        align-items: center;
-        gap: 6px;
-      }
       .action-btn {
         padding: 5px 11px;
         border-radius: 6px;
@@ -1028,37 +929,6 @@ import { SelectComponent, SelectOption } from '../../shared/select.component';
       }
       .btn-neutral:hover {
         background: var(--border, #e2e8f0);
-      }
-
-      .btn-status-outline {
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        padding: 4px 14px;
-        border-radius: 6px;
-        font-size: 11.5px;
-        font-weight: 700;
-        cursor: pointer;
-        background: var(--surface);
-        transition: all 0.15s ease;
-      }
-      .btn-status-outline.status-active {
-        border: 1.5px solid #10b981;
-        color: #059669;
-        background: rgba(16, 185, 129, 0.05);
-      }
-      .btn-status-outline.status-active:hover {
-        background: #10b981;
-        color: #ffffff;
-      }
-      .btn-status-outline.status-suspended {
-        border: 1.5px solid #ef4444;
-        color: #dc2626;
-        background: rgba(239, 68, 68, 0.05);
-      }
-      .btn-status-outline.status-suspended:hover {
-        background: #ef4444;
-        color: #ffffff;
       }
 
       .modal-pagination-bar {
@@ -1128,6 +998,8 @@ import { SelectComponent, SelectOption } from '../../shared/select.component';
       .empty-state {
         text-align: center;
         padding: 48px 20px;
+        margin: 0;
+        border: none;
       }
       .empty-icon { font-size: 32px; margin-bottom: 8px; }
       .empty-title { font-weight: 700; font-size: 14px; color: var(--text, #0f172a); }
@@ -1474,7 +1346,7 @@ import { SelectComponent, SelectOption } from '../../shared/select.component';
       /* Top 4 KPI Cards */
       .kpi-cards-grid {
         display: grid;
-        grid-template-columns: repeat(4, 1fr);
+        grid-template-columns: repeat(3, 1fr);
         gap: 12px;
       }
       .kpi-card {
@@ -1619,11 +1491,6 @@ import { SelectComponent, SelectOption } from '../../shared/select.component';
           margin-top: 12px;
           flex-wrap: wrap;
         }
-        .m-card-footer button {
-          flex: 1;
-          justify-content: center;
-          text-align: center;
-        }
         .panel-header {
           flex-direction: column !important;
           align-items: stretch !important;
@@ -1692,6 +1559,7 @@ export class SuperAdminDashboardComponent implements OnInit, OnDestroy, AfterVie
   };
 
   protected readonly companies = signal<CompanyListItem[]>([]);
+  protected readonly busyCompanyId = signal<string | null>(null);
   protected readonly searchQuery = signal<string>('');
   protected readonly statusFilter = signal<'all' | 'Active' | 'Suspended'>('all');
 
@@ -1706,19 +1574,10 @@ export class SuperAdminDashboardComponent implements OnInit, OnDestroy, AfterVie
   protected readonly empModalPageSize = signal<number>(8);
   protected readonly empModalSearch = signal<string>('');
 
-  protected readonly filteredModalEmployees = computed(() => {
-    const list = this.selectedCompanyDetail()?.employees || [];
-    const q = this.empModalSearch().toLowerCase().trim();
-    if (!q) return list;
-    return list.filter(
-      (e) =>
-        e.fullName?.toLowerCase().includes(q) ||
-        e.employeeCode?.toLowerCase().includes(q) ||
-        e.email?.toLowerCase().includes(q) ||
-        (e.department && e.department.toLowerCase().includes(q)) ||
-        (e.designation && e.designation.toLowerCase().includes(q))
-    );
-  });
+  private readonly foundModalEmployees = serverSearch(this.empModalSearch, (search) =>
+    this.api.tenantCompanyEmployees(this.selectedCompanyDetail()!.id, search),
+  );
+  protected readonly filteredModalEmployees = computed(() => this.foundModalEmployees() ?? this.selectedCompanyDetail()?.employees ?? []);
 
   protected readonly empModalTotalPages = computed(() => {
     const count = this.filteredModalEmployees().length;
@@ -1756,17 +1615,42 @@ export class SuperAdminDashboardComponent implements OnInit, OnDestroy, AfterVie
     this.empModalPage.set(1);
   }
 
-  protected toggleCompanyStatus(company: CompanyListItem): void {
-    if (company.isDefault) {
-      this.toast.show('The primary default company cannot be suspended', 'warning');
-      return;
-    }
-    const isSuspended = (company.status || '').toLowerCase() === 'suspended';
-    if (isSuspended) {
-      this.activateCompany(company);
-    } else {
-      this.suspendCompany(company);
-    }
+  protected async toggleCompanyStatus(company: CompanyListItem): Promise<void> {
+    if (!(await this.confirmDialog.confirm(tenantStatusQuestion(company)))) return;
+
+    const activating = company.status === 'Suspended';
+    this.busyCompanyId.set(company.id);
+    const request = activating ? this.api.activateTenantCompany(company.id) : this.api.suspendTenantCompany(company.id);
+    request.subscribe({
+      next: () => {
+        this.busyCompanyId.set(null);
+        this.toast.show(activating ? 'Company activated.' : 'Company suspended.', 'success');
+        this.refreshAll();
+      },
+      error: (err) => {
+        this.busyCompanyId.set(null);
+        this.toast.show(err?.error?.message || 'The company status could not be changed.', 'danger');
+      },
+    });
+  }
+
+  protected editCompany(company: CompanyListItem): void {
+    void this.router.navigate(['/company'], { queryParams: { edit: company.id } });
+  }
+
+  protected retryCompany(company: CompanyListItem): void {
+    this.busyCompanyId.set(company.id);
+    this.api.retryProvisioning(company.id).subscribe({
+      next: (result) => {
+        this.busyCompanyId.set(null);
+        this.toast.show(result.error || 'Company setup finished.', result.error ? 'danger' : 'success');
+        this.refreshAll();
+      },
+      error: (err) => {
+        this.busyCompanyId.set(null);
+        this.toast.show(err?.error?.message || 'Company setup failed again.', 'danger');
+      },
+    });
   }
 
   protected readonly selectedTenantCode = computed(() => {
@@ -1788,33 +1672,12 @@ export class SuperAdminDashboardComponent implements OnInit, OnDestroy, AfterVie
   protected readonly suspendedCompanies = computed(
     () => this.companies().filter((c) => (c.status || '').toLowerCase() === 'suspended').length
   );
-  protected readonly totalAdmins = computed(() => {
-    const list = this.companies();
-    return list.filter((c) => !!c.adminEmail || !!c.adminFullName).length;
-  });
 
+  private readonly foundCompanies = serverSearch(this.searchQuery, (search) => this.api.tenantCompanies(search), this.companies);
   protected readonly filteredCompanies = computed(() => {
-    let list = this.companies();
-
-    // 1. Filter by status pill
-    const filter = this.statusFilter();
-    if (filter === 'Active') {
-      list = list.filter((c) => (c.status || '').toLowerCase() === 'active');
-    } else if (filter === 'Suspended') {
-      list = list.filter((c) => (c.status || '').toLowerCase() === 'suspended');
-    }
-
-    // 3. Filter by search input
-    const q = this.searchQuery().trim().toLowerCase();
-    if (!q) return list;
-    return list.filter(
-      (c) =>
-        (c.name && c.name.toLowerCase().includes(q)) ||
-        (c.code && c.code.toLowerCase().includes(q)) ||
-        (c.adminEmail && c.adminEmail.toLowerCase().includes(q)) ||
-        (c.adminFullName && c.adminFullName.toLowerCase().includes(q)) ||
-        (c.databaseName && c.databaseName.toLowerCase().includes(q))
-    );
+    const filter = this.statusFilter().toLowerCase();
+    const list = this.foundCompanies() ?? this.companies();
+    return filter === 'all' ? list : list.filter((c) => (c.status || '').toLowerCase() === filter);
   });
 
   protected readonly companyPage = signal<number>(1);
@@ -1832,7 +1695,7 @@ export class SuperAdminDashboardComponent implements OnInit, OnDestroy, AfterVie
 
     // Dynamically update tenant organizations
     this.pollTimer = setInterval(() => {
-      if (!this.showDetailsModal() && !this.showCreateOrgModal()) {
+      if (!document.hidden && !this.showDetailsModal() && !this.showCreateOrgModal()) {
         this.api
           .tenantCompanies()
           .pipe(catchError(() => of([] as CompanyListItem[])))
@@ -2047,44 +1910,6 @@ export class SuperAdminDashboardComponent implements OnInit, OnDestroy, AfterVie
           msg = errObj.title;
         }
         this.toast.show(msg, 'danger');
-      },
-    });
-  }
-
-  protected async suspendCompany(company: CompanyListItem): Promise<void> {
-    if (company.isDefault) {
-      this.toast.show('The primary default company cannot be suspended', 'danger');
-      return;
-    }
-    const ok = await this.confirmDialog.confirm({
-      title: 'Suspend Company',
-      message: `Are you sure you want to suspend company '${company.name}'?`,
-      confirmText: 'Suspend',
-      tone: 'danger',
-    });
-    if (!ok) {
-      return;
-    }
-
-    this.api.suspendTenantCompany(company.id).subscribe({
-      next: () => {
-        this.toast.show(`Company '${company.name}' has been suspended`, 'warning');
-        this.refreshAll();
-      },
-      error: (err) => {
-        this.toast.show(err?.error?.message || 'Failed to suspend company', 'danger');
-      },
-    });
-  }
-
-  protected activateCompany(company: CompanyListItem): void {
-    this.api.activateTenantCompany(company.id).subscribe({
-      next: () => {
-        this.toast.show(`Company '${company.name}' activated successfully`, 'success');
-        this.refreshAll();
-      },
-      error: (err) => {
-        this.toast.show(err?.error?.message || 'Failed to activate company', 'danger');
       },
     });
   }

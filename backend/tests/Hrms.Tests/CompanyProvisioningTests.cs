@@ -54,6 +54,34 @@ public sealed class CompanyProvisioningTests
     }
 
     [Fact]
+    public async Task ResendInvitation_WhenEmailFails_ReturnsReasonAndTheNewLink()
+    {
+        var options = new DbContextOptionsBuilder<HrmsMasterDbContext>().UseInMemoryDatabase("master-" + Guid.NewGuid()).Options;
+        var email = new FakeEmailSender { Fail = true };
+        var tenant = new FakeTenantDatabaseService();
+        // Like the real API: every request gets its own database session.
+        CompanyManagementService Request() =>
+            NewService(new MasterUnitOfWork(new HrmsMasterDbContext(options)), tenant, email, new FakePasswordHasher());
+
+        var created = await Request().CreateAsync(
+            new CreateCompanyRequest("Acme Widgets", null, "Acme Admin", "admin@acme.test", null, null, null));
+
+        var failed = await Request().ResendInvitationAsync(created.CompanyId);
+
+        // The first link was cancelled by the resend, so the new one must be handed over.
+        Assert.Equal("Failed", failed.InvitationStatus);
+        Assert.False(string.IsNullOrWhiteSpace(failed.Error));
+        Assert.False(string.IsNullOrWhiteSpace(failed.ActivationUrl));
+        Assert.NotEqual(created.ActivationUrl, failed.ActivationUrl);
+        Assert.Equal(failed.Error, (await Request().ListAsync(null)).Single().InvitationError);
+
+        email.Fail = false;
+        var sent = await Request().ResendInvitationAsync(created.CompanyId);
+        Assert.Equal("Sent", sent.InvitationStatus);
+        Assert.True(string.IsNullOrEmpty(sent.Error));
+    }
+
+    [Fact]
     public async Task ProvisioningFailure_MarksCompanyFailed_AndRetryRecovers()
     {
         var (_, uow) = NewMaster();

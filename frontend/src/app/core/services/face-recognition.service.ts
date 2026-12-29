@@ -1,5 +1,4 @@
 import { Injectable, signal } from '@angular/core';
-import * as faceapi from '@vladmandic/face-api';
 import { EnrolledFace } from '../api/api.models';
 
 export interface FaceScanResult {
@@ -19,11 +18,15 @@ export interface FaceMatchEvaluation {
   message: string;
 }
 
+type FaceApi = typeof import('@vladmandic/face-api');
+
 @Injectable({ providedIn: 'root' })
 export class FaceRecognitionService {
   readonly modelsLoaded = signal(false);
   readonly loadingModels = signal(false);
   private loadPromise: Promise<boolean> | null = null;
+  /** The scanner is larger than the rest of the app together, so it is only downloaded when a camera is used. */
+  private faceapi!: FaceApi;
 
   /**
    * Loads the TinyFaceDetector, FaceLandmark68, and FaceRecognition models
@@ -36,6 +39,15 @@ export class FaceRecognitionService {
     this.loadingModels.set(true);
 
     this.loadPromise = (async () => {
+      let faceapi: FaceApi;
+      try {
+        faceapi = this.faceapi = await import('@vladmandic/face-api');
+      } catch (err) {
+        console.error('Failed to load the face scanner:', err);
+        this.loadingModels.set(false);
+        this.loadPromise = null;
+        return false;
+      }
       try {
         const modelPath = '/models';
         await Promise.all([
@@ -61,6 +73,7 @@ export class FaceRecognitionService {
         } catch (cdnErr) {
           console.error('Failed to load face models from CDN:', cdnErr);
           this.loadingModels.set(false);
+          this.loadPromise = null;
           return false;
         }
       }
@@ -137,6 +150,7 @@ export class FaceRecognitionService {
       return { hasFace: false, score: 0 };
     }
 
+    const faceapi = this.faceapi;
     try {
       if (element instanceof HTMLVideoElement && element.videoWidth === 0) {
         await this.waitForVideoReady(element, 2500);
@@ -216,7 +230,8 @@ export class FaceRecognitionService {
     const arr1 = liveDescriptor instanceof Float32Array ? liveDescriptor : new Float32Array(liveDescriptor);
     const arr2 = enrolledDescriptor instanceof Float32Array ? enrolledDescriptor : new Float32Array(enrolledDescriptor);
 
-    const distance = faceapi.euclideanDistance(arr1, arr2);
+    if (arr1.length !== arr2.length) throw new Error('Face descriptors differ in length.');
+    const distance = Math.sqrt(arr1.reduce((sum, value, i) => sum + (value - arr2[i]) ** 2, 0));
 
     // In ResNet-34 face embeddings (L2-normalized 128D space):
     // - Distance 0.00 - 0.35: Excellent/identical match (92% - 100%)

@@ -1,3 +1,4 @@
+using Hrms.Application.Common;
 using Hrms.Application.Abstractions.Services;
 using Hrms.Application.DTOs;
 using Microsoft.AspNetCore.Authorization;
@@ -68,8 +69,8 @@ public sealed class OrganizationController : ControllerBase
     // ── Departments ──
     [HttpGet("departments")]
     [ProducesResponseType(typeof(IReadOnlyList<DepartmentDto>), StatusCodes.Status200OK)]
-    public async Task<ActionResult<IReadOnlyList<DepartmentDto>>> Departments(CancellationToken ct) =>
-        Ok(await _organization.GetDepartmentsAsync(ct));
+    public async Task<ActionResult<IReadOnlyList<DepartmentDto>>> Departments(CancellationToken ct, [FromQuery] string? search = null) =>
+        Ok((await _organization.GetDepartmentsAsync(ct)).Matching(search, d => d.Name, d => d.Code, d => d.Description));
 
     [HttpPost("departments")]
     [Authorize(Policy = "HrAdmin")]
@@ -103,8 +104,8 @@ public sealed class OrganizationController : ControllerBase
     // ── Designations ──
     [HttpGet("designations")]
     [ProducesResponseType(typeof(IReadOnlyList<DesignationDto>), StatusCodes.Status200OK)]
-    public async Task<ActionResult<IReadOnlyList<DesignationDto>>> Designations(CancellationToken ct) =>
-        Ok(await _organization.GetDesignationsAsync(ct));
+    public async Task<ActionResult<IReadOnlyList<DesignationDto>>> Designations(CancellationToken ct, [FromQuery] string? search = null) =>
+        Ok((await _organization.GetDesignationsAsync(ct)).Matching(search, d => d.Name, d => d.Department, d => d.Description));
 
     [HttpPost("designations")]
     [Authorize(Policy = "HrAdmin")]

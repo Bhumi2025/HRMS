@@ -881,6 +881,7 @@ export interface FacePunchRequest {
   snapshotBase64?: string | null;
   latitude?: number | null;
   longitude?: number | null;
+  faceDescriptor?: number[];
 }
 
 export interface FacePunchResult {

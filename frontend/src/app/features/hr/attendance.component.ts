@@ -14,6 +14,8 @@ import { TablePaginationComponent, paginateSlice } from '../../shared/table-pagi
 import { NoAutofillDirective } from '../../shared/no-autofill.directive';
 import { SelectComponent, SelectOption } from '../../shared/select.component';
 import { Time12hPickerComponent, normalizeTime24h } from '../../shared/time-12h-picker.component';
+import { serverSearch } from '../../core/server-search';
+import { map } from 'rxjs';
 
 interface Regularization {
   id: string;
@@ -2708,17 +2710,11 @@ export class AttendanceComponent implements OnInit, AfterViewInit, OnDestroy {
   }
 
   // Filtered sidebar roster items
-  protected readonly filteredSidebarEmployees = computed(() => {
-    const q = this.sidebarSearch().toLowerCase().trim();
-    const list = this.employees();
-    if (!q) return list;
-    return list.filter(
-      (e) =>
-        e.fullName.toLowerCase().includes(q) ||
-        e.employeeCode.toLowerCase().includes(q) ||
-        e.department.toLowerCase().includes(q)
-    );
-  });
+  private readonly foundSidebarEmployees = serverSearch(
+    this.sidebarSearch,
+    (search) => this.api.employees({ search, page: 1, pageSize: 500 }).pipe(map((res) => res.items)),
+  );
+  protected readonly filteredSidebarEmployees = computed(() => this.foundSidebarEmployees() ?? this.employees());
 
   // Sidebar Present Summary counts
   protected readonly onTimeCount = computed(() => {
@@ -2791,8 +2787,16 @@ export class AttendanceComponent implements OnInit, AfterViewInit, OnDestroy {
   });
 
   // Filtered Muster Days for Timeline
+  private readonly foundMusterDates = serverSearch(
+    this.timelineSearch,
+    (search) => {
+      const [year, month] = this.selectedMusterMonth().split('-').map(Number);
+      return this.api.muster(this.selectedMusterEmpId(), year, month, search).pipe(map((days) => days.map((d) => d.date)));
+    },
+    this.musterDays,
+  );
   protected readonly filteredMusterDays = computed(() => {
-    const q = this.timelineSearch().toLowerCase().trim();
+    const found = this.foundMusterDates();
     const st = this.timelineStatusFilter().toLowerCase().trim();
     const days = this.musterDays();
     const todayStr = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
@@ -2805,11 +2809,7 @@ export class AttendanceComponent implements OnInit, AfterViewInit, OnDestroy {
         return false;
       }
 
-      const matchQ =
-        !q ||
-        d.dateFormatted.toLowerCase().includes(q) ||
-        d.dayLabel.toLowerCase().includes(q) ||
-        d.status.toLowerCase().includes(q);
+      const matchQ = !found || found.includes(d.dateStr);
 
       let matchSt = true;
       if (st === 'present') matchSt = d.status === 'Present';
@@ -2823,23 +2823,20 @@ export class AttendanceComponent implements OnInit, AfterViewInit, OnDestroy {
   });
 
   // Reactive computed for instant filter & search matching in Daily Punch Log
+  private readonly foundDailyIds = serverSearch(
+    this.searchKeyword,
+    (search) =>
+      this.api
+        .todayAttendanceOverview(this.filterDate(), search)
+        .pipe(map((res) => [...res.present, ...res.onLeave, ...res.absent].map((p) => p.employeeId))),
+    this.dailyRows,
+  );
   protected readonly filteredDailyRows = computed(() => {
-    const q = this.searchKeyword().toLowerCase().trim();
+    const found = this.foundDailyIds();
     const st = this.filterStatus().toLowerCase().replace(/\s+/g, '');
-
-    return this.dailyRows().filter((r) => {
-      const matchQ =
-        !q ||
-        r.employeeName.toLowerCase().includes(q) ||
-        r.employeeCode.toLowerCase().includes(q) ||
-        r.department.toLowerCase().includes(q) ||
-        r.status.toLowerCase().includes(q);
-
-      const rowSt = r.status.toLowerCase().replace(/\s+/g, '');
-      const matchSt = !st || rowSt === st;
-
-      return matchQ && matchSt;
-    });
+    return this.dailyRows().filter(
+      (r) => (!found || found.includes(r.id)) && (!st || r.status.toLowerCase().replace(/\s+/g, '') === st),
+    );
   });
 
   protected readonly paginatedDailyRows = computed(() => paginateSlice(this.filteredDailyRows(), this.dailyPage()));
@@ -2901,6 +2898,7 @@ export class AttendanceComponent implements OnInit, AfterViewInit, OnDestroy {
 
   private startLivePolling(): void {
     this.pollInterval = setInterval(() => {
+      if (document.hidden) return;
       const todayStr = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
       if (this.tab() === 'daily' && this.filterDate() === todayStr) {
         this.loadDailyAttendance(true);
@@ -2975,8 +2973,7 @@ export class AttendanceComponent implements OnInit, AfterViewInit, OnDestroy {
 
   protected loadDailyAttendance(silent: boolean = false): void {
     const curDate = this.filterDate();
-    const search = this.searchKeyword()?.trim() || undefined;
-    this.api.todayAttendanceOverview(curDate, search).subscribe({
+    this.api.todayAttendanceOverview(curDate).subscribe({
       next: (res: TodayAttendanceOverview) => {
         if (res) {
           const presentCount = res.presentCount ?? 0;

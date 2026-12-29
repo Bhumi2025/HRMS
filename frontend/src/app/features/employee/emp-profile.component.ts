@@ -193,7 +193,7 @@ import { ACCEPT_IMG_TYPES, validateImageFile } from '../../core/utils/file-valid
                   (click)="showContactPassword.set(!showContactPassword())"
                   [title]="showContactPassword() ? 'Hide password' : 'Show password'"
                 >
-                  <span [appIcon]="showContactPassword() ? 'eye_off' : 'eye'"></span>
+                  <span [appIcon]="showContactPassword() ? 'eye' : 'eye_off'"></span>
                 </button>
               </div>
             </div>

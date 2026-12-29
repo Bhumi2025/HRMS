@@ -343,6 +343,81 @@ public sealed class FunctionalBugFixTests
         Assert.Equal(muster.Count(d => d.Status == "Absent"), dashboard.AttendanceSummary.Absent);
     }
 
+    [Theory]
+    [InlineData(EmploymentStatus.Active, 0, true)]
+    [InlineData(EmploymentStatus.OnLeave, 0, true)]
+    [InlineData(EmploymentStatus.Offboarding, 0, true)]
+    [InlineData(EmploymentStatus.Offboarding, -1, false)]
+    [InlineData(EmploymentStatus.Left, 0, false)]
+    [InlineData(EmploymentStatus.Inactive, 0, false)]
+    [InlineData(EmploymentStatus.Terminated, 0, false)]
+    [InlineData(EmploymentStatus.Resigned, 0, false)]
+    public void LoginStaysOnAcrossRestarts_ForEveryoneStillEmployed(EmploymentStatus status, int lastDayOffset, bool expected)
+    {
+        var today = new DateOnly(2026, 6, 1);
+        var exits = status is EmploymentStatus.Offboarding ? new[] { new OffboardingRecord { FinalWorkingDate = today.AddDays(lastDayOffset) } } : [];
+        Assert.Equal(expected, EmployeeAccess.MaySignIn(status, exits, today));
+    }
+
+    private static float[] Face(int axis, float drift = 0f)
+    {
+        var v = new float[128];
+        for (var i = 0; i < v.Length; i++) v[i] = 0.01f * (i % 7) - 0.03f;
+        v[axis] = 1f;
+        v[(axis + 1) % 128] += drift;
+        return v;
+    }
+
+    private static AttendanceService VerifiedPunches(UnitOfWork uow, ICurrentUser user) => new(uow, user, null,
+        Microsoft.Extensions.Options.Options.Create(new FaceRecognitionOptions { EnforceOnPunch = true }));
+
+    [Fact]
+    public async Task SelfPunch_NeedsTheirOwnFaceAndTheOfficeLocation()
+    {
+        var (db, uow, emp) = Setup(e => e.FaceDescriptor = FaceBiometricMatcher.SerializeDescriptor(Face(3)));
+        var office = await db.CompanySettings.SingleAsync();
+        (office.OfficeLatitude, office.OfficeLongitude, office.OfficeRadiusMeters) = (21.2387, 72.8897, 100);
+        await db.SaveChangesAsync();
+        var svc = VerifiedPunches(uow, new TestCurrentUser { Role = "Employee", EmployeeId = emp.Id });
+        Task<EmployeePunchDto> Punch(float[]? face, double? lat, double? lon) =>
+            svc.RecordPunchAsync(new CreatePunchRequest(null, "ClockIn", null, "Web Dashboard", FaceDescriptor: face, Latitude: lat, Longitude: lon));
+
+        await Assert.ThrowsAsync<ValidationException>(() => Punch(null, 21.2387, 72.8897));         // no scan
+        await Assert.ThrowsAsync<ValidationException>(() => Punch(Face(40), 21.2387, 72.8897));     // someone else
+        await Assert.ThrowsAsync<ValidationException>(() => Punch(Face(3), null, null));            // location refused
+        await Assert.ThrowsAsync<ValidationException>(() => Punch(Face(3), 21.30, 72.8897));        // kilometres away
+        Assert.Empty(db.EmployeePunches);
+
+        await Punch(Face(3, drift: 0.1f), 21.2387, 72.8897);
+        var saved = await db.EmployeePunches.SingleAsync();
+        Assert.Equal("Face & Location Verified", saved.VerificationStatus);
+        Assert.Equal(0, saved.DistanceMeters);
+    }
+
+    [Fact]
+    public async Task KioskPunch_IgnoresTheClaimedScore_AndChecksTheFace()
+    {
+        var (db, uow, emp) = Setup(e => e.FaceDescriptor = FaceBiometricMatcher.SerializeDescriptor(Face(3)));
+        var svc = VerifiedPunches(uow, Hr);
+        FacePunchRequest Scan(float[]? face) => new(emp.EmployeeCode, null, "ClockIn", 0.99, "Office Kiosk Terminal", null, FaceDescriptor: face);
+        await Assert.ThrowsAsync<ValidationException>(() => svc.ProcessFacePunchAsync(Scan(null)));
+        await Assert.ThrowsAsync<ValidationException>(() => svc.ProcessFacePunchAsync(Scan(Face(40))));
+        Assert.Empty(db.EmployeePunches);
+        Assert.True((await svc.ProcessFacePunchAsync(Scan(Face(3)))).Success);
+    }
+
+    [Fact]
+    public async Task OnlyHrCanReplaceARegisteredFace()
+    {
+        var (db, uow, emp) = Setup(e => e.FaceDescriptor = null);
+        var self = VerifiedPunches(uow, new TestCurrentUser { Role = "Employee", EmployeeId = emp.Id });
+        EnrollFaceRequest New(int axis) => new(FaceBiometricMatcher.SerializeDescriptor(Face(axis)), null);
+        Assert.True(await self.EnrollFaceAsync(emp.Id, New(3)));
+        await Assert.ThrowsAsync<ForbiddenException>(() => self.EnrollFaceAsync(emp.Id, New(40)));
+        await Assert.ThrowsAsync<ForbiddenException>(() => self.RemoveFaceAsync(emp.Id));
+        Assert.True(await VerifiedPunches(uow, Hr).EnrollFaceAsync(emp.Id, New(40)));
+    }
+
     private sealed class LocalDbFactory : ITenantConnectionFactory
     {
         public string BuildTenant(string db) => $@"Server=(localdb)\MSSQLLocalDB;Database={db};Integrated Security=True;TrustServerCertificate=True;";

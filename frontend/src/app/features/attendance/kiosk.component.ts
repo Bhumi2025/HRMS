@@ -18,6 +18,7 @@ import { ToastService } from '../../core/services/toast.service';
 import { FaceRecognitionService } from '../../core/services/face-recognition.service';
 import { NoAutofillDirective } from '../../shared/no-autofill.directive';
 import { SelectComponent, SelectOption } from '../../shared/select.component';
+import { serverSearch } from '../../core/server-search';
 
 interface RecentKioskPunch {
   name: string;
@@ -298,7 +299,7 @@ interface RecentKioskPunch {
         <div class="modal-backdrop" (click)="pinModalOpen.set(false)">
           <div class="pin-modal" (click)="$event.stopPropagation()">
             <div class="pin-header">
-              <h3>Manual Punch by Employee Code</h3>
+              <h3>Punch by Employee Code</h3>
               <button aria-label="Close" class="close-btn" (click)="pinModalOpen.set(false)">✕</button>
             </div>
             <div class="pin-body">
@@ -1198,7 +1199,7 @@ export class KioskComponent implements OnInit, OnDestroy {
   protected readonly lastResult = signal<FacePunchResult | null>(null);
   protected readonly matchedEmployee = signal<EnrolledFace | null>(null);
 
-  protected searchFilter = '';
+  protected readonly searchFilter = signal('');
   protected manualCode = '';
 
   private clockInterval?: any;
@@ -1210,17 +1211,8 @@ export class KioskComponent implements OnInit, OnDestroy {
   private lastPunchedCode: string | null = null;
   private lastPunchedTime = 0;
 
-  protected readonly filteredEnrolled = computed(() => {
-    const q = this.searchFilter.trim().toLowerCase();
-    const list = this.enrolledList();
-    if (!q) return list;
-    return list.filter(
-      (e) =>
-        e.fullName.toLowerCase().includes(q) ||
-        e.employeeCode.toLowerCase().includes(q) ||
-        e.department.toLowerCase().includes(q)
-    );
-  });
+  private readonly foundEnrolled = serverSearch(this.searchFilter, (search) => this.api.searchEnrolledFaces(search), this.enrolledList);
+  protected readonly filteredEnrolled = computed(() => this.foundEnrolled() ?? this.enrolledList());
 
   ngOnInit(): void {
     this.updateClock();
@@ -1335,7 +1327,7 @@ export class KioskComponent implements OnInit, OnDestroy {
                 return;
               }
               this.liveMatchConfidence.set(bestScore);
-              this.executePunch(bestMatch.employeeCode, bestMatch);
+              this.executePunch(bestMatch.employeeCode, scan.descriptor, bestMatch);
             }
           }
         } else {
@@ -1417,7 +1409,7 @@ export class KioskComponent implements OnInit, OnDestroy {
           }
 
           if (bestMatch && bestScore >= 60) {
-            this.executePunch(bestMatch.employeeCode, bestMatch);
+            this.executePunch(bestMatch.employeeCode, scan.descriptor, bestMatch);
             return;
           }
         }
@@ -1426,18 +1418,34 @@ export class KioskComponent implements OnInit, OnDestroy {
       }
     }
 
-    // Default to first enrolled employee if no camera feed or testing
-    const target = list[0];
-    this.executePunch(target.employeeCode, target);
+    this.processingPunch.set(false);
+    this.playChime('error');
+    this.toast.show('Face not recognised. Look straight at the camera and try again.', 'danger');
   }
 
-  protected selectAndScan(emp: EnrolledFace): void {
+  /** Punches a chosen person, but only if the face in front of the camera is theirs (the server checks). */
+  protected async selectAndScan(emp: EnrolledFace): Promise<void> {
+    await this.scanAndPunch(emp.employeeCode, emp);
+  }
+
+  private async scanAndPunch(code: string, emp?: EnrolledFace): Promise<void> {
     if (this.processingPunch() || this.cooldownRemaining() > 0) return;
-    this.executePunch(emp.employeeCode, emp);
+    const video = this.videoElement?.nativeElement;
+    const canvas = this.snapshotCanvas?.nativeElement;
+    this.processingPunch.set(true);
+    const scan = video && canvas && video.videoWidth > 0 ? await this.faceService.detectFace(video, canvas) : null;
+    if (!scan?.hasFace || !scan.descriptor) {
+      this.processingPunch.set(false);
+      this.playChime('error');
+      this.toast.show('No face detected. Look straight at the camera and try again.', 'danger');
+      return;
+    }
+    this.executePunch(code, scan.descriptor, emp);
   }
 
-  private executePunch(code: string, empInfo?: EnrolledFace): void {
+  private executePunch(code: string, faceDescriptor: number[], empInfo?: EnrolledFace): void {
     if (this.lastPunchedCode === code && Date.now() - this.lastPunchedTime < 25000) {
+      this.processingPunch.set(false);
       return;
     }
 
@@ -1449,12 +1457,17 @@ export class KioskComponent implements OnInit, OnDestroy {
       .facePunch({
         employeeCode: code,
         punchType: punchType,
-        confidence: 0.96,
+        faceDescriptor,
         device: 'Office Kiosk Terminal',
       })
       .subscribe({
         next: (res) => {
           this.processingPunch.set(false);
+          if (!res.success) {
+            this.playChime('error');
+            this.toast.show(res.message, 'danger');
+            return;
+          }
           this.lastResult.set(res);
           this.matchedEmployee.set(empInfo || null);
           this.showSuccessCard.set(true);
@@ -1514,7 +1527,7 @@ export class KioskComponent implements OnInit, OnDestroy {
     if (!code) return;
     this.pinModalOpen.set(false);
     const emp = this.enrolledList().find((e) => e.employeeCode.toUpperCase() === code);
-    this.executePunch(code, emp);
+    void this.scanAndPunch(code, emp);
   }
 
   private playChime(type: 'scan' | 'success' | 'error'): void {

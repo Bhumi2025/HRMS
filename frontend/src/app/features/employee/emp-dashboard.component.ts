@@ -1,5 +1,5 @@
 import { CommonModule } from '@angular/common';
-import { AfterViewInit, Component, ElementRef, HostListener, OnDestroy, OnInit, computed, effect, inject, signal, viewChild } from '@angular/core';
+import { AfterViewInit, Component, ElementRef, HostListener, OnDestroy, OnInit, computed, effect, inject, signal, viewChild, untracked } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import Chart from 'chart.js/auto';
 import { ApiService } from '../../core/api/api.service';
@@ -194,6 +194,11 @@ export class EmpDashboardComponent implements OnInit, AfterViewInit, OnDestroy {
     })),
   );
 
+  /** Shows a new punch in the cards and charts straight away. */
+  private readonly afterPunch = effect(() => {
+    if (this.punchService.punchRecorded() > 0) untracked(() => this.loadData());
+  });
+
   ngOnInit(): void {
     this.loadData();
     this.punchService.loadTodayPunches();
@@ -201,8 +206,8 @@ export class EmpDashboardComponent implements OnInit, AfterViewInit, OnDestroy {
       this.currentTime.set(new Date());
     }, 1000);
     this.punchPollInterval = setInterval(() => {
-      this.punchService.loadTodayPunches();
-    }, 4000);
+      if (!document.hidden) this.punchService.loadTodayPunches();
+    }, 15000);
   }
 
   loadData(): void {
@@ -215,33 +220,6 @@ export class EmpDashboardComponent implements OnInit, AfterViewInit, OnDestroy {
         /* API offline — the dashboard stays empty. */
       },
     });
-  }
-
-  clockIn(): void {
-    this.punchService.requestClockIn();
-    setTimeout(() => {
-      this.loadData();
-      this.punchService.loadTodayPunches();
-    }, 1200);
-  }
-
-  clockOut(): void {
-    this.punchService.requestClockOut();
-    setTimeout(() => {
-      this.loadData();
-      this.punchService.loadTodayPunches();
-    }, 1200);
-  }
-
-  toggleBreak(): void {
-    if (this.punchService.onBreak()) {
-      this.punchService.endBreak();
-    } else {
-      this.punchService.startBreak();
-    }
-    setTimeout(() => {
-      this.loadData();
-    }, 800);
   }
 
   protected ratio(l: LeaveBalance): number {

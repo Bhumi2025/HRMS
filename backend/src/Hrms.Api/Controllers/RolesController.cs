@@ -1,3 +1,4 @@
+using Hrms.Application.Common;
 using Hrms.Application.Abstractions.Services;
 using Hrms.Application.DTOs;
 using Microsoft.AspNetCore.Authorization;
@@ -20,8 +21,8 @@ public sealed class RolesController : ControllerBase
 
     [HttpGet]
     [ProducesResponseType(typeof(IReadOnlyList<RoleDto>), StatusCodes.Status200OK)]
-    public async Task<ActionResult<IReadOnlyList<RoleDto>>> GetRoles(CancellationToken ct) =>
-        Ok(await _roleService.GetRolesAsync(ct));
+    public async Task<ActionResult<IReadOnlyList<RoleDto>>> GetRoles(CancellationToken ct, [FromQuery] string? search = null) =>
+        Ok((await _roleService.GetRolesAsync(ct)).Matching(search, r => r.Name, r => r.Code));
 
     [HttpGet("{id:guid}")]
     [ProducesResponseType(typeof(RoleDto), StatusCodes.Status200OK)]

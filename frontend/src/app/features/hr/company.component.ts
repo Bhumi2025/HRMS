@@ -26,6 +26,9 @@ import { TablePaginationComponent, paginateSlice } from '../../shared/table-pagi
 import { NoAutofillDirective } from '../../shared/no-autofill.directive';
 import { DateRangePickerComponent, DateRangeValue } from '../../shared/date-range-picker.component';
 import { SelectComponent, SelectOption } from '../../shared/select.component';
+import { serverSearch } from '../../core/server-search';
+import { TenantActionsComponent, TenantDatabaseComponent, TenantStatusComponent, tenantStatusQuestion } from '../../shared/tenant-table.component';
+import { map } from 'rxjs';
 
 export type CompanyTab = 'directory' | 'profile' | 'departments' | 'designations';
 
@@ -91,7 +94,7 @@ function emptyTenantForm(): CreateCompanyRequest {
 @Component({
   selector: 'app-company',
   standalone: true,
-  imports: [CommonModule, FormsModule, IconDirective, TablePaginationComponent, NoAutofillDirective, DateRangePickerComponent, SelectComponent],
+  imports: [CommonModule, FormsModule, IconDirective, TablePaginationComponent, NoAutofillDirective, DateRangePickerComponent, SelectComponent, TenantActionsComponent, TenantDatabaseComponent, TenantStatusComponent],
   template: `
     <div class="company-page">
       @if (!isSuperAdmin()) {
@@ -350,9 +353,12 @@ function emptyTenantForm(): CreateCompanyRequest {
           @if (isSuperAdmin() && activeTab() === 'directory' && activationUrl(); as url) {
             <div class="alert alert-warning" style="display: flex; flex-direction: column; gap: 8px; margin-bottom: 16px;">
               <div style="display: flex; justify-content: space-between; align-items: center; gap: 12px;">
-                <strong>Password Reset / Activation Link (also emailed to administrator)</strong>
+                <strong>{{ activationEmailError() ? 'The email could not be sent. Copy this link and give it to the administrator yourself.' : 'Password Reset / Activation Link (also emailed to administrator)' }}</strong>
                 <button type="button" class="btn btn-ghost btn-sm" (click)="dismissActivationLink()"><span [appIcon]="'x'"></span></button>
               </div>
+              @if (activationEmailError(); as reason) {
+                <div style="font-size: 12px; overflow-wrap: anywhere;">{{ emailErrorText(reason) }}</div>
+              }
               <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
                 <input class="form-control" type="text" [value]="url" readonly style="flex: 1; min-width: 260px;" />
                 <button type="button" class="btn btn-outline btn-sm" style="display: flex; align-items: center; gap: 6px;" (click)="copyActivationLink()">
@@ -472,8 +478,9 @@ function emptyTenantForm(): CreateCompanyRequest {
               <thead>
                 <tr style="background: var(--bg); border-bottom: 1px solid var(--border);">
                   <th style="padding: 12px 16px; text-align: left; font-size: 12px; font-weight: 700; color: var(--muted); text-transform: uppercase;">Company</th>
-                  <th style="padding: 12px 16px; text-align: left; font-size: 12px; font-weight: 700; color: var(--muted); text-transform: uppercase;">Dedicated Database</th>
+                  <th style="padding: 12px 16px; text-align: left; font-size: 12px; font-weight: 700; color: var(--muted); text-transform: uppercase;">Database</th>
                   <th style="padding: 12px 16px; text-align: left; font-size: 12px; font-weight: 700; color: var(--muted); text-transform: uppercase;">Administrator</th>
+                  <th style="padding: 12px 16px; text-align: left; font-size: 12px; font-weight: 700; color: var(--muted); text-transform: uppercase;">Status</th>
                   <th style="padding: 12px 16px; text-align: left; font-size: 12px; font-weight: 700; color: var(--muted); text-transform: uppercase;">Invitation</th>
                   <th style="padding: 12px 16px; text-align: right; font-size: 12px; font-weight: 700; color: var(--muted); text-transform: uppercase;">Actions</th>
                 </tr>
@@ -481,11 +488,11 @@ function emptyTenantForm(): CreateCompanyRequest {
               <tbody>
                 @if (tenantLoading()) {
                   <tr>
-                    <td colspan="5" style="text-align: center; padding: 32px; color: var(--muted);">Loading tenant companies…</td>
+                    <td colspan="6" style="text-align: center; padding: 32px; color: var(--muted);">Loading tenant companies…</td>
                   </tr>
                 } @else if (tenantCompanies().length === 0) {
                   <tr>
-                    <td colspan="5" style="text-align: center; padding: 32px; color: var(--muted);">No companies yet. Create one to provision its dedicated database.</td>
+                    <td colspan="6" style="text-align: center; padding: 32px; color: var(--muted);">No companies yet. Create one to provision its dedicated database.</td>
                   </tr>
                 } @else {
                   @for (c of paginatedTenantCompanies(); track c.id) {
@@ -519,55 +526,38 @@ function emptyTenantForm(): CreateCompanyRequest {
                           </div>
                         </div>
                       </td>
-                      <td style="padding: 14px 16px; font-size: 13px; font-family: monospace; color: var(--muted);">
-                        {{ c.databaseName || '—' }}
-                      </td>
+                      <td style="padding: 14px 16px;"><app-tenant-database [name]="c.databaseName" /></td>
                       <td style="padding: 14px 16px;">
                         <div style="font-weight: 600; font-size: 13px;">{{ c.adminFullName }}</div>
                         <div style="font-size: 11px; color: var(--muted);">{{ c.adminEmail }}</div>
                       </td>
+                      <td style="padding: 14px 16px;"><app-tenant-status [status]="c.status" /></td>
                       <td style="padding: 14px 16px;">
                         <span class="badge" [ngClass]="inviteBadge(c.invitationStatus)">{{ c.invitationStatus }}</span>
+                        @if (c.invitationStatus === 'Failed' && c.invitationError) {
+                          <div style="font-size: 11px; color: var(--danger); margin-top: 4px; max-width: 260px; white-space: normal; overflow-wrap: anywhere;">{{ emailErrorText(c.invitationError) }}</div>
+                        }
+                        @if (canResendInvite(c)) {
+                          <button type="button" class="btn btn-outline btn-sm" style="margin-top: 6px;" (click)="resendTenant(c)" [disabled]="busyTenantId() === c.id">
+                            {{ busyTenantId() === c.id ? 'Please wait…' : 'Resend email' }}
+                          </button>
+                        }
                       </td>
                       <td style="padding: 14px 16px; text-align: right;">
-                        <div style="display: inline-flex; align-items: center; gap: 8px;">
-                          @if (!c.isDefault) {
-                            <button
-                              type="button"
-                              class="btn-status-outline"
-                              [class.status-active]="c.status === 'Active'"
-                              [class.status-suspended]="c.status === 'Suspended'"
-                              [class.status-pending]="c.status !== 'Active' && c.status !== 'Suspended'"
-                              (click)="toggleTenantStatus(c)"
-                              [attr.data-tooltip]="c.status === 'Suspended' ? 'Click to Activate company' : c.status === 'Active' ? 'Click to Suspend company' : 'Company status: ' + c.status"
-                              [disabled]="busyTenantId() === c.id || (c.status !== 'Active' && c.status !== 'Suspended')"
-                            >
-                              {{ c.status || 'Active' }}
-                            </button>
-                          }
-                          <button class="tbl-btn" data-tooltip="Company Details & Employees" (click)="viewTenant(c)" [disabled]="busyTenantId() === c.id">
-                            <span [appIcon]="'eye'"></span>
-                          </button>
-                          <button class="tbl-btn" data-tooltip="Edit Company" (click)="editTenant(c)" [disabled]="busyTenantId() === c.id">
-                            <span [appIcon]="'edit'"></span>
-                          </button>
-                          @if (c.status === 'Failed' || c.status === 'Provisioning' || c.provisioningError) {
-                            <button class="tbl-btn" style="color: #f59e0b;" data-tooltip="Retry Provisioning" (click)="retryTenant(c)" [disabled]="busyTenantId() === c.id">
-                              <span [appIcon]="'sync'"></span>
-                            </button>
-                          }
-                          @if (!c.isDefault) {
-                            <button
-                              class="tbl-btn danger"
-                              data-tooltip="Delete Company & Database"
-                              (click)="confirmDeleteTenant(c)"
-                              [disabled]="busyTenantId() === c.id"
-                            >
-                              <span [appIcon]="'trash'"></span>
-                            </button>
-                          }
-                        </div>
+                        <app-tenant-actions
+                          [company]="c"
+                          [busy]="busyTenantId() === c.id"
+                          (toggleStatus)="toggleTenantStatus(c)"
+                          (view)="viewTenant(c)"
+                          (edit)="editTenant(c)"
+                          (retry)="retryTenant(c)"
+                          (remove)="confirmDeleteTenant(c)"
+                        />
                       </td>
+                    </tr>
+                  } @empty {
+                    <tr>
+                      <td colspan="6" style="text-align: center; padding: 32px; color: var(--muted);">No companies match your search.</td>
                     </tr>
                   }
                 }
@@ -611,7 +601,11 @@ function emptyTenantForm(): CreateCompanyRequest {
                   <div class="m-sa-card-body">
                     <div class="m-sa-info-row">
                       <span class="m-sa-label">Database</span>
-                      <span class="m-sa-val font-mono"><span [appIcon]="'grid'"></span> {{ c.databaseName || '—' }}</span>
+                      <app-tenant-database [name]="c.databaseName" />
+                    </div>
+                    <div class="m-sa-info-row">
+                      <span class="m-sa-label">Status</span>
+                      <app-tenant-status [status]="c.status" />
                     </div>
                     <div class="m-sa-info-row">
                       <span class="m-sa-label">Administrator</span>
@@ -620,35 +614,37 @@ function emptyTenantForm(): CreateCompanyRequest {
                         <div style="font-size: 11px; color: var(--muted);">{{ c.adminEmail }}</div>
                       </div>
                     </div>
+                    @if (canResendInvite(c)) {
+                      <div class="m-sa-info-row">
+                        <span class="m-sa-label">Invitation</span>
+                        <div>
+                          @if (c.invitationStatus === 'Failed' && c.invitationError) {
+                            <div style="font-size: 11px; color: var(--danger); margin-top: 4px; max-width: 260px; white-space: normal; overflow-wrap: anywhere;">{{ emailErrorText(c.invitationError) }}</div>
+                          }
+                          @if (canResendInvite(c)) {
+                            <button type="button" class="btn btn-outline btn-sm" style="margin-top: 6px;" (click)="resendTenant(c)" [disabled]="busyTenantId() === c.id">
+                              {{ busyTenantId() === c.id ? 'Please wait…' : 'Resend email' }}
+                            </button>
+                          }
+                        </div>
+                      </div>
+                    }
                   </div>
 
                   <div class="m-sa-card-actions">
-                    @if (!c.isDefault) {
-                      <button
-                        type="button"
-                        class="btn-status-outline"
-                        [class.status-active]="c.status === 'Active'"
-                        [class.status-suspended]="c.status === 'Suspended'"
-                        [class.status-pending]="c.status !== 'Active' && c.status !== 'Suspended'"
-                        (click)="toggleTenantStatus(c)"
-                        [disabled]="busyTenantId() === c.id || (c.status !== 'Active' && c.status !== 'Suspended')"
-                      >
-                        {{ c.status || 'Active' }}
-                      </button>
-                    }
-                    <button class="btn btn-outline btn-sm" (click)="viewTenant(c)" [disabled]="busyTenantId() === c.id" style="display: inline-flex; align-items: center; gap: 4px;">
-                      <span [appIcon]="'eye'"></span> Details
-                    </button>
-                    <button class="btn btn-outline btn-sm" (click)="editTenant(c)" [disabled]="busyTenantId() === c.id" style="display: inline-flex; align-items: center; gap: 4px;">
-                      <span [appIcon]="'edit'"></span> Edit
-                    </button>
-                    @if (!c.isDefault) {
-                      <button class="btn btn-outline btn-sm" style="color: var(--danger); border-color: var(--danger);" (click)="confirmDeleteTenant(c)" [disabled]="busyTenantId() === c.id">
-                        <span [appIcon]="'trash'"></span>
-                      </button>
-                    }
+                    <app-tenant-actions
+                          [company]="c"
+                          [busy]="busyTenantId() === c.id"
+                          (toggleStatus)="toggleTenantStatus(c)"
+                          (view)="viewTenant(c)"
+                          (edit)="editTenant(c)"
+                          (retry)="retryTenant(c)"
+                          (remove)="confirmDeleteTenant(c)"
+                        />
                   </div>
                 </div>
+              } @empty {
+                <div style="text-align: center; padding: 32px; color: var(--muted);">No companies match your search.</div>
               }
             }
           </div>
@@ -1376,15 +1372,7 @@ function emptyTenantForm(): CreateCompanyRequest {
                 }
               </div>
             </div>
-            <div class="modal-footer" style="display: flex; justify-content: space-between; align-items: center;">
-              @if (!d.isDefault) {
-                <button class="btn btn-outline" style="color: var(--danger); border-color: var(--danger); display: inline-flex; align-items: center; gap: 6px;" (click)="closeTenantDetail(); confirmDeleteTenant(d)">
-                  <span [appIcon]="'trash'"></span>
-                  <span>Delete Company & Database</span>
-                </button>
-              } @else {
-                <div></div>
-              }
+            <div class="modal-footer">
               <button class="btn btn-outline" (click)="closeTenantDetail()">Close</button>
             </div>
           </div>
@@ -1731,43 +1719,6 @@ function emptyTenantForm(): CreateCompanyRequest {
       text-decoration: underline;
       color: var(--p-hover, #1d4ed8);
     }
-    .btn-status-outline {
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      padding: 4px 12px;
-      border-radius: 6px;
-      font-size: 11.5px;
-      font-weight: 700;
-      cursor: pointer;
-      background: var(--surface);
-      transition: all 0.15s ease;
-    }
-    .btn-status-outline.status-active {
-      border: 1.5px solid #10b981;
-      color: #059669;
-      background: rgba(16, 185, 129, 0.05);
-    }
-    .btn-status-outline.status-active:hover {
-      background: #10b981;
-      color: #ffffff;
-    }
-    .btn-status-outline.status-suspended {
-      border: 1.5px solid #ef4444;
-      color: #dc2626;
-      background: rgba(239, 68, 68, 0.05);
-    }
-    .btn-status-outline.status-suspended:hover {
-      background: #ef4444;
-      color: #ffffff;
-    }
-    .btn-status-outline.status-pending {
-      border: 1.5px solid #f59e0b;
-      color: #b45309;
-      background: rgba(245, 158, 11, 0.08);
-      cursor: not-allowed;
-      opacity: 0.85;
-    }
     .company-save-bar {
       display: flex;
       justify-content: flex-end;
@@ -1864,10 +1815,6 @@ function emptyTenantForm(): CreateCompanyRequest {
         margin-top: 12px;
         flex-wrap: wrap;
       }
-      .m-sa-card-actions button {
-        flex: 1;
-        justify-content: center;
-      }
       .sa-company-controls {
         width: 100% !important;
         flex-direction: column !important;
@@ -1917,19 +1864,7 @@ export class CompanyComponent implements OnInit, OnDestroy, CanComponentDeactiva
   protected readonly standardTimezones = STANDARD_TIMEZONES;
   private pollTimer: ReturnType<typeof setInterval> | null = null;
 
-  protected readonly isSuperAdmin = computed(() => {
-    const role = (this.session.activeRole() || this.session.role()) as string | null;
-    if (role === 'Super Admin' || role === 'SuperAdmin') return true;
-    if (typeof sessionStorage !== 'undefined') {
-      const hrRole = sessionStorage.getItem('hrRole');
-      if (hrRole === 'Super Admin' || hrRole === 'SuperAdmin') return true;
-      try {
-        const u = JSON.parse(sessionStorage.getItem('hrms.user') || '{}');
-        if (u.role === 'Super Admin' || u.role === 'SuperAdmin') return true;
-      } catch { }
-    }
-    return false;
-  });
+  protected readonly isSuperAdmin = computed(() => this.session.role() === 'Super Admin');
 
   protected readonly displayTabs = computed(() => {
     if (this.isSuperAdmin()) {
@@ -2077,19 +2012,12 @@ export class CompanyComponent implements OnInit, OnDestroy, CanComponentDeactiva
     }
   }
   protected readonly tenantPage = signal<number>(1);
-  protected readonly filteredTenantCompanies = computed(() => {
-    const list = this.tenantCompanies();
-    const q = this.tenantSearch().trim().toLowerCase();
-    if (!q) return list;
-    return list.filter(
-      (c) =>
-        (c.name && c.name.toLowerCase().includes(q)) ||
-        (c.code && c.code.toLowerCase().includes(q)) ||
-        (c.adminEmail && c.adminEmail.toLowerCase().includes(q)) ||
-        (c.adminFullName && c.adminFullName.toLowerCase().includes(q)) ||
-        (c.databaseName && c.databaseName.toLowerCase().includes(q))
-    );
-  });
+  private readonly foundTenantCompanies = serverSearch(
+    this.tenantSearch,
+    (search) => this.api.tenantCompanies(search),
+    this.tenantCompanies,
+  );
+  protected readonly filteredTenantCompanies = computed(() => this.foundTenantCompanies() ?? this.tenantCompanies());
   protected readonly paginatedTenantCompanies = computed(() =>
     paginateSlice(this.filteredTenantCompanies(), this.tenantPage()),
   );
@@ -2106,25 +2034,18 @@ export class CompanyComponent implements OnInit, OnDestroy, CanComponentDeactiva
   private tenantCreationTimer: ReturnType<typeof setInterval> | null = null;
   protected readonly busyTenantId = signal<string | null>(null);
   protected readonly activationUrl = signal<string | null>(null);
+  /** Why the email with the link above failed, or null when it was sent. */
+  protected readonly activationEmailError = signal<string | null>(null);
 
   // Tenant Company Employees Pagination in Modal
   protected readonly tenantEmpPage = signal<number>(1);
   protected readonly tenantEmpPageSize = signal<number>(8);
   protected readonly tenantEmpSearch = signal<string>('');
 
-  protected readonly tenantFilteredEmployees = computed(() => {
-    const list = this.tenantDetail()?.employees || [];
-    const q = this.tenantEmpSearch().toLowerCase().trim();
-    if (!q) return list;
-    return list.filter(
-      (e) =>
-        e.fullName?.toLowerCase().includes(q) ||
-        e.employeeCode?.toLowerCase().includes(q) ||
-        e.email?.toLowerCase().includes(q) ||
-        (e.department && e.department.toLowerCase().includes(q)) ||
-        (e.designation && e.designation.toLowerCase().includes(q))
-    );
-  });
+  private readonly foundTenantEmployees = serverSearch(this.tenantEmpSearch, (search) =>
+    this.api.tenantCompanyEmployees(this.tenantDetail()!.id, search),
+  );
+  protected readonly tenantFilteredEmployees = computed(() => this.foundTenantEmployees() ?? this.tenantDetail()?.employees ?? []);
 
   protected readonly tenantEmpTotalPages = computed(() => {
     const count = this.tenantFilteredEmployees().length;
@@ -2248,6 +2169,7 @@ export class CompanyComponent implements OnInit, OnDestroy, CanComponentDeactiva
       // Dynamically poll tenant status and provisioning updates
       this.pollTimer = setInterval(() => {
         if (
+          !document.hidden &&
           this.activeTab() === 'directory' &&
           !this.showTenantDetail() &&
           !this.showCreateTenant() &&
@@ -2264,6 +2186,14 @@ export class CompanyComponent implements OnInit, OnDestroy, CanComponentDeactiva
       this.route.queryParams.subscribe((params) => {
         if (params['action'] === 'new' || params['create'] === 'true') {
           this.openCreateTenant();
+        }
+        if (params['edit']) {
+          this.api.tenantCompanies().subscribe((list) => {
+            const target = list.find((x) => x.id === params['edit']);
+            if (target) this.editTenant(target);
+          });
+          // Take it out of the address, so a refresh does not open the form again.
+          void this.router.navigate([], { queryParams: {}, replaceUrl: true });
         }
         if (params['id']) {
           const targetId = params['id'];
@@ -2720,8 +2650,9 @@ export class CompanyComponent implements OnInit, OnDestroy, CanComponentDeactiva
           )
         );
         if (adminEmailChanged) {
-          if (updated.activationUrl) {
-            this.activationUrl.set(updated.activationUrl);
+          this.activationUrl.set(updated.activationUrl ?? null);
+          this.activationEmailError.set(updated.invitationError || null);
+          if (updated.activationUrl && !updated.invitationError) {
             this.toast.show('Company updated and password reset link sent to the new administrator email.', 'success');
           } else {
             this.toast.show(
@@ -2823,17 +2754,34 @@ export class CompanyComponent implements OnInit, OnDestroy, CanComponentDeactiva
     });
   }
 
+  protected canResendInvite(c: CompanyListItem): boolean {
+    return !c.isDefault && !!c.databaseName && c.status !== 'Suspended' && c.invitationStatus !== 'Accepted';
+  }
+
+  /** Mail servers answer in technical terms: name the likely cause first, then keep the original words. */
+  protected emailErrorText(error: string): string {
+    const e = error.toLowerCase();
+    if (/5\.7\.|authenticat|username and password|credentials/.test(e)) {
+      return `The mail account refused the sign-in. Check the email password on the server. (${error})`;
+    }
+    if (/timed out|timeout|refused|unable to connect|no such host|failure sending mail|did not properly respond/.test(e)) {
+      return `The server could not reach the mail service. (${error})`;
+    }
+    return error;
+  }
+
   protected resendTenant(company: { id: string; name?: string }): void {
     this.busyTenantId.set(company.id);
     this.api.resendInvitation(company.id).subscribe({
       next: (result) => {
         this.busyTenantId.set(null);
         this.loadTenantCompanies();
-        if (result.activationUrl) {
-          this.activationUrl.set(result.activationUrl);
-          this.toast.show('Invitation reissued — copy the activation link below.', 'success');
+        this.activationUrl.set(result.activationUrl ?? null);
+        this.activationEmailError.set(result.error || null);
+        if (result.error) {
+          this.toast.show('The email could not be sent. The reason is shown on the page.', 'danger');
         } else {
-          this.toast.show(result.error ? `Email failed: ${result.error}` : 'Invitation sent.', 'warning');
+          this.toast.show('Invitation email sent.', 'success');
         }
       },
       error: (error) => {
@@ -2851,22 +2799,9 @@ export class CompanyComponent implements OnInit, OnDestroy, CanComponentDeactiva
   }
 
   protected async toggleTenantStatus(company: CompanyListItem): Promise<void> {
-    if (company.isDefault) {
-      this.toast.show('The default company cannot be suspended.', 'warning');
-      return;
-    }
+    if (!(await this.confirmDialog.confirm(tenantStatusQuestion(company)))) return;
 
-    const reactivating = (company.status || '').toLowerCase() === 'suspended';
-    const confirmed = await this.confirmDialog.confirm({
-      title: reactivating ? 'Activate Company' : 'Suspend Company',
-      message: reactivating
-        ? `Are you sure you want to reactivate "${company.name}"? Employees and administrators will regain login access.`
-        : `Are you sure you want to suspend "${company.name}"? Users under this company will temporarily lose login access until reactivated.`,
-      confirmText: reactivating ? 'Activate Company' : 'Suspend Company',
-      tone: reactivating ? 'primary' : 'danger',
-    });
-    if (!confirmed) return;
-
+    const reactivating = company.status === 'Suspended';
     this.busyTenantId.set(company.id);
     const request = reactivating
       ? this.api.activateTenantCompany(company.id)
@@ -2919,6 +2854,7 @@ export class CompanyComponent implements OnInit, OnDestroy, CanComponentDeactiva
 
   private handleProvisioningResult(result: CompanyProvisioningResult): void {
     if (result.activationUrl) {
+      this.activationEmailError.set(result.invitationStatus === 'Failed' ? 'Use “Resend email” below to try again.' : null);
       this.activationUrl.set(result.activationUrl);
     }
     if (result.status === 'Failed' || result.error) {
@@ -2939,40 +2875,24 @@ export class CompanyComponent implements OnInit, OnDestroy, CanComponentDeactiva
     });
   });
 
+  private readonly foundDepartmentIds = serverSearch(
+    this.deptFilterName,
+    (search) => this.api.searchDepartments(search).pipe(map((list) => list.map((d) => d.id))),
+    this.departments,
+  );
   protected readonly filteredDepartments = computed(() => {
-    const raw = (this.deptFilterName() || '')
-      .replace(/[\u00A0\u1680\u180e\u2000-\u200b\u202f\u205f\u3000\ufeff]/g, ' ')
-      .trim()
-      .toLowerCase();
-    const tokens = raw ? raw.split(/\s+/).filter(Boolean) : [];
-    if (tokens.length === 0) return this.departments();
-
-    return this.departments().filter((d) => {
-      const name = (d.name || '').toLowerCase();
-      const code = (d.code || '').toLowerCase();
-      const desc = (d.description || '').toLowerCase();
-      const text = `${name} ${code} ${desc}`;
-      if (text.includes(raw)) return true;
-      return tokens.every((t) => text.includes(t));
-    });
+    const found = this.foundDepartmentIds();
+    return found ? this.departments().filter((d) => found.includes(d.id!)) : this.departments();
   });
 
+  private readonly foundDesignationIds = serverSearch(
+    this.desigFilterName,
+    (search) => this.api.searchDesignations(search).pipe(map((list) => list.map((d) => d.id))),
+    this.designations,
+  );
   protected readonly filteredDesignations = computed(() => {
-    const raw = (this.desigFilterName() || '')
-      .replace(/[\u00A0\u1680\u180e\u2000-\u200b\u202f\u205f\u3000\ufeff]/g, ' ')
-      .trim()
-      .toLowerCase();
-    const tokens = raw ? raw.split(/\s+/).filter(Boolean) : [];
-    if (tokens.length === 0) return this.designations();
-
-    return this.designations().filter((ds) => {
-      const name = (ds.name || '').toLowerCase();
-      const dept = (ds.department || '').toLowerCase();
-      const desc = (ds.description || '').toLowerCase();
-      const text = `${name} ${dept} ${desc}`;
-      if (text.includes(raw)) return true;
-      return tokens.every((t) => text.includes(t));
-    });
+    const found = this.foundDesignationIds();
+    return found ? this.designations().filter((d) => found.includes(d.id!)) : this.designations();
   });
 
   protected holidayIntersectsMonth(h: HolidayRow, monthIdx: number): boolean {

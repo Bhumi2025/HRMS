@@ -19,6 +19,10 @@ public static class EmployeeAccess
         records.Any(o => o.Status == OffboardingStatus.Completed || (o.AccessRevoked && o.Status != OffboardingStatus.Cancelled)) ||
         (status == EmploymentStatus.Offboarding && !IsServingNotice(status, records, today));
 
+    /// <summary>Whether the person's login should be switched on: working, on leave, or serving notice.</summary>
+    public static bool MaySignIn(EmploymentStatus status, IReadOnlyCollection<OffboardingRecord> records, DateOnly today) =>
+        status is EmploymentStatus.Active or EmploymentStatus.OnLeave || IsServingNotice(status, records, today);
+
     public static async Task<bool> IsBlockedAsync(IUnitOfWork uow, Employee? employee, CancellationToken ct = default)
     {
         if (employee is null) return false;

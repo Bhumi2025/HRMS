@@ -158,7 +158,12 @@ builder.Services.AddAuthorization(options =>
 });
 
 // ── Response Compression ──
-builder.Services.AddResponseCompression();
+// Off by default over HTTPS. Safe here: sessions travel in a header, not in a cookie another site could reuse.
+builder.Services.AddResponseCompression(options =>
+{
+    options.EnableForHttps = true;
+    options.MimeTypes = Microsoft.AspNetCore.ResponseCompression.ResponseCompressionDefaults.MimeTypes.Append("application/problem+json");
+});
 
 // ── CORS (Angular dev server & deployed client) ──
 var rawAllowedOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>()
@@ -207,6 +212,8 @@ builder.Services.AddCors(options =>
         .AllowAnyHeader()
         .AllowAnyMethod()
         .AllowCredentials()
+        // Without this, browsers repeat the cross-site check before almost every call, doubling the wait.
+        .SetPreflightMaxAge(TimeSpan.FromHours(2))
         .WithExposedHeaders("Content-Disposition", "X-Company-Code", "X-Company-Id");
     });
 });
@@ -256,6 +263,8 @@ app.UseStaticFiles(new StaticFileOptions
     OnPrepareResponse = ctx =>
     {
         ctx.Context.Response.Headers["X-Content-Type-Options"] = "nosniff";
+        // Every upload gets a new file name, so a saved copy never goes out of date.
+        ctx.Context.Response.Headers.CacheControl = "public,max-age=604800";
         if (ctx.File.Name.EndsWith(".svg", StringComparison.OrdinalIgnoreCase))
         {
             ctx.Context.Response.Headers["Content-Security-Policy"] = "sandbox";

@@ -62,7 +62,8 @@ public sealed class SmtpEmailSender : IEmailSender
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "Failed to send email to {Recipient}.", Mask(message.To));
-            return EmailResult.Failed(ex.Message);
+            // "Failure sending mail." says nothing on its own; the reason is in the inner error.
+            return EmailResult.Failed(ex.InnerException is null ? ex.Message : $"{ex.Message} {ex.GetBaseException().Message}");
         }
     }
 

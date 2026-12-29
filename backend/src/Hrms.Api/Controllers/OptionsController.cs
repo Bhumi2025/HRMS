@@ -1,3 +1,4 @@
+using Hrms.Application.Common;
 using Hrms.Application.Abstractions.Services;
 using Hrms.Application.DTOs;
 using Microsoft.AspNetCore.Authorization;
@@ -20,8 +21,8 @@ public sealed class OptionsController : ControllerBase
 
     [HttpGet("groups")]
     [ProducesResponseType(typeof(IReadOnlyList<KeyGroupDto>), StatusCodes.Status200OK)]
-    public async Task<ActionResult<IReadOnlyList<KeyGroupDto>>> GetGroups(CancellationToken ct) =>
-        Ok(await _options.GetKeyGroupsAsync(ct));
+    public async Task<ActionResult<IReadOnlyList<KeyGroupDto>>> GetGroups(CancellationToken ct, [FromQuery] string? search = null) =>
+        Ok((await _options.GetKeyGroupsAsync(ct)).Matching(search, g => g.Name, g => g.Code));
 
     [HttpGet("groups/{id:guid}")]
     [ProducesResponseType(typeof(KeyGroupDto), StatusCodes.Status200OK)]

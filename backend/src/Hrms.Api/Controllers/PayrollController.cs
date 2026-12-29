@@ -1,3 +1,4 @@
+using Hrms.Application.Common;
 using Hrms.Application.Abstractions.Services;
 using Hrms.Application.DTOs;
 using Microsoft.AspNetCore.Authorization;
@@ -32,8 +33,9 @@ public sealed class PayrollController : ControllerBase
 
     [HttpGet("runs/{runId:guid}/payslips")]
     [ProducesResponseType(typeof(IReadOnlyList<PayslipDto>), StatusCodes.Status200OK)]
-    public async Task<ActionResult<IReadOnlyList<PayslipDto>>> RunPayslips(Guid runId, CancellationToken ct) =>
-        Ok(await _payroll.GetPayslipsForRunAsync(runId, ct));
+    public async Task<ActionResult<IReadOnlyList<PayslipDto>>> RunPayslips(Guid runId, CancellationToken ct, [FromQuery] string? search = null) =>
+        Ok((await _payroll.GetPayslipsForRunAsync(runId, ct))
+            .Matching(search, p => p.EmployeeName, p => p.EmployeeCode, p => p.Department, p => p.Designation));
 
     [HttpGet("employees/{employeeId:guid}/payslips")]
     [ProducesResponseType(typeof(IReadOnlyList<PayslipDto>), StatusCodes.Status200OK)]
@@ -78,8 +80,15 @@ public sealed class PayrollController : ControllerBase
         [FromQuery] int year,
         [FromQuery] decimal reductionPercent = 0,
         [FromQuery] bool deductUnrecordedDays = false,
-        CancellationToken ct = default) =>
-        Ok(await _payroll.GetRunPreviewAsync(month, year, reductionPercent, ct, deductUnrecordedDays));
+        [FromQuery] string? search = null,
+        CancellationToken ct = default)
+    {
+        var preview = await _payroll.GetRunPreviewAsync(month, year, reductionPercent, ct, deductUnrecordedDays);
+        return Ok(preview with
+        {
+            Rows = preview.Rows.Matching(search, r => r.EmployeeName, r => r.EmployeeCode, r => r.Department, r => r.JobTitle),
+        });
+    }
 
     /// <summary>Processes payroll for a month. Fails with 409 if that period already exists.</summary>
     [HttpPost("run")]

@@ -6,6 +6,9 @@ import { IconDirective } from '../../core/icons/icon.directive';
 import { ToastService } from '../../core/services/toast.service';
 import { DetailedNotification, NotificationStateService } from '../../core/services/notification-state.service';
 import { NoAutofillDirective } from '../../shared/no-autofill.directive';
+import { serverSearch } from '../../core/server-search';
+import { ApiService } from '../../core/api/api.service';
+import { map } from 'rxjs';
 
 export type { DetailedNotification };
 
@@ -278,6 +281,7 @@ export type { DetailedNotification };
 })
 export class NotificationsComponent implements OnInit {
   protected readonly notifState = inject(NotificationStateService);
+  private readonly api = inject(ApiService);
   private readonly router = inject(Router);
   private readonly toast = inject(ToastService);
 
@@ -289,10 +293,16 @@ export class NotificationsComponent implements OnInit {
   protected readonly approvalCount = computed(() => this.notifications().filter((n) => n.category === 'Approval').length);
   protected readonly attendanceCount = computed(() => this.notifications().filter((n) => n.category === 'Attendance').length);
 
+  private readonly foundIds = serverSearch(
+    this.searchKeyword,
+    (search) => this.api.notifications(search).pipe(map((items) => items.map((n) => n.id))),
+    this.notifications,
+  );
+
   protected readonly filteredList = computed(() => {
-    let list = this.notifications();
+    const found = this.foundIds();
+    let list = this.notifications().filter((n) => !found || found.includes(n.id));
     const filter = this.activeFilter();
-    const q = this.searchKeyword().trim().toLowerCase();
 
     if (filter === 'unread') {
       list = list.filter((n) => n.unread);
@@ -308,10 +318,6 @@ export class NotificationsComponent implements OnInit {
       list = list.filter((n) => n.category === 'Document');
     } else if (filter === 'payroll') {
       list = list.filter((n) => n.category === 'Payroll');
-    }
-
-    if (q) {
-      list = list.filter((n) => n.title.toLowerCase().includes(q) || n.message.toLowerCase().includes(q));
     }
 
     return list;

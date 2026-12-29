@@ -2,6 +2,7 @@ using Hrms.Application.Abstractions.Persistence;
 using Hrms.Application.Abstractions.Security;
 using Hrms.Application.Abstractions.Services;
 using Hrms.Application.Abstractions.Tenancy;
+using Hrms.Application.Common;
 using Hrms.Domain.Entities;
 using Hrms.Domain.Enums;
 using Hrms.Infrastructure.Persistence;
@@ -708,6 +709,8 @@ IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_AttendanceRecords_Empl
 
             var employees = await db.Employees.ToListAsync(ct);
             var users = await db.Users.ToListAsync(ct);
+            var exits = (await db.OffboardingRecords.AsNoTracking().ToListAsync(ct)).ToLookup(o => o.EmployeeId);
+            var today = EmployeeAccess.Today(await db.CompanySettings.OrderBy(c => c.CreatedAtUtc).Select(c => c.TimeZone).FirstOrDefaultAsync(ct));
 
             var systemEmails = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
             {
@@ -792,7 +795,7 @@ IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_AttendanceRecords_Empl
                         Initials = string.IsNullOrWhiteSpace(initials) ? "EM" : initials,
                         RoleId = employeeRole.Id,
                         EmployeeId = emp.Id,
-                        IsActive = emp.Status == EmploymentStatus.Active,
+                        IsActive = EmployeeAccess.MaySignIn(emp.Status, exits[emp.Id].ToList(), today),
                     };
                     db.Users.Add(newUser);
                     users.Add(newUser);
@@ -808,14 +811,11 @@ IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_AttendanceRecords_Empl
                         changed = true;
                     }
 
-                    if (emp.Status != EmploymentStatus.Active && matchedUser.IsActive)
+                    // The same rule as sign-in, so a restart never locks out people on leave or serving notice.
+                    var maySignIn = EmployeeAccess.MaySignIn(emp.Status, exits[emp.Id].ToList(), today);
+                    if (matchedUser.IsActive != maySignIn)
                     {
-                        matchedUser.IsActive = false;
-                        changed = true;
-                    }
-                    else if (emp.Status == EmploymentStatus.Active && !matchedUser.IsActive)
-                    {
-                        matchedUser.IsActive = true;
+                        matchedUser.IsActive = maySignIn;
                         changed = true;
                     }
 

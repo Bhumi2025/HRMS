@@ -11,7 +11,7 @@ public sealed record PagedResult<T>(IReadOnlyList<T> Items, int Total, int Page,
 /// <summary>Normalised query-string paging values.</summary>
 public static class Paging
 {
-    public static (int Page, int PageSize) Normalise(int page, int pageSize, int maxPageSize = 100)
+    public static (int Page, int PageSize) Normalise(int page, int pageSize, int maxPageSize = 500)
     {
         var safePage = page < 1 ? 1 : page;
         var safeSize = pageSize < 1 ? 10 : Math.Min(pageSize, maxPageSize);

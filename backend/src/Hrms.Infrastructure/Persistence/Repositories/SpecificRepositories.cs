@@ -1,3 +1,4 @@
+using Hrms.Application.Common;
 using Hrms.Application.Abstractions.Persistence;
 using Hrms.Domain.Entities;
 using Hrms.Domain.Enums;
@@ -67,12 +68,23 @@ public sealed class EmployeeRepository : Repository<Employee>, IEmployeeReposito
 
         if (!string.IsNullOrWhiteSpace(search))
         {
-            var term = search.Trim();
-            query = query.Where(e =>
-                EF.Functions.Like(e.FirstName, $"%{term}%") ||
-                EF.Functions.Like(e.LastName, $"%{term}%") ||
-                EF.Functions.Like(e.Email, $"%{term}%") ||
-                EF.Functions.Like(e.EmployeeCode, $"%{term}%"));
+            foreach (var word in SearchText.Words(search))
+            {
+                var like = SearchText.Contains(word);
+                var statuses = Enum.GetValues<EmploymentStatus>()
+                    .Where(s => s.ToString().Contains(word, StringComparison.OrdinalIgnoreCase)).ToList();
+                query = query.Where(e =>
+                    EF.Functions.Like(e.FirstName, like, SearchText.Escape) ||
+                    EF.Functions.Like(e.LastName, like, SearchText.Escape) ||
+                    EF.Functions.Like(e.Email, like, SearchText.Escape) ||
+                    EF.Functions.Like(e.EmployeeCode, like, SearchText.Escape) ||
+                    EF.Functions.Like(e.JobTitle, like, SearchText.Escape) ||
+                    (e.Department != null && EF.Functions.Like(e.Department.Name, like, SearchText.Escape)) ||
+                    (e.Designation != null && EF.Functions.Like(e.Designation.Name, like, SearchText.Escape)) ||
+                    statuses.Contains(e.Status) ||
+                    Db.Users.Any(u => (u.EmployeeId == e.Id || u.Email == e.Email) &&
+                                      u.Role != null && EF.Functions.Like(u.Role.Name, like, SearchText.Escape)));
+            }
         }
 
         if (departmentId is { } deptId)
@@ -133,14 +145,16 @@ public sealed class LeaveRequestRepository : Repository<LeaveRequest>, ILeaveReq
 
         if (!string.IsNullOrWhiteSpace(search))
         {
-            var term = search.Trim();
-            query = query.Where(l =>
-                EF.Functions.Like(l.Employee!.FirstName, $"%{term}%") ||
-                EF.Functions.Like(l.Employee!.LastName, $"%{term}%") ||
-                EF.Functions.Like((l.Employee!.FirstName + " " + l.Employee!.LastName), $"%{term}%") ||
-                EF.Functions.Like(l.Employee!.EmployeeCode, $"%{term}%") ||
-                (l.LeaveType != null && EF.Functions.Like(l.LeaveType.Name, $"%{term}%")) ||
-                EF.Functions.Like(l.Reason, $"%{term}%"));
+            foreach (var word in SearchText.Words(search))
+            {
+                var like = SearchText.Contains(word);
+                query = query.Where(l =>
+                    EF.Functions.Like(l.Employee!.FirstName, like, SearchText.Escape) ||
+                    EF.Functions.Like(l.Employee!.LastName, like, SearchText.Escape) ||
+                    EF.Functions.Like(l.Employee!.EmployeeCode, like, SearchText.Escape) ||
+                    (l.LeaveType != null && EF.Functions.Like(l.LeaveType.Name, like, SearchText.Escape)) ||
+                    EF.Functions.Like(l.Reason, like, SearchText.Escape));
+            }
         }
 
         if (status is { } leaveStatus)

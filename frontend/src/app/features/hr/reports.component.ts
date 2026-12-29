@@ -1,7 +1,6 @@
 import { CommonModule } from '@angular/common';
 import { Component, OnInit, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { jsPDF } from 'jspdf';
 import { ApiService } from '../../core/api/api.service';
 import { DailyPunchReportRow, MusterReportRow } from '../../core/api/api.models';
 import { IconDirective } from '../../core/icons/icon.directive';
@@ -831,12 +830,13 @@ export class ReportsComponent implements OnInit {
     URL.revokeObjectURL(url);
   }
 
-  protected exportActivePdf(): void {
+  protected async exportActivePdf(): Promise<void> {
     const ds = this.getActiveExportDataset();
     if (!ds) {
       this.toast.show('No records available to export as PDF for this tab.', 'warning');
       return;
     }
+    const { jsPDF } = await import('jspdf');
     const doc = new jsPDF({ orientation: 'landscape' });
     doc.setFontSize(14);
     doc.text(`HRMS - ${ds.title}`, 14, 16);

@@ -20,6 +20,8 @@ import { SessionService } from '../../core/services/session.service';
 import { TablePaginationComponent, paginateSlice } from '../../shared/table-pagination.component';
 import { NoAutofillDirective } from '../../shared/no-autofill.directive';
 import { SelectComponent, SelectOption } from '../../shared/select.component';
+import { serverSearch } from '../../core/server-search';
+import { map } from 'rxjs';
 
 export interface FlatKeyGroupItem {
   id: string;
@@ -1045,14 +1047,16 @@ export class SettingsComponent implements OnInit {
     return this.flatNavigations().some((n) => n.id.toLowerCase() !== editId?.toLowerCase() && n.code.toUpperCase() === code);
   }
 
-  protected readonly filteredKeyGroups = computed<FlatKeyGroupItem[]>(() => {
-    const list = this.keyGroups();
-    const q = this.keyGroupSearch().trim().toLowerCase();
-    const filtered = q
-      ? list.filter((kg) => kg.name.toLowerCase().includes(q) || kg.code.toLowerCase().includes(q))
-      : list;
+  private readonly foundKeyGroups = serverSearch(this.keyGroupSearch, (search) => this.api.keyGroups(search), this.keyGroups);
+  private readonly foundNavigationIds = serverSearch(
+    this.navSearch,
+    (search) => this.api.searchNavigation(search).pipe(map((items) => items.map((i) => i.id))),
+    this.flatNavigations,
+  );
+  private readonly foundRoles = serverSearch(this.roleSearch, (search) => this.api.roles(search), this.roles);
 
-    return filtered.map((kg, idx) => ({
+  protected readonly filteredKeyGroups = computed<FlatKeyGroupItem[]>(() => {
+    return (this.foundKeyGroups() ?? this.keyGroups()).map((kg, idx) => ({
       id: kg.id,
       srNo: idx + 1,
       name: kg.name,
@@ -1063,9 +1067,8 @@ export class SettingsComponent implements OnInit {
   });
 
   protected readonly filteredNavigations = computed(() => {
-    return this.flatNavigations().filter((nav) =>
-      !this.navSearch() || nav.title.toLowerCase().includes(this.navSearch().toLowerCase()) || nav.code.toLowerCase().includes(this.navSearch().toLowerCase())
-    );
+    const found = this.foundNavigationIds();
+    return this.flatNavigations().filter((nav) => !found || found.includes(nav.id));
   });
 
   protected isSuperOrCompanyAdmin(): boolean {
@@ -1089,17 +1092,13 @@ export class SettingsComponent implements OnInit {
 
   protected readonly filteredRoles = computed(() => {
     const isSuperOrCompany = this.isSuperOrCompanyAdmin();
-    const list = this.roles().filter((r) => {
+    return (this.foundRoles() ?? this.roles()).filter((r) => {
       // If caller is HR Manager or non-super/company admin, hide Company Admin & Super Admin completely
       if (!isSuperOrCompany && this.isRestrictedAdminRole(r)) {
         return false;
       }
       return true;
     });
-
-    return list.filter((r) =>
-      !this.roleSearch() || r.name.toLowerCase().includes(this.roleSearch().toLowerCase()) || r.code.toLowerCase().includes(this.roleSearch().toLowerCase())
-    );
   });
 
   protected readonly keyGroupPage = signal(1);

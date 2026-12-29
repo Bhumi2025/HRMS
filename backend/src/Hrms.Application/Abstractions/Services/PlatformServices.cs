@@ -9,6 +9,8 @@ public interface ICompanyManagementService
 
     Task<CompanyDetailDto> GetAsync(Guid id, CancellationToken ct = default);
 
+    Task<IReadOnlyList<CompanyEmployeeSummaryDto>> SearchEmployeesAsync(Guid id, string? search, CancellationToken ct = default);
+
     Task<CompanyProvisioningResultDto> CreateAsync(CreateCompanyRequest request, CancellationToken ct = default);
 
     Task<CompanyDetailDto> UpdateAsync(Guid id, UpdateCompanyRequest request, CancellationToken ct = default);

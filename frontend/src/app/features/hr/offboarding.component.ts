@@ -11,6 +11,7 @@ import { NotificationStateService } from '../../core/services/notification-state
 import { SelectComponent, SelectOption } from '../../shared/select.component';
 import { TablePaginationComponent, paginateSlice } from '../../shared/table-pagination.component';
 import { NoAutofillDirective } from '../../shared/no-autofill.directive';
+import { serverSearch } from '../../core/server-search';
 
 @Component({
   selector: 'app-offboarding',
@@ -489,21 +490,10 @@ export class OffboardingComponent implements OnInit {
     })),
   );
 
+  private readonly found = serverSearch(this.searchQuery, (search) => this.api.offboardings({ search }), this.records);
   protected readonly filteredRecords = computed(() => {
-    const q = this.searchQuery().toLowerCase().trim();
-    const s = this.statusFilter();
-
-    return this.records().filter((r) => {
-      const matchSearch =
-        !q ||
-        r.employeeName.toLowerCase().includes(q) ||
-        r.employeeCode.toLowerCase().includes(q) ||
-        r.department.toLowerCase().includes(q) ||
-        r.reason.toLowerCase().includes(q);
-
-      const matchStatus = !s || r.status.toLowerCase() === s.toLowerCase();
-      return matchSearch && matchStatus;
-    });
+    const s = this.statusFilter().toLowerCase();
+    return (this.found() ?? this.records()).filter((r) => !s || r.status.toLowerCase() === s);
   });
   protected readonly page = signal(1);
   protected readonly paginatedRecords = computed(() => paginateSlice(this.filteredRecords(), this.page()));

@@ -1,3 +1,4 @@
+using Hrms.Application.Common;
 using Hrms.Application.Abstractions.Persistence;
 using Hrms.Domain.Common;
 using Hrms.Domain.Entities;
@@ -80,10 +81,15 @@ public sealed class CompanyRepository : MasterRepository<Company>, ICompanyRepos
     {
         var query = Set.AsNoTracking();
 
-        if (!string.IsNullOrWhiteSpace(search))
+        foreach (var word in SearchText.Words(search))
         {
-            var term = search.Trim();
-            query = query.Where(c => c.Name.Contains(term) || c.Code.Contains(term) || c.AdminEmail.Contains(term));
+            var like = SearchText.Contains(word);
+            query = query.Where(c =>
+                EF.Functions.Like(c.Name, like, SearchText.Escape) ||
+                EF.Functions.Like(c.Code, like, SearchText.Escape) ||
+                EF.Functions.Like(c.AdminEmail, like, SearchText.Escape) ||
+                EF.Functions.Like(c.AdminFullName, like, SearchText.Escape) ||
+                (c.DatabaseName != null && EF.Functions.Like(c.DatabaseName, like, SearchText.Escape)));
         }
 
         return await query.OrderBy(c => c.Name).ToListAsync(ct);

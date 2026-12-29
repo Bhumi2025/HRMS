@@ -47,11 +47,18 @@ public sealed class TenantConnectionFactory : ITenantConnectionFactory
         _provisioningBase = string.IsNullOrWhiteSpace(options.ProvisioningConnectionBase) ? _tenantBase : options.ProvisioningConnectionBase!;
     }
 
-    public string BuildTenant(string databaseName) => WithCatalog(_tenantBase, databaseName);
+    public string BuildTenant(string databaseName) => Pooled(WithCatalog(_tenantBase, databaseName));
 
     public string BuildProvisioning(string databaseName) => WithCatalog(_provisioningBase, databaseName);
 
-    public string BuildDefault() => WithCatalog(_tenantBase, _defaultCatalog);
+    public string BuildDefault() => Pooled(WithCatalog(_tenantBase, _defaultCatalog));
+
+    /// <summary>
+    /// Requests always reuse connections, even when the configured string says "Pooling=False":
+    /// otherwise every query pays for a new encrypted sign-in to SQL Server.
+    /// </summary>
+    private static string Pooled(string connection) =>
+        new SqlConnectionStringBuilder(connection) { Pooling = true }.ConnectionString;
 
     private static string WithCatalog(string baseConnection, string databaseName)
     {

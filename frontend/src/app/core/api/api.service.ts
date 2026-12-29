@@ -95,6 +95,7 @@ import {
   ActivationInfo,
   SetPasswordInfo,
   CompanyDetail,
+  CompanyEmployeeSummary,
   CompanyListItem,
   CompanyProvisioningResult,
   CreateCompanyRequest,
@@ -182,6 +183,10 @@ export class ApiService {
   // ── Platform: company management (Super Admin only) ──
   tenantCompanies(search?: string): Observable<CompanyListItem[]> {
     return this.http.get<CompanyListItem[]>(this.url('/companies'), { params: toParams({ search }) });
+  }
+
+  tenantCompanyEmployees(id: string, search: string): Observable<CompanyEmployeeSummary[]> {
+    return this.http.get<CompanyEmployeeSummary[]>(this.url(`/companies/${id}/employees`), { params: toParams({ search }) });
   }
 
   tenantCompany(id: string): Observable<CompanyDetail> {
@@ -321,9 +326,9 @@ export class ApiService {
     });
   }
 
-  muster(employeeId: string, year?: number, month?: number): Observable<MonthlyMusterDay[]> {
+  muster(employeeId: string, year?: number, month?: number, search?: string): Observable<MonthlyMusterDay[]> {
     return this.http.get<MonthlyMusterDay[]>(this.url(`/attendance/muster/${employeeId}`), {
-      params: toParams({ year, month }),
+      params: toParams({ year, month, search }),
     });
   }
 
@@ -352,8 +357,8 @@ export class ApiService {
     return this.http.get<PayrollRun[]>(this.url('/payroll/runs'));
   }
 
-  payslipsForRun(runId: string): Observable<Payslip[]> {
-    return this.http.get<Payslip[]>(this.url(`/payroll/runs/${runId}/payslips`));
+  payslipsForRun(runId: string, search?: string): Observable<Payslip[]> {
+    return this.http.get<Payslip[]>(this.url(`/payroll/runs/${runId}/payslips`), { params: toParams({ search }) });
   }
 
   payslipsForEmployee(employeeId: string): Observable<Payslip[]> {
@@ -364,9 +369,9 @@ export class ApiService {
     return this.http.get<Payslip[]>(this.url('/payroll/me/payslips'), { params: toParams({ employeeId }) });
   }
 
-  payrollRunPreview(month: number, year: number, reductionPercent = 0, deductUnrecordedDays = false): Observable<PayrollRunPreview> {
+  payrollRunPreview(month: number, year: number, reductionPercent = 0, deductUnrecordedDays = false, search?: string): Observable<PayrollRunPreview> {
     return this.http.get<PayrollRunPreview>(this.url('/payroll/run-preview'), {
-      params: toParams({ month, year, reductionPercent, deductUnrecordedDays }),
+      params: toParams({ month, year, reductionPercent, deductUnrecordedDays, search }),
     });
   }
 
@@ -512,6 +517,14 @@ export class ApiService {
   }
 
   // ── Organisation ──
+  searchDepartments(search: string): Observable<DepartmentDto[]> {
+    return this.http.get<DepartmentDto[]>(this.url('/organization/departments'), { params: toParams({ search }) });
+  }
+
+  searchDesignations(search: string): Observable<DesignationDto[]> {
+    return this.http.get<DesignationDto[]>(this.url('/organization/designations'), { params: toParams({ search }) });
+  }
+
   departments(): Observable<DepartmentDto[]> {
     if (!this.departmentsCache$) {
       this.departmentsCache$ = this.http
@@ -706,8 +719,8 @@ export class ApiService {
     return this.http.delete<void>(this.url(`/announcements/${id}`));
   }
 
-  notifications(): Observable<NotificationItem[]> {
-    return this.http.get<NotificationItem[]>(this.url('/notifications'));
+  notifications(search?: string): Observable<NotificationItem[]> {
+    return this.http.get<NotificationItem[]>(this.url('/notifications'), { params: toParams({ search }) });
   }
 
   markNotificationRead(id: string): Observable<void> {
@@ -847,7 +860,7 @@ export class ApiService {
   }
 
   // ── Ported modules: Punch, Roster, Navigation, Options, Assets, Support, Dashboard Template ──
-  recordPunch(payload: { punchType: string; note?: string; device?: string; employeeId?: string; punchDate?: string; punchTime?: string }): Observable<EmployeePunch> {
+  recordPunch(payload: { punchType: string; note?: string; device?: string; employeeId?: string; punchDate?: string; punchTime?: string; faceDescriptor?: number[]; latitude?: number; longitude?: number }): Observable<EmployeePunch> {
     return this.http.post<EmployeePunch>(this.url('/attendance/punch'), payload);
   }
 
@@ -879,6 +892,10 @@ export class ApiService {
 
   enrolledFaces(token?: string, companyCode?: string): Observable<EnrolledFace[]> {
     return this.http.get<EnrolledFace[]>(this.url('/attendance/enrolled-faces'), this.withToken(token, companyCode));
+  }
+
+  searchEnrolledFaces(search: string): Observable<EnrolledFace[]> {
+    return this.http.get<EnrolledFace[]>(this.url('/attendance/enrolled-faces'), { params: toParams({ search }) });
   }
 
   facePunch(payload: FacePunchRequest, token?: string, companyCode?: string): Observable<FacePunchResult> {
@@ -933,8 +950,8 @@ export class ApiService {
   }
 
   // ── Roles ──
-  roles(): Observable<RoleItem[]> {
-    return this.http.get<RoleItem[]>(this.url('/roles'));
+  roles(search?: string): Observable<RoleItem[]> {
+    return this.http.get<RoleItem[]>(this.url('/roles'), { params: toParams({ search }) });
   }
 
   role(id: string): Observable<RoleItem> {
@@ -954,6 +971,10 @@ export class ApiService {
   }
 
   // ── Navigation ──
+  searchNavigation(search: string): Observable<NavigationItem[]> {
+    return this.http.get<NavigationItem[]>(this.url('/navigation/search'), { params: toParams({ search }) });
+  }
+
   navigationTree(): Observable<NavigationItem[]> {
     return this.http.get<NavigationItem[]>(this.url('/navigation/tree'));
   }
@@ -994,8 +1015,8 @@ export class ApiService {
     return this.http.post<Record<string, KeyStore[]>>(this.url('/options/multiple'), groupCodes);
   }
 
-  keyGroups(): Observable<KeyGroup[]> {
-    return this.http.get<KeyGroup[]>(this.url('/options/groups'));
+  keyGroups(search?: string): Observable<KeyGroup[]> {
+    return this.http.get<KeyGroup[]>(this.url('/options/groups'), { params: toParams({ search }) });
   }
 
   keyGroup(id: string): Observable<KeyGroup> {

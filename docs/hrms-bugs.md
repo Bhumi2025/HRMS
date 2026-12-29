@@ -114,4 +114,19 @@ Still unclear: B10 (was it the holiday links?) and C10 (which button?).
 | Login | Text typed very early could be cleared | Ready for testing |
 | Notice period | Login was blocked as soon as offboarding started. It now lasts until the final working day, or until HR ticks "System Access Revoked" | Ready for testing |
 | Offboarding | Starting one failed for a Super Admin working inside a company | Ready for testing |
+| Sign in | Every restart of the API switched off logins of people on leave or serving notice | Ready for testing |
+| Punch | Clock In, Break and Clock Out are back on the HR and employee dashboards | Ready for testing |
+| Punch | "Direct Punch" skipped the face check. It is removed, and the server now checks the face, and the location when an office is set | Ready for testing |
+| Kiosk | "Scan Now" punched the first person in the list when no face matched; "Enter Code" needed no face | Ready for testing |
+| Face ID | Employees could replace their registered face. Only HR can now | Ready for testing |
+| Passwords | The eye icon did not change between shown and hidden | Ready for testing |
+| Companies | No way to resend a failed invitation or see why it failed | Ready for testing |
+| Speed | The API opened a new database connection for every query and did not compress replies | Ready for testing |
+| Speed | The first page load downloaded the whole face scanner, and browsers kept nothing between visits | Ready for testing |
+| Security | Editing the saved role in the browser changed the menus and pages. The role now comes only from the signed token | Ready for testing |
+| Search | Search boxes only looked through rows already loaded in the browser. They now search on the server | Ready for testing |
+| Employees and Leave | Lists stopped at 100 rows, so later rows could not be seen or found | Ready for testing |
+| Super Admin | The "Active" button suspended the company. Status is now a label and the button says Suspend or Activate | Ready for testing |
+| Super Admin | Dashboard and Company page showed the database and the action buttons differently | Ready for testing |
+| Super Admin | Delete was in the details popup, the empty message was off centre, and the Administrators card was not needed | Ready for testing |
 | Tasks and Performance | Unfinished employee pages, not in the menu | Open |

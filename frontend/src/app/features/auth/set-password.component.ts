@@ -122,7 +122,7 @@ import { ToastService } from '../../core/services/toast.service';
                 (click)="showNew.set(!showNew())"
                 [title]="showNew() ? 'Hide password' : 'Show password'"
               >
-                <span [appIcon]="showNew() ? 'eye' : 'lock'" style="position: static; transform: none"></span>
+                <span [appIcon]="showNew() ? 'eye' : 'eye_off'" style="position: static; transform: none"></span>
               </button>
             </div>
 
@@ -140,7 +140,7 @@ import { ToastService } from '../../core/services/toast.service';
                 (click)="showConfirm.set(!showConfirm())"
                 [title]="showConfirm() ? 'Hide password' : 'Show password'"
               >
-                <span [appIcon]="showConfirm() ? 'eye' : 'lock'" style="position: static; transform: none"></span>
+                <span [appIcon]="showConfirm() ? 'eye' : 'eye_off'" style="position: static; transform: none"></span>
               </button>
             </div>
 

@@ -1,4 +1,5 @@
 import { Injectable, NgZone, computed, inject, signal } from '@angular/core';
+import { firstValueFrom } from 'rxjs';
 import { ApiService } from '../api/api.service';
 import { EmployeePunch } from '../api/api.models';
 import { ToastService } from './toast.service';
@@ -449,6 +450,8 @@ export class PunchService {
     return isNaN(breakSec) || breakSec < 0 ? 0 : breakSec;
   }
 
+  /** Goes up after each recorded punch, so dashboards can refresh. */
+  readonly punchRecorded = signal(0);
   readonly showFaceModal = signal(false);
   readonly faceAction = signal<'ClockIn' | 'ClockOut' | 'StartBreak' | 'EndBreak'>('ClockIn');
 
@@ -476,87 +479,27 @@ export class PunchService {
     this.showFaceModal.set(false);
   }
 
-  clockIn(): void {
-    this._state.set('active');
-    this._onBreak.set(false);
-    this.render();
-    this.startTimer();
-
-    this.api.recordPunch({ punchType: 'ClockIn', device: 'Web Dashboard' }).subscribe({
-      next: (p) => {
-        this.todayPunches.update((list) => [p, ...list.filter(x => x.id !== p.id)]);
-        this.loadTodayPunches();
-        this.toast.show('Clocked in successfully!', 'success');
-      },
-      error: (err) => {
-        this.loadTodayPunches();
-        this.toast.show(extractApiError(err, 'Could not clock in.'), 'danger');
-      }
-    });
+  /** Records the punch for a scanned face. The server checks the face and location, so nothing changes on screen until it agrees. */
+  async punchWithFace(
+    action: 'ClockIn' | 'ClockOut' | 'StartBreak' | 'EndBreak',
+    faceDescriptor: number[],
+  ): Promise<void> {
+    const punchType = { ClockIn: 'ClockIn', ClockOut: 'ClockOut', StartBreak: 'BreakIn', EndBreak: 'BreakOut' }[action];
+    const location = await this.currentLocation();
+    await firstValueFrom(this.api.recordPunch({ punchType, device: 'Web Dashboard', faceDescriptor, ...location }));
+    this.loadTodayPunches();
+    this.punchRecorded.update((n) => n + 1);
   }
 
-  clockOut(): void {
-    this._state.set('idle');
-    this._onBreak.set(false);
-    this.render();
-    this.stopTimer();
-
-    this.api.recordPunch({ punchType: 'ClockOut', device: 'Web Dashboard' }).subscribe({
-      next: (p) => {
-        this.todayPunches.update((list) => [p, ...list.filter(x => x.id !== p.id)]);
-        this.loadTodayPunches();
-        this.toast.show('Clocked out successfully!', 'success');
-      },
-      error: (err) => {
-        this.loadTodayPunches();
-        this.toast.show(extractApiError(err, 'Could not clock out.'), 'danger');
-      }
+  private currentLocation(): Promise<{ latitude?: number; longitude?: number }> {
+    return new Promise((resolve) => {
+      if (!navigator.geolocation) return resolve({});
+      navigator.geolocation.getCurrentPosition(
+        (p) => resolve({ latitude: p.coords.latitude, longitude: p.coords.longitude }),
+        () => resolve({}),
+        { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 },
+      );
     });
-  }
-
-  startBreak(): void {
-    if (this._state() !== 'active') return;
-    this._onBreak.set(true);
-    this.startTimer();
-    this.render();
-
-    this.api.recordPunch({ punchType: 'BreakIn', device: 'Web Dashboard' }).subscribe({
-      next: (p) => {
-        this.todayPunches.update((list) => [p, ...list.filter(x => x.id !== p.id)]);
-        this.loadTodayPunches();
-      },
-      error: (err) => {
-        this.loadTodayPunches();
-        this.toast.show(extractApiError(err, 'Could not start break.'), 'danger');
-      }
-    });
-  }
-
-  endBreak(): void {
-    if (this._state() !== 'active') return;
-    this._onBreak.set(false);
-    this.startTimer();
-    this.render();
-
-    this.api.recordPunch({ punchType: 'BreakOut', device: 'Web Dashboard' }).subscribe({
-      next: (p) => {
-        this.todayPunches.update((list) => [p, ...list.filter(x => x.id !== p.id)]);
-        this.loadTodayPunches();
-      },
-      error: (err) => {
-        this.loadTodayPunches();
-        this.toast.show(extractApiError(err, 'Could not end break.'), 'danger');
-      }
-    });
-  }
-
-  toggleBreak(): void {
-    if (this._state() !== 'active') return;
-    if (this._onBreak()) {
-      this.endBreak();
-    } else {
-      this.startBreak();
-    }
   }
 
   private tick(): void {

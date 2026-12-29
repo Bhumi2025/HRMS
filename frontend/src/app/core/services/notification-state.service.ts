@@ -53,10 +53,13 @@ export class NotificationStateService {
     this.load();
     if (typeof window !== 'undefined') {
       this.pollInterval = setInterval(() => {
-        if (this.session.isAuthenticated()) {
+        if (this.session.isAuthenticated() && !document.hidden) {
           this.load();
         }
-      }, 10000);
+      }, 30000);
+      document.addEventListener('visibilitychange', () => {
+        if (!document.hidden) this.load();
+      });
     }
   }
 

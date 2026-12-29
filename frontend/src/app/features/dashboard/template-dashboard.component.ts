@@ -1,5 +1,5 @@
 import { CommonModule } from '@angular/common';
-import { Component, HostListener, OnDestroy, OnInit, NgZone, computed, inject, signal } from '@angular/core';
+import { Component, HostListener, OnDestroy, OnInit, NgZone, computed, inject, signal, effect, untracked } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { ApiService } from '../../core/api/api.service';
 import { PermissionService } from '../../core/services/permission.service';
@@ -386,6 +386,11 @@ export class TemplateDashboardComponent implements OnInit, OnDestroy {
     return this.pendingApprovals().length + pendingTasks;
   });
 
+  /** Shows a new punch in the cards and charts straight away. */
+  private readonly afterPunch = effect(() => {
+    if (this.punchService.punchRecorded() > 0) untracked(() => this.loadData());
+  });
+
   ngOnInit(): void {
     this.zone.runOutsideAngular(() => {
       this.clockInterval = setInterval(() => {
@@ -393,8 +398,8 @@ export class TemplateDashboardComponent implements OnInit, OnDestroy {
       }, 1000);
 
       this.refreshInterval = setInterval(() => {
-        this.zone.run(() => this.refresh());
-      }, 15000);
+        if (!document.hidden) this.zone.run(() => this.refresh());
+      }, 30000);
     });
 
     this.refresh();
@@ -472,45 +477,6 @@ export class TemplateDashboardComponent implements OnInit, OnDestroy {
     const total = this.notices().length;
     if (total > 0) {
       this.currentNoticeIndex.update((i) => (i - 1 + total) % total);
-    }
-  }
-
-  clockIn(): void {
-    this.punchService.clockIn();
-    setTimeout(() => {
-      this.loadData();
-      this.notifState.refresh();
-      this.punchService.loadTodayPunches();
-    }, 800);
-  }
-
-  clockOut(): void {
-    this.punchService.clockOut();
-    setTimeout(() => {
-      this.loadData();
-      this.notifState.refresh();
-      this.punchService.loadTodayPunches();
-    }, 800);
-  }
-
-  toggleBreak(): void {
-    this.punchService.toggleBreak();
-    setTimeout(() => {
-      this.loadData();
-      this.notifState.refresh();
-      this.punchService.loadTodayPunches();
-    }, 800);
-  }
-
-  facePunchIn(): void {
-    this.punchService.requestClockIn();
-  }
-
-  facePunchActive(): void {
-    if (this.punchService.onBreak()) {
-      this.punchService.requestEndBreak();
-    } else {
-      this.punchService.requestClockOut();
     }
   }
 

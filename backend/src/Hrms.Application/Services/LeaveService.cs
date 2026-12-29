@@ -101,7 +101,8 @@ public sealed class LeaveService : ILeaveService
             var own = (await _uow.LeaveRequests.ListForEmployeeAsync(ownId, ct))
                 .Where(r => status is null || r.Status == status)
                 .Select(ToRequestDto)
-                .ToList();
+                .ToList()
+                .Matching(search, r => r.LeaveType, r => r.Reason);
             return new PagedResult<LeaveRequestDto>(
                 own.Skip((safePage - 1) * safeSize).Take(safeSize).ToList(), own.Count, safePage, safeSize);
         }

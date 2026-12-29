@@ -1183,6 +1183,19 @@ public sealed class AttendanceService : IAttendanceService
             throw new ForbiddenException("Mobile punch is not enabled for your account. Please request approval from HR.");
         }
 
+        double? punchDistance = null;
+        string? punchVerification = null;
+        if (_faceOptions.EnforceOnPunch && (!isHrConsole || request.FaceDescriptor is { Length: > 0 }))
+        {
+            EnsureFaceMatches(employee, request.FaceDescriptor);
+            // Reaching here on a phone means HR approved mobile punch, which is meant for work away from the office.
+            var isApprovedMobile = IsMobileClient(request.Device, _currentUser.ClientUserAgent);
+            punchDistance = await EnsureInsideOfficeAsync(request.Latitude, request.Longitude, 100, isApprovedMobile, ct);
+            punchVerification = isApprovedMobile ? "Face Verified (approved mobile punch)"
+                : punchDistance.HasValue ? "Face & Location Verified"
+                : "Face Verified (office location not set)";
+        }
+
         if (!isHrConsole)
         {
             if (lastPunch == null || lastPunch.PunchType == PunchType.ClockOut)
@@ -1240,6 +1253,10 @@ public sealed class AttendanceService : IAttendanceService
             PunchType = punchType,
             Note = request.Note,
             Device = request.Device ?? (isHrOrAdmin ? "HR Console" : "Web Browser"),
+            Latitude = request.Latitude,
+            Longitude = request.Longitude,
+            DistanceMeters = punchDistance,
+            VerificationStatus = punchVerification,
             IsOpen = (!isHistoricalDate && punchType != PunchType.ClockOut)
         };
 
@@ -1913,29 +1930,10 @@ public sealed class AttendanceService : IAttendanceService
         var totalOnLeaveCount = onLeaveList.Count;
         var totalLateCount = lateList.Count;
 
-        if (!string.IsNullOrWhiteSpace(search))
-        {
-            var q = search.Trim();
-            presentList = presentList.Where(p =>
-                (p.EmployeeName != null && p.EmployeeName.Contains(q, StringComparison.OrdinalIgnoreCase)) ||
-                (p.EmployeeCode != null && p.EmployeeCode.Contains(q, StringComparison.OrdinalIgnoreCase)) ||
-                (p.Department != null && p.Department.Contains(q, StringComparison.OrdinalIgnoreCase))).ToList();
-
-            absentList = absentList.Where(p =>
-                (p.EmployeeName != null && p.EmployeeName.Contains(q, StringComparison.OrdinalIgnoreCase)) ||
-                (p.EmployeeCode != null && p.EmployeeCode.Contains(q, StringComparison.OrdinalIgnoreCase)) ||
-                (p.Department != null && p.Department.Contains(q, StringComparison.OrdinalIgnoreCase))).ToList();
-
-            onLeaveList = onLeaveList.Where(p =>
-                (p.EmployeeName != null && p.EmployeeName.Contains(q, StringComparison.OrdinalIgnoreCase)) ||
-                (p.EmployeeCode != null && p.EmployeeCode.Contains(q, StringComparison.OrdinalIgnoreCase)) ||
-                (p.Department != null && p.Department.Contains(q, StringComparison.OrdinalIgnoreCase))).ToList();
-
-            lateList = lateList.Where(p =>
-                (p.EmployeeName != null && p.EmployeeName.Contains(q, StringComparison.OrdinalIgnoreCase)) ||
-                (p.EmployeeCode != null && p.EmployeeCode.Contains(q, StringComparison.OrdinalIgnoreCase)) ||
-                (p.Department != null && p.Department.Contains(q, StringComparison.OrdinalIgnoreCase))).ToList();
-        }
+        // The counts above stay for the whole company; only the lists follow the search.
+        IReadOnlyList<AttendancePersonDto> Found(IReadOnlyList<AttendancePersonDto> people) =>
+            people.Matching(search, p => p.EmployeeName, p => p.EmployeeCode, p => p.Department,
+                p => p.Status == "OnLeave" ? "On Leave" : p.Status);
 
         return new TodayAttendanceOverviewDto(
             totalActiveTracked,
@@ -1943,10 +1941,10 @@ public sealed class AttendanceService : IAttendanceService
             totalAbsentCount,
             totalOnLeaveCount,
             totalLateCount,
-            presentList,
-            absentList,
-            onLeaveList,
-            lateList);
+            Found(presentList),
+            Found(absentList),
+            Found(onLeaveList),
+            Found(lateList));
     }
 
     /// <summary>Today's records, or the most recent day that has any records.</summary>
@@ -2320,6 +2318,8 @@ public sealed class AttendanceService : IAttendanceService
         var employee = await _uow.Employees.GetByIdAsync(employeeId, ct)
             ?? throw NotFoundException.For("Employee", employeeId);
 
+        EnsureCanReplaceFace(employee);
+
         if (await EmployeeAccess.IsBlockedAsync(_uow, employee, ct))
         {
             throw new ForbiddenException("Cannot enroll face biometric for an inactive or offboarded employee.");
@@ -2377,6 +2377,7 @@ public sealed class AttendanceService : IAttendanceService
         var employee = await _uow.Employees.GetByIdAsync(employeeId, ct)
             ?? throw NotFoundException.For("Employee", employeeId);
 
+        EnsureCanReplaceFace(employee);
         employee.FaceDescriptor = null;
         employee.FaceEnrolledAtUtc = null;
 
@@ -2410,6 +2411,16 @@ public sealed class AttendanceService : IAttendanceService
                 Status: "Unmatched",
                 Message: "Face recognized but employee record not found in system."
             );
+        }
+
+        if (_faceOptions.EnforceOnPunch)
+        {
+            if (await EmployeeAccess.IsBlockedAsync(_uow, employee, ct) ||
+                employee.Status is EmploymentStatus.Left or EmploymentStatus.Inactive)
+            {
+                throw new ForbiddenException($"{employee.FullName} is no longer active and cannot punch.");
+            }
+            EnsureFaceMatches(employee, request.FaceDescriptor);
         }
 
         var office = await GetOfficeLocationAsync(100, ct);
@@ -2824,6 +2835,13 @@ public sealed class AttendanceService : IAttendanceService
             throw new ValidationException($"Employee {employee.FullName} has not registered face biometrics. Please enroll employee face first.");
         }
 
+        if (_faceOptions.EnforceOnPunch)
+        {
+            EnsureFaceMatches(employee, request.FaceDescriptor);
+            double? lat = request.Latitude == 0 && request.Longitude == 0 ? null : request.Latitude;
+            await EnsureInsideOfficeAsync(lat, request.Longitude, 500, false, ct);
+        }
+
         double matchScore = request.MatchScore ?? 0.0;
         bool faceVerified = false;
 
@@ -3136,6 +3154,60 @@ public sealed class AttendanceService : IAttendanceService
             FaceVerified: true,
             Status: punchType == PunchType.ClockIn ? "ClockedIn" : "ClockedOut"
         );
+    }
+
+    /// <summary>The server's own comparison; whatever score the browser claims is ignored.</summary>
+    private void EnsureFaceMatches(Employee employee, float[]? liveDescriptor)
+    {
+        var stored = FaceBiometricMatcher.TryParseDescriptor(employee.FaceDescriptor);
+        if (stored is null || FaceBiometricMatcher.IsPlaceholderDescriptor(stored, employee.FacePhotoUrl, _faceOptions.ExpectedDescriptorLength))
+        {
+            throw new ValidationException($"No Face ID is registered for {employee.FullName}. Please register it first.");
+        }
+
+        if (liveDescriptor is null || liveDescriptor.Length == 0)
+        {
+            throw new ValidationException("A face scan is required to record attendance.");
+        }
+
+        var live = FaceBiometricMatcher.ResolveAndValidateDescriptor(liveDescriptor, null, _faceOptions.ExpectedDescriptorLength);
+        if (FaceBiometricMatcher.CompareUnitDescriptors(stored, live).UnitDistance > _faceOptions.PunchMaxUnitDistance)
+        {
+            throw new ValidationException($"Face did not match {employee.FullName}. Look straight at the camera in good light and try again.");
+        }
+    }
+
+    /// <summary>Returns the distance from the office, or null when no office location is set.</summary>
+    private async Task<double?> EnsureInsideOfficeAsync(
+        double? latitude, double? longitude, int defaultRadiusMeters, bool allowAnywhere, CancellationToken ct)
+    {
+        var office = await GetOfficeLocationAsync(defaultRadiusMeters, ct);
+        if (office is null) return null;
+
+        if (latitude is null || longitude is null)
+        {
+            if (allowAnywhere) return null;
+            throw new ValidationException("Location access is required to punch. Please allow location in your browser and try again.");
+        }
+
+        var distance = CalculateHaversineDistance(latitude.Value, longitude.Value, office.Value.Latitude, office.Value.Longitude);
+        if (!allowAnywhere && distance > office.Value.RadiusMeters)
+        {
+            throw new ValidationException($"You are {distance:F0}m from the office. Please move within {office.Value.RadiusMeters:F0}m to punch.");
+        }
+
+        return Math.Round(distance, 1);
+    }
+
+    /// <summary>People register their own face once; replacing it needs HR, or a colleague's face could be swapped in.</summary>
+    private void EnsureCanReplaceFace(Employee employee)
+    {
+        if (!_faceOptions.EnforceOnPunch || IsHrOrAdminCaller()) return;
+        var stored = FaceBiometricMatcher.TryParseDescriptor(employee.FaceDescriptor);
+        if (!FaceBiometricMatcher.IsPlaceholderDescriptor(stored, employee.FacePhotoUrl, _faceOptions.ExpectedDescriptorLength))
+        {
+            throw new ForbiddenException("Your Face ID is already registered. Please ask HR to change it.");
+        }
     }
 
     private async Task<(double Latitude, double Longitude, double RadiusMeters)?> GetOfficeLocationAsync(

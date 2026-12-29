@@ -2,8 +2,12 @@ import { Injectable, computed, signal } from '@angular/core';
 import { ApiUser } from '../api/api.models';
 import { ROLE_LANDING } from '../data/nav-config';
 import { Role, SessionUser } from '../models';
+import { environment } from '../../../environments/environment';
 
-const ROLE_KEY = 'hrRole';
+/** Old copy of the role. No longer read: anyone could edit it in the browser. */
+const LEGACY_ROLE_KEY = 'hrRole';
+/** Role of the offline demo sign-in, which has no token. Only used where that sign-in is allowed. */
+const DEMO_ROLE_KEY = 'hrms.demoRole';
 const TOKEN_KEY = 'hrms.token';
 const USER_KEY = 'hrms.user';
 
@@ -14,17 +18,51 @@ const USER_MAP: Record<Role, SessionUser> = {
   Employee: { role: 'Employee', name: 'Employee', initials: 'EM' },
 };
 
+const ROLE_CLAIM = 'http://schemas.microsoft.com/ws/2008/06/identity/claims/role';
+
+interface TokenClaims {
+  role?: string;
+  userId?: string;
+  employeeId?: string;
+  companyId?: string;
+  companyCode?: string;
+}
+
+/** Reads what the server wrote into the token. The server checks the signature on every request. */
+function readClaims(token: string | null): TokenClaims {
+  try {
+    const part = (token ?? '').split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
+    const bytes = Uint8Array.from(atob(part), (c) => c.charCodeAt(0));
+    const claims = JSON.parse(new TextDecoder().decode(bytes));
+    return {
+      role: claims[ROLE_CLAIM] ?? claims.role,
+      userId: claims.sub,
+      employeeId: claims.employeeId,
+      companyId: claims.companyId,
+      companyCode: claims.companyCode,
+    };
+  } catch {
+    return {};
+  }
+}
+
+function toRole(value: string | null | undefined): Role | null {
+  const role = value === 'Manager' ? 'Company Admin' : value;
+  return role && role in USER_MAP ? (role as Role) : null;
+}
+
 /**
  * Holds the signed-in user, role and JWT. Persists to sessionStorage so a
- * refresh keeps the session (until the tab closes).
+ * refresh keeps the session (until the tab closes). The role is always read from
+ * the token, which only the server can sign, never from an editable copy.
  *
  * `setSession` is used for real API logins; `login(role)` remains as the
  * offline/demo fallback when the API is unreachable.
  */
 @Injectable({ providedIn: 'root' })
 export class SessionService {
-  private readonly _role = signal<Role | null>(this.readStoredRole());
   private readonly _token = signal<string | null>(this.readStoredToken());
+  private readonly _role = signal<Role | null>(this.readStoredRole());
   private readonly _user = signal<SessionUser | null>(this.readStoredUser());
 
   readonly role = this._role.asReadonly();
@@ -40,8 +78,7 @@ export class SessionService {
 
   /** Stores the JWT + profile returned by `POST /api/auth/login`. */
   setSession(accessToken: string, apiUser: ApiUser): string {
-    const rawRole = apiUser.role;
-    const role: Role = rawRole === 'Manager' ? 'Company Admin' : (rawRole as Role);
+    const role = toRole(readClaims(accessToken).role ?? apiUser.role) ?? 'Employee';
     const isSuperAdmin = role === 'Super Admin';
     if (isSuperAdmin && typeof sessionStorage !== 'undefined') {
       sessionStorage.removeItem('current_tenant');
@@ -60,7 +97,7 @@ export class SessionService {
       companyLogoUrl: apiUser.companyLogoUrl ?? undefined,
     };
 
-    sessionStorage.setItem(ROLE_KEY, role);
+    sessionStorage.removeItem(DEMO_ROLE_KEY);
     sessionStorage.setItem(TOKEN_KEY, accessToken);
     sessionStorage.setItem(USER_KEY, JSON.stringify(user));
 
@@ -89,7 +126,7 @@ export class SessionService {
 
   /** Offline/demo login (no API token). */
   login(role: Role): string {
-    sessionStorage.setItem(ROLE_KEY, role);
+    sessionStorage.setItem(DEMO_ROLE_KEY, role);
     sessionStorage.removeItem(TOKEN_KEY);
     sessionStorage.removeItem(USER_KEY);
 
@@ -100,13 +137,8 @@ export class SessionService {
     return ROLE_LANDING[role];
   }
 
-  setRole(role: Role): void {
-    this._role.set(role);
-    sessionStorage.setItem(ROLE_KEY, role);
-  }
-
   logout(): void {
-    sessionStorage.removeItem(ROLE_KEY);
+    sessionStorage.removeItem(DEMO_ROLE_KEY);
     sessionStorage.removeItem(TOKEN_KEY);
     sessionStorage.removeItem(USER_KEY);
 
@@ -121,9 +153,10 @@ export class SessionService {
 
   private readStoredRole(): Role | null {
     if (typeof sessionStorage === 'undefined') return null;
-    const stored = sessionStorage.getItem(ROLE_KEY);
-    if (!stored) return null;
-    return stored === 'Manager' ? 'Company Admin' : (stored as Role);
+    sessionStorage.removeItem(LEGACY_ROLE_KEY);
+    const token = this._token();
+    if (token) return toRole(readClaims(token).role);
+    return environment.allowOfflineFallback ? toRole(sessionStorage.getItem(DEMO_ROLE_KEY)) : null;
   }
 
   private readStoredToken(): string | null {
@@ -138,7 +171,17 @@ export class SessionService {
 
     try {
       const u = JSON.parse(stored) as SessionUser;
-      if (u && u.role === 'Super Admin') {
+      const role = this._role();
+      if (!u || !role) return null;
+      u.role = role;
+      if (role !== 'Super Admin') {
+        // Same rule as the role: which company and employee this is comes from the token.
+        const claims = readClaims(this._token());
+        u.id = claims.userId ?? u.id;
+        u.employeeId = claims.employeeId;
+        u.companyId = claims.companyId ?? u.companyId;
+        u.companyCode = claims.companyCode ?? u.companyCode;
+      } else {
         const ct = sessionStorage.getItem('current_tenant');
         if (!ct || ct.includes('"id":"all"')) {
           u.companyCode = undefined;

@@ -100,6 +100,16 @@ public sealed class CompanyManagementService : ICompanyManagementService
         return ToDetail(company, invitation, logs, employees);
     }
 
+    public async Task<IReadOnlyList<CompanyEmployeeSummaryDto>> SearchEmployeesAsync(Guid id, string? search, CancellationToken ct = default)
+    {
+        var company = await _master.Companies.GetByIdAsync(id, ct)
+                      ?? throw NotFoundException.For("Company", id);
+        if (string.IsNullOrWhiteSpace(company.DatabaseName)) return Array.Empty<CompanyEmployeeSummaryDto>();
+
+        var employees = await _tenantDb.GetEmployeesAsync(company.DatabaseName, ct);
+        return employees.Matching(search, e => e.FullName, e => e.EmployeeCode, e => e.Email, e => e.Department, e => e.Designation);
+    }
+
     public async Task<CompanyProvisioningResultDto> CreateAsync(CreateCompanyRequest request, CancellationToken ct = default)
     {
         var name = request.Name.Trim();
@@ -224,10 +234,6 @@ public sealed class CompanyManagementService : ICompanyManagementService
                 var (invitation, token) = await CreateInvitationAsync(company, isResend: true, ct);
                 activationUrl = BuildActivationUrl(token, company.Code);
                 await DeliverInvitationAsync(company, invitation, activationUrl, ct, isPasswordReset: true);
-                if (invitation.Status == InvitationStatus.Failed)
-                {
-                    activationUrl = null;
-                }
             }
             else
             {
@@ -323,7 +329,8 @@ public sealed class CompanyManagementService : ICompanyManagementService
 
         return new ResendInvitationResponse(
             invitation.Status.ToString(),
-            invitation.Status == InvitationStatus.Failed ? null : activationUrl,
+            // Also given when the email failed: the earlier link has just been cancelled, so this is the only one that works.
+            activationUrl,
             invitation.LastError);
     }
 

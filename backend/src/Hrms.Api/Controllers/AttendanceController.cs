@@ -1,3 +1,5 @@
+using System.Globalization;
+using Hrms.Application.Common;
 using Hrms.Application.Abstractions.Services;
 using Hrms.Application.DTOs;
 using Microsoft.AspNetCore.Authorization;
@@ -47,10 +49,15 @@ public sealed class AttendanceController : ControllerBase
         Guid employeeId,
         [FromQuery] int? year,
         [FromQuery] int? month,
-        CancellationToken ct)
+        CancellationToken ct,
+        [FromQuery] string? search = null)
     {
         var now = DateTime.UtcNow;
-        return Ok(await _attendance.GetMusterAsync(employeeId, year ?? now.Year, month ?? now.Month, ct));
+        var days = await _attendance.GetMusterAsync(employeeId, year ?? now.Year, month ?? now.Month, ct);
+        return Ok(days.Matching(search,
+            d => d.Date.ToString("dddd dd MMMM yyyy", CultureInfo.InvariantCulture),
+            d => d.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+            d => d.Status));
     }
 
     [HttpGet("regularizations")]
@@ -134,8 +141,8 @@ public sealed class AttendanceController : ControllerBase
     /// <summary>Lists enrolled employee face descriptors for real-time Kiosk matching.</summary>
     [HttpGet("enrolled-faces")]
     [ProducesResponseType(typeof(IReadOnlyList<EnrolledFaceDto>), StatusCodes.Status200OK)]
-    public async Task<ActionResult<IReadOnlyList<EnrolledFaceDto>>> GetEnrolledFaces(CancellationToken ct) =>
-        Ok(await _attendance.GetEnrolledFacesAsync(ct));
+    public async Task<ActionResult<IReadOnlyList<EnrolledFaceDto>>> GetEnrolledFaces(CancellationToken ct, [FromQuery] string? search = null) =>
+        Ok((await _attendance.GetEnrolledFacesAsync(ct)).Matching(search, f => f.FullName, f => f.EmployeeCode, f => f.Department));
 
     /// <summary>Submits a face recognition punch from an HR-unlocked kiosk or QR terminal.</summary>
     [HttpPost("face-punch")]

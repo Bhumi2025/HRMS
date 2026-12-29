@@ -3,7 +3,6 @@ import { AfterViewInit, Component, ElementRef, OnInit, ViewChild, computed, inje
 import { formatDisplayDate } from '../../core/utils/date.util';
 import { FormsModule } from '@angular/forms';
 import { Router } from '@angular/router';
-import jsPDF from 'jspdf';
 import { ApiService } from '../../core/api/api.service';
 import { CompanySettings, EmployeeListItem, PayrollGroup, PayrollRun, PayrollRunPreview, PayrollRunPreviewRow, Payslip, SavePayrollGroupRequest } from '../../core/api/api.models';
 import { NotificationStateService } from '../../core/services/notification-state.service';
@@ -18,6 +17,8 @@ import { extractApiError } from '../../core/utils/validation.util';
 import { TablePaginationComponent, paginateSlice } from '../../shared/table-pagination.component';
 import { NoAutofillDirective } from '../../shared/no-autofill.directive';
 import { SelectComponent, SelectOption } from '../../shared/select.component';
+import { serverSearch } from '../../core/server-search';
+import { Observable, map } from 'rxjs';
 
 export interface ComprehensivePayrollRow {
   empId: string;
@@ -1057,14 +1058,11 @@ export class PayrollComponent implements OnInit, AfterViewInit {
   protected readonly groupEmployees = signal<EmployeeListItem[]>([]);
   protected readonly groupSelectedEmpIds = signal<string[]>([]);
   protected readonly groupEmpSearch = signal('');
-  protected readonly filteredGroupEmployees = computed(() => {
-    const q = this.groupEmpSearch().trim().toLowerCase();
-    const list = this.groupEmployees();
-    if (!q) return list;
-    return list.filter((e) =>
-      `${e.fullName} ${e.employeeCode} ${e.jobTitle}`.toLowerCase().includes(q)
-    );
-  });
+  private readonly foundGroupEmployees = serverSearch(
+    this.groupEmpSearch,
+    (search) => this.api.employees({ search, pageSize: 500 }).pipe(map((res) => res.items.filter((e) => this.canJoinGroup(e)))),
+  );
+  protected readonly filteredGroupEmployees = computed(() => this.foundGroupEmployees() ?? this.groupEmployees());
   protected groupForm: SavePayrollGroupRequest = {
     name: '',
     code: '',
@@ -1181,19 +1179,10 @@ export class PayrollComponent implements OnInit, AfterViewInit {
     return remaining;
   });
 
+  private readonly found = serverSearch(this.searchKeyword, (search) => this.searchRegister(search), this.rows);
   protected readonly filteredRows = computed(() => {
-    const q = this.searchKeyword().toLowerCase().trim();
     const d = this.selectedDept();
-    return this.rows().filter((r) => {
-      const matchQ =
-        !q ||
-        r.name.toLowerCase().includes(q) ||
-        r.empId.toLowerCase().includes(q) ||
-        r.department.toLowerCase().includes(q) ||
-        r.designation.toLowerCase().includes(q);
-      const matchD = !d || r.department === d;
-      return matchQ && matchD;
-    });
+    return (this.found() ?? this.rows()).filter((r) => !d || r.department === d);
   });
 
   protected readonly historyYears = computed<string[]>(() => {
@@ -1396,6 +1385,15 @@ export class PayrollComponent implements OnInit, AfterViewInit {
     });
   }
 
+  /** Same source as the register: the finished run, or what the server would pay today. */
+  private searchRegister(search: string): Observable<ComprehensivePayrollRow[]> {
+    const [year, month] = this.selectedMonth().split('-').map(Number);
+    const run = this.payrollRuns().find((r) => r.year === year && r.month === month && r.status !== 'Draft');
+    return run
+      ? this.api.payslipsForRun(run.id, search).pipe(map((slips) => slips.map((p) => this.toRow(p))))
+      : this.api.payrollRunPreview(month, year, 0, false, search).pipe(map((res) => res.rows.map((r) => this.previewToRow(r))));
+  }
+
   private toRow(p: Payslip): ComprehensivePayrollRow {
     return {
       empId: p.employeeCode || '—',
@@ -1457,10 +1455,14 @@ export class PayrollComponent implements OnInit, AfterViewInit {
     this.api.employees({ pageSize: 500 }).subscribe({
       next: (res) =>
         this.groupEmployees.set(
-          (res?.items || []).filter((e) => e.status !== 'Terminated' && e.status !== 'Resigned')
+          (res?.items || []).filter((e) => this.canJoinGroup(e))
         ),
       error: () => { },
     });
+  }
+
+  private canJoinGroup(e: EmployeeListItem): boolean {
+    return e.status !== 'Terminated' && e.status !== 'Resigned';
   }
 
   protected openPayrollGroupModal(): void {
@@ -1758,10 +1760,11 @@ export class PayrollComponent implements OnInit, AfterViewInit {
     this.router.navigate(['/payslips'], { queryParams: { employeeId: targetId } });
   }
 
-  protected downloadModalPayslip(): void {
+  protected async downloadModalPayslip(): Promise<void> {
     const r = this.selectedRow();
     if (!r) return;
 
+    const { jsPDF } = await import('jspdf');
     const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
 
     // Header Background Bar (Navy / Dark Slate)

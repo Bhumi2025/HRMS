@@ -35,30 +35,14 @@ public sealed class OffboardingService : IOffboardingService
             query = query.Where(o => o.Status == parsedStatus);
         }
 
-        if (!string.IsNullOrWhiteSpace(search))
-        {
-            var s = search.Trim().ToLowerInvariant();
-            query = query.Where(o =>
-            {
-                var emp = empMap.TryGetValue(o.EmployeeId, out var e) ? e : null;
-                return (emp != null && (
-                    emp.FirstName.ToLowerInvariant().Contains(s) ||
-                    emp.LastName.ToLowerInvariant().Contains(s) ||
-                    emp.EmployeeCode.ToLowerInvariant().Contains(s) ||
-                    emp.JobTitle.ToLowerInvariant().Contains(s)
-                )) ||
-                o.Reason.ToLowerInvariant().Contains(s) ||
-                (o.Remarks != null && o.Remarks.ToLowerInvariant().Contains(s));
-            });
-        }
-
         return query.OrderByDescending(o => o.CreatedAtUtc)
             .Select(o =>
             {
                 var emp = empMap.TryGetValue(o.EmployeeId, out var e) ? e : null;
                 var desig = emp?.DesignationId.HasValue == true && desigMap.TryGetValue(emp.DesignationId.Value, out var d) ? d.Name : emp?.JobTitle ?? "—";
                 return ToDto(o, emp, desig);
-            }).ToList();
+            }).ToList()
+            .Matching(search, o => o.EmployeeName, o => o.EmployeeCode, o => o.Department, o => o.Designation, o => o.Reason, o => o.Remarks);
     }
 
     public async Task<OffboardingSummaryDto> GetSummaryAsync(CancellationToken ct = default)

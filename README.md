@@ -60,6 +60,7 @@ Company Admins can change what each role sees under role permissions.
 - **Attendance:** employees punch in and out. The shift decides late marks and week-offs. Missed punches are fixed with a correction request that HR approves, or a manual entry by HR.
 - **Leave:** an employee's request waits for approval. Leave that HR enters for someone is approved straight away.
 - **Leaving:** people serving notice keep their login until the end of their final working day, then it stops by itself. HR can end it sooner by ticking "System Access Revoked".
+- **Punching:** needs a live face scan, checked by the server, and being inside the office radius when an office location is set. HR can record punches by hand. `FaceRecognition:EnforceOnPunch` in `appsettings.json` turns this on or off.
 - **Payroll:** can be run once the month is over. Unpaid leave and absences lower the pay. Bank details are free text, so any country works.
 
 ## Demo company
