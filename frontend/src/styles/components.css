@@ -308,6 +308,26 @@ a:focus-visible {
   border-color: var(--p);
   box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.1);
 }
+/* Empty required fields after a failed save (see required-fields.util.ts) */
+input.required-empty,
+select.required-empty,
+textarea.required-empty,
+.required-empty .csel-btn {
+  border-color: var(--danger) !important;
+  box-shadow: 0 0 0 3px var(--danger-soft) !important;
+}
+.required-msg {
+  color: var(--danger);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+  margin-top: 5px;
+  text-align: left;
+}
+.auth-forgot .required-msg {
+  margin: -14px 0 14px;
+}
+
 .form-control::placeholder {
   color: var(--light);
 }

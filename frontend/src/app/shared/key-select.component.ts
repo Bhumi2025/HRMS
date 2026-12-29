@@ -41,6 +41,7 @@ export interface KeyOptionItem {
   imports: [CommonModule, IconDirective],
   host: {
     '[class.csel-host-open]': 'open()',
+    '[class.csel-empty]': '!innerValue()',
   },
   providers: [
     {

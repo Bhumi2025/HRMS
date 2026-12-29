@@ -5,6 +5,7 @@ import { BulkAttendanceChange, BulkAttendanceHistory, BulkAttendanceResult, Empl
 import { IconDirective } from '../../core/icons/icon.directive';
 import { ToastService } from '../../core/services/toast.service';
 import { formatDisplayDate, localIsoDate } from '../../core/utils/date.util';
+import { markAfterFailedCheck } from '../../core/utils/required-fields.util';
 import { extractApiError } from '../../core/utils/validation.util';
 import { SelectComponent, SelectOption } from '../../shared/select.component';
 
@@ -302,7 +303,10 @@ export class BulkAttendanceComponent implements OnInit {
       : this.reason().trim().length < 3 ? 'Write a reason.'
       : '';
     this.error.set(missing);
-    if (missing) return;
+    if (missing) {
+      markAfterFailedCheck();
+      return;
+    }
 
     this.busy.set(true);
     this.api

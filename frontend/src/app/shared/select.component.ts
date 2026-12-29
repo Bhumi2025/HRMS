@@ -41,6 +41,7 @@ export interface SelectOption {
   imports: [CommonModule, IconDirective],
   host: {
     '[class.csel-host-open]': 'open()',
+    '[class.csel-empty]': "currentValue() === '' || currentValue() === null",
   },
   providers: [
     {

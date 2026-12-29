@@ -29,6 +29,7 @@
             <input
               type="email"
               name="email"
+              required
               placeholder="you@company.com"
               [(ngModel)]="email"
               autocomplete="off"
@@ -59,6 +60,7 @@
               [type]="showPassword() ? 'text' : 'password'"
               name="password"
               id="pw"
+              required
               placeholder="Enter password"
               [(ngModel)]="password"
               autocomplete="new-password"

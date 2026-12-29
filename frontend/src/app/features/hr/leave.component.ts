@@ -46,7 +46,6 @@ interface LeaveType {
   carryOn: boolean;
   /** Most days that move to the next year; null means all unused days. */
   carry: number | null;
-  max: number | null;
 }
 
 /** The API keeps a number of days, and a year has no more than this, so it stands for "all unused days". */
@@ -470,27 +469,23 @@ const CARRY_ALL = 365;
                 <label class="form-label">Leave Type Name <span style="color: var(--danger)">*</span></label>
                 <input class="form-control" placeholder="e.g. Casual Leave" [value]="typeForm().name" (input)="patchType('name', $any($event.target).value)" />
               </div>
-              <div class="form-group">
-                <label class="form-label">Max Days / Year @if (typeForm().paid) { <span style="color: var(--danger)">*</span> }</label>
-                @if (typeForm().paid) {
-                  <input class="form-control" type="number" min="1" placeholder="e.g. 15" [value]="typeForm().days" (input)="patchTypeDays($any($event.target).value)" />
-                } @else {
-                  <input class="form-control" type="text" value="Unlimited (No limit)" readonly style="background: var(--success-soft); color: var(--success-text); font-weight: 600;" />
-                }
+              <div class="form-group" style="overflow: visible">
+                <label class="form-label">Credit</label>
+                <app-select [options]="creditOptions" [value]="typeForm().credit" [disabled]="!typeForm().paid" (valueChange)="patchTypeCredit($event)" width="100%" />
               </div>
               <div class="form-group" style="overflow: visible">
                 <label class="form-label">Paid Leave</label>
                 <app-select [options]="paidOptions" [value]="typeForm().paid ? 'yes' : 'no'" (valueChange)="patchTypePaid($event)" width="100%" />
               </div>
+              <div class="form-group" style="grid-column: 1/-1">
+                <label class="form-label">Days @if (typeForm().paid) { <span style="color: var(--danger)">*</span> }</label>
+                @if (typeForm().paid) {
+                  <input class="form-control" type="number" min="0" [step]="typeForm().credit === 'Monthly' ? 0.25 : 1" [placeholder]="typeForm().credit === 'Monthly' ? 'Days each month, e.g. 1' : 'Days each year, e.g. 12'" [value]="typeDays()" (input)="patchTypeDays($any($event.target).value)" />
+                } @else {
+                  <input class="form-control" type="text" value="No limit" readonly style="background: var(--success-soft); color: var(--success-text); font-weight: 600;" />
+                }
+              </div>
               @if (typeForm().paid) {
-                <div class="form-group">
-                  <label class="form-label">Credit</label>
-                  <app-select [options]="creditOptions" [value]="typeForm().credit" (valueChange)="patchType('credit', $event)" width="100%" />
-                </div>
-                <div class="form-group">
-                  <label class="form-label">Maximum Balance (days)</label>
-                  <input class="form-control" type="number" min="0.5" max="1000" step="0.5" placeholder="No limit" [value]="typeForm().max ?? ''" (input)="patchTypeNumber('max', $any($event.target).value)" />
-                </div>
                 <div class="form-group" style="grid-column: 1/-1">
                   <label style="display: inline-flex; align-items: center; gap: 8px; font-size: 13.5px; font-weight: 600; cursor: pointer;">
                     <input type="checkbox" [checked]="typeForm().carryOn" (change)="patchCarryOn($any($event.target).checked)" />
@@ -498,7 +493,7 @@ const CARRY_ALL = 365;
                   </label>
                   @if (typeForm().carryOn) {
                     <label class="form-label" for="carryLimit" style="margin-top: 10px;">Most days to carry forward (optional)</label>
-                    <input id="carryLimit" class="form-control" type="number" min="0.5" max="365" step="0.5" placeholder="All unused days" [value]="typeForm().carry ?? ''" (input)="patchTypeNumber('carry', $any($event.target).value)" />
+                    <input id="carryLimit" class="form-control" type="number" min="0.5" max="365" step="0.5" placeholder="All unused days" [value]="typeForm().carry ?? ''" (input)="patchCarry($any($event.target).value)" />
                   }
                 </div>
                 <div style="grid-column: 1/-1; font-size: 12px; color: var(--muted); margin: -4px 0 12px;">{{ creditHelp() }}</div>
@@ -1335,8 +1330,7 @@ export class LeaveComponent implements OnInit, AfterViewInit {
             desc: t.description ?? '',
             credit: t.creditFrequency ?? 'Yearly',
             carryOn: (t.carryForwardMaxDays ?? 0) > 0,
-            carry: (t.carryForwardMaxDays ?? 0) > 0 && t.carryForwardMaxDays! < Math.min(CARRY_ALL, t.maxBalance ?? CARRY_ALL) ? t.carryForwardMaxDays! : null,
-            max: t.maxBalance ?? null,
+            carry: (t.carryForwardMaxDays ?? 0) > 0 && t.carryForwardMaxDays! < CARRY_ALL ? t.carryForwardMaxDays! : null,
           })),
         );
         if (types.length > 0 && !this.applyType()) {
@@ -1530,38 +1524,48 @@ export class LeaveComponent implements OnInit, AfterViewInit {
   ];
 
   private newType(): LeaveType {
-    return { id: '', name: '', days: 0, paid: true, color: '#2563eb', desc: '', credit: 'Yearly', carryOn: false, carry: null, max: null };
+    return { id: '', name: '', days: 0, paid: true, color: '#2563eb', desc: '', credit: 'Yearly', carryOn: false, carry: null };
   }
 
   protected creditLabel(t: LeaveType): string {
     const parts = [t.credit === 'Monthly' ? `Monthly, ${Math.round((t.days / 12) * 100) / 100} a month` : 'Yearly'];
     if (t.carryOn) parts.push(t.carry ? `carry forward up to ${t.carry}` : 'carry forward unused days');
-    if (t.max) parts.push(`limit ${t.max}`);
     return parts.join(' · ');
   }
 
   protected readonly creditHelp = computed(() => {
     const f = this.typeForm();
-    const how = f.credit === 'Monthly' ? `${Math.round((f.days / 12) * 100) / 100} day(s) are added every month from the joining month.` : 'The full quota is added every year.';
+    const how = f.credit === 'Monthly' ? f.days ? `${this.typeDays()} day(s) a month × 12 = ${Math.round(f.days * 100) / 100} days a year. They are added every month from the joining month.` : 'The days are added every month from the joining month.' : `${f.days ? `${f.days} day(s)` : 'The days'} are added every year on 1 January.`;
     const carry = !f.carryOn ? ' Unused days are not carried forward.' : f.carry ? ` Up to ${f.carry} unused day(s) move to the next year.` : ' All unused days move to the next year.';
-    return how + carry + (f.max ? ` The balance never goes above ${f.max}.` : '');
+    return how + carry;
   });
 
-  protected patchTypeNumber(key: 'carry' | 'max', value: string): void {
+  protected patchCarry(value: string): void {
     const number = parseFloat(value);
-    this.typeForm.update((f) => ({ ...f, [key]: Number.isFinite(number) ? number : null }));
+    this.typeForm.update((f) => ({ ...f, carry: Number.isFinite(number) ? number : null }));
   }
 
   protected patchCarryOn(on: boolean): void {
     this.typeForm.update((f) => ({ ...f, carryOn: on, carry: null }));
   }
 
-  protected patchType(key: 'name' | 'color' | 'desc' | 'credit', value: string): void {
+  protected patchType(key: 'name' | 'color' | 'desc', value: string): void {
     this.typeForm.update((f) => ({ ...f, [key]: value }));
   }
 
+  /** The days box follows the credit choice: days a month for Monthly, days a year for Yearly. `days` is always the year's total. */
+  protected readonly typeDays = computed(() => {
+    const f = this.typeForm();
+    return f.days ? Math.round((f.credit === 'Monthly' ? f.days / 12 : f.days) * 100) / 100 : '';
+  });
+
   protected patchTypeDays(value: string): void {
-    this.typeForm.update((f) => ({ ...f, days: parseInt(value, 10) || 0 }));
+    this.typeForm.update((f) => ({ ...f, days: (parseFloat(value) || 0) * (f.credit === 'Monthly' ? 12 : 1) }));
+  }
+
+  /** The year's total stays the same, so 12 a year becomes 1 a month. */
+  protected patchTypeCredit(value: string): void {
+    this.typeForm.update((f) => ({ ...f, credit: value }));
   }
 
   protected patchTypePaid(value: string): void {
@@ -1574,6 +1578,16 @@ export class LeaveComponent implements OnInit, AfterViewInit {
       this.toast.show('Please fill required fields', 'danger');
       return;
     }
+    const days = Math.round(f.days * 1000) / 1000;
+    if (f.paid && (!Number.isInteger(days) || days > 365)) {
+      this.toast.show(
+        days > 365 ? 'The days cannot be more than 365 in a year.'
+        : f.credit === 'Monthly' ? 'Use whole or quarter days a month, for example 1, 1.25 or 1.5.'
+        : 'Use whole days a year.',
+        'danger',
+      );
+      return;
+    }
     if (f.paid && f.carryOn && f.carry !== null && f.carry <= 0) {
       this.toast.show('Days to carry forward must be more than 0. Leave it empty to carry all unused days.', 'danger');
       return;
@@ -1581,13 +1595,12 @@ export class LeaveComponent implements OnInit, AfterViewInit {
 
     const body = {
       name: f.name.trim(),
-      maxDaysPerYear: f.paid ? f.days : 0,
+      maxDaysPerYear: f.paid ? days : 0,
       isPaid: f.paid,
       color: f.color,
       description: f.desc,
       creditFrequency: f.credit,
-      carryForwardMaxDays: f.paid && f.carryOn ? (f.carry ?? Math.min(CARRY_ALL, f.max ?? CARRY_ALL)) : 0,
-      maxBalance: f.paid ? f.max : null,
+      carryForwardMaxDays: f.paid && f.carryOn ? (f.carry ?? CARRY_ALL) : 0,
     };
 
     const request = f.id ? this.api.updateLeaveType(f.id, body) : this.api.createLeaveType(body);

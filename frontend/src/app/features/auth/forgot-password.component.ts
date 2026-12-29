@@ -21,7 +21,7 @@ import { extractApiError } from '../../core/utils/validation.util';
           <label for="fpEmail">Email Address</label>
           <div class="iw">
             <span [appIcon]="'mail'"></span>
-            <input id="fpEmail" type="email" autocomplete="email" placeholder="you@company.com" [(ngModel)]="email" (keyup.enter)="sendReset()" />
+            <input id="fpEmail" required type="email" autocomplete="email" placeholder="you@company.com" [(ngModel)]="email" (keyup.enter)="sendReset()" />
           </div>
           <label for="fpCompany">Company Code (optional)</label>
           <div class="iw">

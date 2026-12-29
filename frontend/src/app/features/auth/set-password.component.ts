@@ -112,6 +112,7 @@ import { ToastService } from '../../core/services/toast.service';
             <div class="iw sp-iw">
               <span [appIcon]="'lock'"></span>
               <input
+                required
                 [type]="showNew() ? 'text' : 'password'"
                 placeholder="8+ characters, with A-Z, a-z, 0-9 and a symbol"
                 [(ngModel)]="newPassword"
@@ -130,6 +131,7 @@ import { ToastService } from '../../core/services/toast.service';
             <div class="iw sp-iw">
               <span [appIcon]="'lock'"></span>
               <input
+                required
                 [type]="showConfirm() ? 'text' : 'password'"
                 placeholder="Re-enter your password"
                 [(ngModel)]="confirmPassword"

@@ -240,6 +240,7 @@ export class LoginComponent implements OnInit, OnDestroy {
     event.preventDefault();
     if (this.submitting()) return;
     if (!this.email?.trim() || !this.password?.trim()) {
+      // The pop-up also marks the empty boxes in red (see required-fields.util.ts).
       this.toast.show('Please enter both email and password.', 'danger');
       return;
     }
