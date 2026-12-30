@@ -112,7 +112,8 @@ public sealed class PermissionAuthorizationFilter : IAsyncActionFilter
             return;
         }
 
-        var isEmployeeRole = roleName.Equals("Employee", StringComparison.OrdinalIgnoreCase);
+        // A Team Manager handles their own documents exactly like an employee.
+        var isEmployeeRole = roleName.Equals("Employee", StringComparison.OrdinalIgnoreCase) || RoleGuard.IsTeamManager(roleName);
 
         // 4. Employee self-service opt-outs (personal data operations and read-only lookups)
         var empClaim = user.FindFirstValue("employeeId");
@@ -170,6 +171,7 @@ public sealed class PermissionAuthorizationFilter : IAsyncActionFilter
         context.Result = await CheckModuleAsync(context.HttpContext, path, roleName);
         if (context.Result is null)
         {
+            await LoadTeamAsync(context.HttpContext, roleName);
             await next();
         }
     }
@@ -182,9 +184,17 @@ public sealed class PermissionAuthorizationFilter : IAsyncActionFilter
     {
         var role = http.User.FindFirstValue(ClaimTypes.Role);
         var path = http.Request.Path.Value ?? string.Empty;
-        if (http.User.Identity?.IsAuthenticated != true || !RoleGuard.IsCustom(role) ||
+        var isTeamManager = RoleGuard.IsTeamManager(role);
+        if (http.User.Identity?.IsAuthenticated != true || (!RoleGuard.IsCustom(role) && !isTeamManager) ||
             path.StartsWith("/api/notifications", StringComparison.OrdinalIgnoreCase))
         {
+            return;
+        }
+
+        if (isTeamManager)
+        {
+            // Without permission for the page the team stays empty, which leaves only their own records.
+            if (await CheckModuleAsync(http, path, role!, allowUnknownModule: false) is null) await LoadTeamAsync(http, role);
             return;
         }
 
@@ -193,6 +203,22 @@ public sealed class PermissionAuthorizationFilter : IAsyncActionFilter
             http.Items[Services.CurrentUser.OwnRecordsOnlyKey] = true;
         }
     }
+
+    private static async Task LoadTeamAsync(HttpContext http, string? role)
+    {
+        if (RoleGuard.IsTeamManager(role) &&
+            Guid.TryParse(http.User.FindFirstValue("employeeId"), out var ownId) &&
+            http.RequestServices.GetService(typeof(IUnitOfWork)) is IUnitOfWork uow)
+        {
+            http.Items[Services.CurrentUser.TeamKey] = await TeamAccess.TeamIdsAsync(uow, ownId, http.RequestAborted);
+        }
+    }
+
+    private static bool IsDecision(HttpContext http, string path) =>
+        http.Request.Method == "POST" &&
+        (path.EndsWith("/approve", StringComparison.OrdinalIgnoreCase) ||
+         path.EndsWith("/reject", StringComparison.OrdinalIgnoreCase) ||
+         path.EndsWith("/approve-all", StringComparison.OrdinalIgnoreCase));
 
     /// <summary>Null when the role may use the module behind this path; otherwise the refusal to send.</summary>
     private static async Task<IActionResult?> CheckModuleAsync(HttpContext http, string path, string roleName, bool allowUnknownModule = true)
@@ -215,6 +241,21 @@ public sealed class PermissionAuthorizationFilter : IAsyncActionFilter
         if (moduleCode == null)
         {
             return new ObjectResult(new { message = $"Access denied: endpoint '{path}' is not mapped to an authorized module." })
+            {
+                StatusCode = StatusCodes.Status403Forbidden
+            };
+        }
+
+        // For a Team Manager one setting, Approvals > Edit, decides about approving, whichever page it is done from.
+        var isTeamDecision = RoleGuard.IsTeamManager(roleName) && IsDecision(http, path);
+        if (isTeamDecision)
+        {
+            moduleCode = "APPR";
+        }
+        else if (RoleGuard.IsTeamManager(roleName) && TeamAccess.LimitOf(moduleCode) is { } limit &&
+                 (limit == TeamAccess.NotAvailable || http.Request.Method != "GET"))
+        {
+            return new ObjectResult(new { errorCode = "PERMISSION_DENIED", message = "Team Managers can only work with their own team. Please ask HR to do this." })
             {
                 StatusCode = StatusCodes.Status403Forbidden
             };
@@ -268,9 +309,9 @@ public sealed class PermissionAuthorizationFilter : IAsyncActionFilter
             return allowUnknownModule ? null : new ForbidResult();
         }
 
-        var method = http.Request.Method;
+        var method = isTeamDecision ? "PUT" : http.Request.Method;
         // Whoever may apply for leave may correct that request; the service checks whose it is.
-        bool isLeaveEdit = path.StartsWith("/api/leave/requests/", StringComparison.OrdinalIgnoreCase);
+        bool isLeaveEdit = !isTeamDecision && path.StartsWith("/api/leave/requests/", StringComparison.OrdinalIgnoreCase);
         bool isCompanyProfileEdit = path.StartsWith("/api/organization/company", StringComparison.OrdinalIgnoreCase);
         bool IsPermAllowed(Domain.Entities.RoleNavigation? p)
         {

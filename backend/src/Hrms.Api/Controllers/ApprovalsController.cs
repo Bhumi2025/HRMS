@@ -23,11 +23,15 @@ public sealed class ApprovalsController : ControllerBase
     [HttpGet]
     [Authorize(Policy = "ManagerOrAbove")]
     [ProducesResponseType(typeof(IReadOnlyList<ApprovalDto>), StatusCodes.Status200OK)]
-    public async Task<ActionResult<IReadOnlyList<ApprovalDto>>> List(
+    public async Task<IActionResult> List(
         [FromQuery] ApprovalStatus? status,
         [FromQuery] ApprovalType? type,
-        CancellationToken ct) =>
-        Ok(await _approvals.ListAsync(status, type, ct));
+        CancellationToken ct,
+        [FromQuery] int? page = null,
+        [FromQuery] int pageSize = 10) =>
+        page is { } wanted
+            ? Ok(await _approvals.SearchAsync(status, type, wanted, pageSize, ct))
+            : Ok(await _approvals.ListAsync(status, type, ct));
 
     [HttpGet("summary")]
     [Authorize(Policy = "ManagerOrAbove")]

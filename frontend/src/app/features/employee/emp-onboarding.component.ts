@@ -1,13 +1,18 @@
 import { CommonModule } from '@angular/common';
 import { Component, ElementRef, OnDestroy, ViewChild, computed, inject, signal } from '@angular/core';
 import { Router } from '@angular/router';
+import { EmployeeDetail } from '../../core/api/api.models';
 import { ApiService } from '../../core/api/api.service';
 import { IconDirective } from '../../core/icons/icon.directive';
 import { FaceRecognitionService } from '../../core/services/face-recognition.service';
 import { ToastService } from '../../core/services/toast.service';
 import { SelectOption } from '../../shared/select.component';
 import { KeyGroupSelectComponent } from '../../shared/key-select.component';
+import { LocationFieldsComponent, LocationValue, NEW_LOCATION } from '../../shared/location-fields.component';
 import { sameNameError, validatePersonName } from '../../core/utils/validation.util';
+
+const hasLocation = (e: EmployeeDetail): boolean => !!(e.city || e.state || e.country);
+const locationOf = ({ country, countryCode, state, stateCode, city }: EmployeeDetail): LocationValue => ({ country, countryCode, state, stateCode, city });
 
 /**
  * First-run welcome onboarding — ported from pages/emp-onboarding.html.
@@ -17,7 +22,7 @@ import { sameNameError, validatePersonName } from '../../core/utils/validation.u
  */
 @Component({
   selector: 'app-emp-onboarding',
-  imports: [CommonModule, IconDirective, KeyGroupSelectComponent],
+  imports: [CommonModule, IconDirective, KeyGroupSelectComponent, LocationFieldsComponent],
   template: `
     <div class="ob-page">
       <div class="ob-card">
@@ -95,18 +100,7 @@ import { sameNameError, validatePersonName } from '../../core/utils/validation.u
                   <label class="form-label">Blood Group</label>
                   <app-key-select groupCode="BLOOD_GROUP" [value]="personal().bloodGroup" (valueChange)="patchP('bloodGroup', $event)" width="100%" />
                 </div>
-                <div>
-                  <label class="form-label">City</label>
-                  <input class="form-control" placeholder="City" [value]="personal().city" (input)="patchP('city', $any($event.target).value)" />
-                </div>
-                <div>
-                  <label class="form-label">State</label>
-                  <input class="form-control" placeholder="State" [value]="personal().state" (input)="patchP('state', $any($event.target).value)" />
-                </div>
-                <div>
-                  <label class="form-label">Country</label>
-                  <input class="form-control" placeholder="Country" [value]="personal().country" (input)="patchP('country', $any($event.target).value)" />
-                </div>
+                <app-location-fields [value]="location()" (valueChange)="patchLocation($event)" />
                 <div style="grid-column: 1/-1">
                   <label class="form-label">Address</label>
                   <input class="form-control" placeholder="Flat, building, street" [value]="personal().address" (input)="patchP('address', $any($event.target).value)" />
@@ -724,11 +718,12 @@ export class EmpOnboardingComponent implements OnDestroy {
     gender: '',
     maritalStatus: '',
     bloodGroup: '',
-    city: '',
-    state: '',
-    country: '',
     address: '',
   });
+
+  protected readonly location = signal<LocationValue>(NEW_LOCATION);
+  /** Until the person picks something, the location HR already saved is shown and kept. */
+  private locationChanged = false;
 
   protected readonly bank = signal({
     bankName: '',
@@ -747,6 +742,20 @@ export class EmpOnboardingComponent implements OnDestroy {
 
   protected isInvalid(field: string): boolean {
     return this.invalid().has(field);
+  }
+
+  constructor() {
+    this.api.employeeMe().subscribe({
+      next: (employee) => {
+        if (!this.locationChanged && hasLocation(employee)) this.location.set(locationOf(employee));
+      },
+      error: () => {},
+    });
+  }
+
+  protected patchLocation(location: LocationValue): void {
+    this.locationChanged = true;
+    this.location.set(location);
   }
 
   protected patchP(key: keyof ReturnType<typeof this.personal>, value: string): void {
@@ -925,9 +934,7 @@ export class EmpOnboardingComponent implements OnDestroy {
             bloodGroup: personal.bloodGroup || employee.bloodGroup,
             nationality: employee.nationality,
             address: personal.address || employee.address,
-            city: personal.city || employee.city,
-            state: personal.state || employee.state,
-            country: personal.country || employee.country,
+            ...(this.locationChanged || !hasLocation(employee) ? this.location() : locationOf(employee)),
             departmentId: employee.departmentId,
             designationId: employee.designationId,
             branchId: employee.branchId,

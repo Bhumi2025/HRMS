@@ -79,6 +79,9 @@ export class SessionService {
     return !!role && toRole(role) === null;
   });
 
+  /** The built-in role that sees and approves only for the people who report to it. The server enforces it. */
+  readonly isTeamManager = computed(() => readClaims(this._token()).role === 'Team Manager');
+
   /** HR and custom roles cannot approve their own requests. The server refuses them too. */
   isOwnRequest(employeeId: string | null | undefined): boolean {
     const role = this._role();

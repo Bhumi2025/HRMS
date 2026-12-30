@@ -3,15 +3,18 @@ import { Component, OnInit, computed, inject, signal } from '@angular/core';
 import { formatDisplayDate } from '../../core/utils/date.util';
 import { FormsModule } from '@angular/forms';
 import { catchError, forkJoin, map, of } from 'rxjs';
+import { Approval as ApiApproval, ApprovalSummary, Regularization as ApiRegularization } from '../../core/api/api.models';
 import { ApiService } from '../../core/api/api.service';
+import { serverPage } from '../../core/server-page';
 import { IconDirective } from '../../core/icons/icon.directive';
 import { SessionService } from '../../core/services/session.service';
 import { ToastService } from '../../core/services/toast.service';
 import { ConfirmDialogService } from '../../core/services/confirm-dialog.service';
 import { extractApiError } from '../../core/utils/validation.util';
+import { PermissionService } from '../../core/services/permission.service';
 import { UiService } from '../../core/services/ui.service';
 import { NotificationStateService } from '../../core/services/notification-state.service';
-import { TablePaginationComponent, paginateSlice } from '../../shared/table-pagination.component';
+import { TablePaginationComponent } from '../../shared/table-pagination.component';
 
 interface Approval {
   apiId?: string;
@@ -39,9 +42,11 @@ interface Approval {
         <div class="page-subtitle">Manage all pending approval requests</div>
       </div>
       <div class="flex gap-2">
-        <button class="btn btn-primary btn-sm" style="display: flex; align-items: center; gap: 6px" (click)="approveAll()">
-          <span [appIcon]="'check'"></span> Approve All
-        </button>
+        @if (perms.canDecideFor(null)) {
+          <button class="btn btn-primary btn-sm" style="display: flex; align-items: center; gap: 6px" (click)="approveAll()">
+            <span [appIcon]="'check'"></span> Approve All
+          </button>
+        }
       </div>
     </div>
 
@@ -57,11 +62,11 @@ interface Approval {
 
     <div>
       <div class="tabs">
-        <button class="tab-btn" [class.active]="tab() === 'all'" (click)="tab.set('all'); page.set(1)">All ({{ combined().length }})</button>
-        <button class="tab-btn" [class.active]="tab() === 'leave'" (click)="tab.set('leave'); page.set(1)">Leave ({{ leaveData().length }})</button>
-        <button class="tab-btn" [class.active]="tab() === 'ot'" (click)="tab.set('ot'); page.set(1)">Overtime ({{ overtimeData().length }})</button>
+        <button class="tab-btn" [class.active]="tab() === 'all'" (click)="tab.set('all'); page.set(1)">All ({{ counts().totalPending }})</button>
+        <button class="tab-btn" [class.active]="tab() === 'leave'" (click)="tab.set('leave'); page.set(1)">Leave ({{ counts().leaveRequests }})</button>
+        <button class="tab-btn" [class.active]="tab() === 'ot'" (click)="tab.set('ot'); page.set(1)">Overtime ({{ counts().overtime }})</button>
         @if (canReg()) {
-          <button class="tab-btn" [class.active]="tab() === 'reg'" (click)="tab.set('reg'); regPage.set(1)">Regularization ({{ regData().length }})</button>
+          <button class="tab-btn" [class.active]="tab() === 'reg'" (click)="tab.set('reg'); regPage.set(1)">Regularization ({{ counts().regularization }})</button>
         }
       </div>
 
@@ -83,7 +88,7 @@ interface Approval {
                   </tr>
                 </thead>
                 <tbody>
-                  @if (regData().length === 0) {
+                  @if (corrections.loaded() && corrections.total() === 0) {
                     <tr>
                       <td colspan="8">
                         <div style="display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 48px 24px; gap: 12px">
@@ -93,7 +98,7 @@ interface Approval {
                       </td>
                     </tr>
                   }
-                  @for (r of paginatedRegData(); track r.apiId ?? r.n + r.date) {
+                  @for (r of corrections.rows(); track r.apiId ?? r.n + r.date) {
                     <tr>
                       <td>
                         <div class="table-avatar">
@@ -110,11 +115,15 @@ interface Approval {
                       <td>
                         <div style="display: flex; gap: 6px">
                           @if (!session.isOwnRequest(r.employeeId)) {
-                            <button class="btn btn-success btn-sm" data-tooltip="Approve" (click)="decide(r, true)"><span [appIcon]="'check'"></span></button>
+                            @if (perms.canDecideFor(r.employeeId)) {
+                              <button class="btn btn-success btn-sm" data-tooltip="Approve" (click)="decide(r, true)"><span [appIcon]="'check'"></span></button>
+                            }
                           } @else {
                             <span class="own-request" style="font-size: 12px; color: var(--muted)">Someone else must approve this</span>
                           }
-                          <button class="btn btn-danger btn-sm" data-tooltip="Reject" (click)="promptReject(r)"><span [appIcon]="'x'"></span></button>
+                          @if (perms.canDecideFor(r.employeeId)) {
+                            <button class="btn btn-danger btn-sm" data-tooltip="Reject" (click)="promptReject(r)"><span [appIcon]="'x'"></span></button>
+                          }
                         </div>
                       </td>
                     </tr>
@@ -122,7 +131,7 @@ interface Approval {
                 </tbody>
               </table>
             </div>
-            <app-table-pagination [total]="regData().length" [page]="regPage()" (pageChange)="regPage.set($event)" />
+            <app-table-pagination [total]="corrections.total()" [page]="regPage()" (pageChange)="regPage.set($event)" />
           </div>
         } @else {
           <div class="card">
@@ -139,7 +148,7 @@ interface Approval {
                   </tr>
                 </thead>
                 <tbody>
-                  @if (currentRows().length === 0) {
+                  @if (requests.loaded() && requests.total() === 0) {
                     <tr>
                       <td colspan="6">
                         <div style="display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 48px 24px; gap: 12px">
@@ -160,7 +169,7 @@ interface Approval {
                       </td>
                     </tr>
                   }
-                  @for (r of paginatedCurrentRows(); track r.apiId ?? r.n + r.t + r.d) {
+                  @for (r of requests.rows(); track r.apiId ?? r.n + r.t + r.d) {
                     <tr>
                       <td>
                         <div class="table-avatar">
@@ -175,11 +184,15 @@ interface Approval {
                       <td>
                         <div style="display: flex; gap: 6px">
                           @if (!session.isOwnRequest(r.employeeId)) {
-                            <button class="btn btn-success btn-sm" data-tooltip="Approve" (click)="decide(r, true)"><span [appIcon]="'check'"></span></button>
+                            @if (perms.canDecideFor(r.employeeId)) {
+                              <button class="btn btn-success btn-sm" data-tooltip="Approve" (click)="decide(r, true)"><span [appIcon]="'check'"></span></button>
+                            }
                           } @else {
                             <span class="own-request" style="font-size: 12px; color: var(--muted)">Someone else must approve this</span>
                           }
-                          <button class="btn btn-danger btn-sm" data-tooltip="Reject" (click)="promptReject(r)"><span [appIcon]="'x'"></span></button>
+                          @if (perms.canDecideFor(r.employeeId)) {
+                            <button class="btn btn-danger btn-sm" data-tooltip="Reject" (click)="promptReject(r)"><span [appIcon]="'x'"></span></button>
+                          }
                           <button class="btn btn-ghost btn-sm" data-tooltip="View" (click)="view(r)"><span [appIcon]="'eye'"></span></button>
                         </div>
                       </td>
@@ -188,7 +201,7 @@ interface Approval {
                 </tbody>
               </table>
             </div>
-            <app-table-pagination [total]="currentRows().length" [page]="page()" (pageChange)="page.set($event)" />
+            <app-table-pagination [total]="requests.total()" [page]="page()" (pageChange)="page.set($event)" />
           </div>
         }
       </div>
@@ -254,7 +267,7 @@ interface Approval {
           <div style="background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; padding: 12px 16px; margin-bottom: 16px; font-size: 13px">
             <div style="display: flex; justify-content: space-between; margin-bottom: 6px">
               <span style="color: var(--muted, #64748b)">Dates:</span>
-              <span style="font-weight: 600; color: var(--text, #0f172a)">{{ getRejectDates(rejectTarget()?.d) }}</span>
+              <span style="font-weight: 600; color: var(--text, #0f172a)">{{ getRejectDates(rejectTarget()) }}</span>
             </div>
             <div style="display: flex; justify-content: space-between">
               <span style="color: var(--muted, #64748b)">Employee Reason:</span>
@@ -299,7 +312,7 @@ interface Approval {
       </div>
     </div>
 
-    @if (canReg()) {
+    @if (canSetMobilePunch()) {
       <div class="card" style="margin-top: 16px;">
         <div class="card-header">
           <div>
@@ -378,11 +391,13 @@ export class ApprovalsComponent implements OnInit {
   protected readonly ui = inject(UiService);
   private readonly toast = inject(ToastService);
   protected readonly session = inject(SessionService);
+  protected readonly perms = inject(PermissionService);
   private readonly api = inject(ApiService);
   private readonly notifState = inject(NotificationStateService);
 
   private readonly role = this.session.activeRole();
-  protected readonly canReg = signal(this.role === 'Super Admin' || this.role === 'Company Admin' || this.role === 'HR Manager');
+  protected readonly canSetMobilePunch = signal(this.role === 'Super Admin' || this.role === 'Company Admin' || this.role === 'HR Manager');
+  protected readonly canReg = signal(this.canSetMobilePunch() || this.session.isTeamManager());
 
   protected readonly tab = signal<'all' | 'leave' | 'ot' | 'reg'>('all');
   protected readonly viewTarget = signal<Approval | null>(null);
@@ -391,28 +406,41 @@ export class ApprovalsComponent implements OnInit {
   protected readonly rejectionReasonError = signal<string>('');
   protected readonly isRejecting = signal<boolean>(false);
 
-  protected readonly allData = signal<Approval[]>([]);
-
-  protected readonly regData = signal<Approval[]>([]);
+  /** How many requests are waiting, counted by the server. */
+  protected readonly counts = signal<ApprovalSummary>({ totalPending: 0, leaveRequests: 0, overtime: 0, regularization: 0 });
   protected readonly mobileEmployees = signal<any[]>([]);
   protected mobileAccessEmpId = '';
   protected mobileAccessReason = '';
   protected readonly page = signal(1);
   protected readonly regPage = signal(1);
-  protected readonly paginatedRegData = computed(() => paginateSlice(this.regData(), this.regPage()));
-  protected readonly paginatedCurrentRows = computed(() => paginateSlice(this.currentRows(), this.page()));
+  private readonly onCorrectionsTab = computed(() => this.tab() === 'reg' && this.canReg());
+
+  protected readonly requests = serverPage({
+    page: this.page,
+    active: computed(() => !this.onCorrectionsTab()),
+    query: computed(() => ({ status: 'Pending', type: this.tab() === 'leave' ? 'Leave' : this.tab() === 'ot' ? 'Overtime' : '' })),
+    fetch: (query, page, pageSize) =>
+      this.api.page<ApiApproval>('/approvals', { ...query, page, pageSize }).pipe(
+        map((res) => ({ items: res.items.map((a) => this.toApproval(a)), total: res.total })),
+      ),
+  });
+
+  protected readonly corrections = serverPage({
+    page: this.regPage,
+    active: this.onCorrectionsTab,
+    query: signal({ status: 'Pending' }),
+    fetch: (query, page, pageSize) =>
+      this.api.page<ApiRegularization>('/attendance/regularizations', { ...query, page, pageSize }).pipe(
+        map((res) => ({ items: res.items.map((r) => this.toCorrection(r)), total: res.total })),
+      ),
+  });
 
   protected readonly showDate = formatDisplayDate;
   private readonly confirmDialog = inject(ConfirmDialogService);
 
-  protected readonly leaveData = computed(() => this.allData().filter((r) => r.type === 'leave'));
-
-  protected readonly overtimeData = computed(() => this.allData().filter((r) => r.type === 'overtime'));
-
   ngOnInit(): void {
-    this.loadApprovals();
-    this.loadRegularizations();
-    if (this.canReg()) {
+    this.loadCounts();
+    if (this.canSetMobilePunch()) {
       this.loadMobileEmployees();
     }
   }
@@ -439,81 +467,54 @@ export class ApprovalsComponent implements OnInit {
     });
   }
 
-  private loadApprovals(): void {
-    this.api.approvals({ status: 'Pending' }).subscribe({
-      next: (rows) =>
-        this.allData.set(
-          rows.map((a) => ({
-            apiId: a.id,
-            employeeId: a.employeeId,
-            n: a.employeeName,
-            t: a.title,
-            type: (a.type === 'Overtime' ? 'overtime' : a.type === 'Regularization' ? 'reg' : 'leave') as Approval['type'],
-            d: a.details,
-            sub: a.submittedLabel,
-            p: a.priority as Approval['p'],
-          })),
-        ),
-      error: () => {
-        this.toast.show('Could not load the approval requests.', 'danger');
-      },
+  private loadCounts(): void {
+    this.api.approvalSummary().subscribe({
+      next: (counts) => this.counts.set(counts),
+      error: () => { },
     });
   }
 
-  private loadRegularizations(): void {
-    this.api.regularizations().subscribe({
-      next: (rows) =>
-        this.regData.set(
-          rows
-            .filter((r) => r.status === 'Pending')
-            .map((r) => ({
-              apiId: r.id,
-              employeeId: r.employeeId,
-              n: r.employeeName,
-              t: 'Regularization',
-              type: 'reg' as const,
-              d: [formatDisplayDate(r.date), r.inTime && r.outTime ? `${r.inTime} – ${r.outTime}` : '', r.reason]
-                .filter((part) => !!part)
-                .join(' · '),
-              sub: r.submittedLabel,
-              p: 'Medium' as const,
-              date: r.date,
-              inTime: r.inTime,
-              outTime: r.outTime,
-              reason: r.reason,
-            })),
-        ),
-      error: () => {
-        this.toast.show('Could not load the attendance corrections.', 'danger');
-      },
-    });
+  private toApproval(a: ApiApproval): Approval {
+    return {
+      apiId: a.id,
+      employeeId: a.employeeId,
+      n: a.employeeName,
+      t: a.title,
+      type: a.type === 'Overtime' ? 'overtime' : a.type === 'Regularization' ? 'reg' : 'leave',
+      d: a.details,
+      sub: a.submittedLabel,
+      p: a.priority as Approval['p'],
+    };
+  }
+
+  private toCorrection(r: ApiRegularization): Approval {
+    return {
+      apiId: r.id,
+      employeeId: r.employeeId,
+      n: r.employeeName,
+      t: 'Regularization',
+      type: 'reg',
+      d: [formatDisplayDate(r.date), r.inTime && r.outTime ? `${r.inTime} – ${r.outTime}` : '', r.reason]
+        .filter((part) => !!part)
+        .join(' · '),
+      sub: r.submittedLabel,
+      p: 'Medium',
+      date: r.date,
+      inTime: r.inTime,
+      outTime: r.outTime,
+      reason: r.reason,
+    };
   }
 
   protected readonly kpis = computed(() => {
-    const nonRegCount = this.allData().filter((r) => r.type !== 'reg').length;
+    const counts = this.counts();
     const base = [
-      { l: 'Total Pending', v: `${nonRegCount + (this.canReg() ? this.regData().length : 0)}`, c: '#F59E0B' },
-      { l: 'Leave Requests', v: `${this.leaveData().length}`, c: '#2563eb' },
-      { l: 'Overtime', v: `${this.overtimeData().length}`, c: '#0D9488' },
+      { l: 'Total Pending', v: `${counts.totalPending}`, c: '#F59E0B' },
+      { l: 'Leave Requests', v: `${counts.leaveRequests}`, c: '#2563eb' },
+      { l: 'Overtime', v: `${counts.overtime}`, c: '#0D9488' },
     ];
-    if (this.canReg()) base.push({ l: 'Regularization', v: `${this.regData().length}`, c: '#7c3aed' });
+    if (this.canReg()) base.push({ l: 'Regularization', v: `${counts.regularization}`, c: '#7c3aed' });
     return base;
-  });
-
-  /** Leave and overtime from ApprovalRequests, plus pending regularizations. */
-  protected readonly combined = computed(() =>
-    this.canReg() ? [...this.allData().filter((r) => r.type !== 'reg'), ...this.regData()] : [...this.allData()],
-  );
-
-  protected readonly currentRows = computed(() => {
-    switch (this.tab()) {
-      case 'leave':
-        return this.leaveData();
-      case 'ot':
-        return this.overtimeData();
-      default:
-        return this.combined();
-    }
   });
 
   protected initials(name: string): string {
@@ -534,14 +535,6 @@ export class ApprovalsComponent implements OnInit {
       ['Submitted', r.sub],
       ['Priority', r.p],
     ];
-  }
-
-  private drop(r: Approval): void {
-    if (r.type === 'reg') {
-      this.regData.update((list) => list.filter((x) => x.apiId !== r.apiId));
-      return;
-    }
-    this.allData.update((list) => list.filter((x) => x.apiId !== r.apiId));
   }
 
   protected promptReject(r: Approval): void {
@@ -572,8 +565,7 @@ export class ApprovalsComponent implements OnInit {
     const finish = () => {
       this.isRejecting.set(false);
       this.ui.close('approvalRejectModal');
-      this.drop(r);
-      this.notifState.refresh();
+      this.refreshAll();
       this.toast.show('Request Rejected', 'danger');
     };
 
@@ -602,8 +594,10 @@ export class ApprovalsComponent implements OnInit {
     });
   }
 
-  protected getRejectDates(d?: string): string {
-    if (!d) return '—';
+  protected getRejectDates(r?: Approval | null): string {
+    const d = r?.d;
+    if (!r || !d) return '—';
+    if (r.type === 'reg') return d.split('·')[0].trim();
     const match = d.match(/(\d{2}[-/.]\d{2}[-/.]\d{4}\s*[-–]\s*\d{2}[-/.]\d{2}[-/.]\d{4})/);
     if (match) return match[1];
     const singleDate = d.match(/(\d{2}[-/.]\d{2}[-/.]\d{4})/);
@@ -616,6 +610,7 @@ export class ApprovalsComponent implements OnInit {
     if (!r) return '—';
     if (r.reason) return r.reason;
     if (!r.d) return '—';
+    if (r.type === 'reg') return r.d.split('·').at(-1)!.trim() || '—';
     const bracketMatch = r.d.match(/\[(.*?)\]/) || r.d.match(/\((.*?)\)/);
     if (bracketMatch) return bracketMatch[1];
     const parts = r.d.split('·');
@@ -629,8 +624,7 @@ export class ApprovalsComponent implements OnInit {
     }
 
     const finish = () => {
-      this.drop(r);
-      this.notifState.refresh();
+      this.refreshAll();
       this.toast.show('Approved!', 'success');
     };
 
@@ -666,9 +660,17 @@ export class ApprovalsComponent implements OnInit {
     if (r) this.decide(r, approved);
   }
 
-  protected async approveAll(): Promise<void> {
-    const corrections = this.canReg() ? this.regData().filter((r) => !!r.apiId && !this.session.isOwnRequest(r.employeeId)) : [];
-    const total = this.allData().filter((r) => r.type !== 'reg' && !this.session.isOwnRequest(r.employeeId)).length + corrections.length;
+  protected approveAll(): void {
+    // This acts on every waiting request, not only the page on screen, so ask the server for all of them first.
+    this.api.approvals({ status: 'Pending' }).subscribe({
+      next: (rows) => void this.confirmApproveAll(rows.filter((r) => !this.session.isOwnRequest(r.employeeId))),
+      error: (error) => this.toast.show(extractApiError(error, 'Could not load the requests.'), 'danger'),
+    });
+  }
+
+  private async confirmApproveAll(waiting: ApiApproval[]): Promise<void> {
+    const corrections = this.canReg() ? waiting.filter((r) => r.type === 'Regularization') : [];
+    const total = waiting.filter((r) => r.type !== 'Regularization').length + corrections.length;
     if (total === 0) {
       this.toast.show('There is nothing waiting for approval.', 'info');
       return;
@@ -685,7 +687,7 @@ export class ApprovalsComponent implements OnInit {
     // One failure must not hide what was approved, so each correction reports for itself.
     forkJoin([
       this.api.approveAllApprovals().pipe(map((r) => r.approved)),
-      ...corrections.map((r) => this.api.approveRegularization(r.apiId!).pipe(map(() => 1), catchError(() => of(0)))),
+      ...corrections.map((r) => this.api.approveRegularization(r.id).pipe(map(() => 1), catchError(() => of(0)))),
     ]).subscribe({
       next: (counts) => {
         const approved = counts.reduce((sum, n) => sum + n, 0);
@@ -705,7 +707,8 @@ export class ApprovalsComponent implements OnInit {
 
   private refreshAll(): void {
     this.notifState.refresh();
-    this.loadApprovals();
-    this.loadRegularizations();
+    this.loadCounts();
+    this.requests.reload();
+    this.corrections.reload();
   }
 }

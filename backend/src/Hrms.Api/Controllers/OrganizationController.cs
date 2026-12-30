@@ -1,3 +1,4 @@
+using Hrms.Api.Services;
 using Hrms.Application.Common;
 using Hrms.Application.Abstractions.Services;
 using Hrms.Application.DTOs;
@@ -68,6 +69,7 @@ public sealed class OrganizationController : ControllerBase
 
     // ── Departments ──
     [HttpGet("departments")]
+    [Paged]
     [ProducesResponseType(typeof(IReadOnlyList<DepartmentDto>), StatusCodes.Status200OK)]
     public async Task<ActionResult<IReadOnlyList<DepartmentDto>>> Departments(CancellationToken ct, [FromQuery] string? search = null) =>
         Ok((await _organization.GetDepartmentsAsync(ct)).Matching(search, d => d.Name, d => d.Code, d => d.Description));
@@ -103,6 +105,7 @@ public sealed class OrganizationController : ControllerBase
 
     // ── Designations ──
     [HttpGet("designations")]
+    [Paged]
     [ProducesResponseType(typeof(IReadOnlyList<DesignationDto>), StatusCodes.Status200OK)]
     public async Task<ActionResult<IReadOnlyList<DesignationDto>>> Designations(CancellationToken ct, [FromQuery] string? search = null) =>
         Ok((await _organization.GetDesignationsAsync(ct)).Matching(search, d => d.Name, d => d.Department, d => d.Description));
@@ -138,9 +141,10 @@ public sealed class OrganizationController : ControllerBase
 
     // ── Branches ──
     [HttpGet("branches")]
+    [Paged]
     [ProducesResponseType(typeof(IReadOnlyList<BranchDto>), StatusCodes.Status200OK)]
-    public async Task<ActionResult<IReadOnlyList<BranchDto>>> Branches(CancellationToken ct) =>
-        Ok(await _organization.GetBranchesAsync(ct));
+    public async Task<ActionResult<IReadOnlyList<BranchDto>>> Branches(CancellationToken ct, [FromQuery] string? search = null) =>
+        Ok((await _organization.GetBranchesAsync(ct)).Matching(search, b => b.Name, b => b.Location, b => b.City, b => b.ManagerName));
 
     [HttpPost("branches")]
     [Authorize(Policy = "HrAdmin")]

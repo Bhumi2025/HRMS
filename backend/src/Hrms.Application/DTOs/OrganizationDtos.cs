@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using Hrms.Application.Common;
 using Hrms.Domain.Enums;
 
 namespace Hrms.Application.DTOs;
@@ -19,13 +20,19 @@ public sealed record SaveDesignationRequest(
     Guid? DepartmentId,
     [MaxLength(250)] string? Description);
 
-public sealed record BranchDto(Guid Id, string Name, string Location, string ManagerName, int EmployeeCount, bool IsActive);
+public sealed record BranchDto(Guid Id, string Name, string Location, string ManagerName, int EmployeeCount, bool IsActive,
+    string? City = null, string? State = null, string? StateCode = null, string? Country = null, string? CountryCode = null);
 
 public sealed record SaveBranchRequest(
     [Required, MaxLength(80)] string Name,
     [Required, MaxLength(120)] string Location,
     [Required, MaxLength(120)] string ManagerName,
-    int EmployeeCount);
+    int EmployeeCount,
+    [MaxLength(80)] string? City = null,
+    [MaxLength(80)] string? State = null,
+    [StateCode] string? StateCode = null,
+    [MaxLength(80)] string? Country = null,
+    [CountryCode] string? CountryCode = null);
 
 public sealed record HolidayDto(
     Guid Id,

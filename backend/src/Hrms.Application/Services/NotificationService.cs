@@ -23,7 +23,7 @@ public sealed class NotificationService : INotificationService
         var userId = _currentUser.UserId;
         var employeeId = _currentUser.EmployeeId;
         var userEmail = _currentUser.Email;
-        var isEmployee = string.Equals(_currentUser.Role, "Employee", StringComparison.OrdinalIgnoreCase);
+        var isEmployee = string.Equals(_currentUser.Role, "Employee", StringComparison.OrdinalIgnoreCase) || RoleGuard.IsTeamManager(_currentUser.Role);
 
         if (!userId.HasValue)
         {

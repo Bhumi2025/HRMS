@@ -1,3 +1,4 @@
+import { UnchangedDirective } from '../../shared/unchanged.directive';
 import { CommonModule } from '@angular/common';
 import { Component, OnInit, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
@@ -5,6 +6,7 @@ import { ApiService } from '../../core/api/api.service';
 import { SessionService } from '../../core/services/session.service';
 import { ToastService } from '../../core/services/toast.service';
 import { ConfirmDialogService } from '../../core/services/confirm-dialog.service';
+import { SavedForm } from '../../core/utils/form-changes.util';
 import { SelectComponent, SelectOption } from '../../shared/select.component';
 
 interface Announcement {
@@ -22,7 +24,7 @@ interface Announcement {
 /** Announcements & Notices management. */
 @Component({
   selector: 'app-emp-announcements',
-  imports: [CommonModule, FormsModule, SelectComponent],
+  imports: [CommonModule, FormsModule, SelectComponent, UnchangedDirective],
   template: `
     <div class="announcements-container" style="display: flex; flex-direction: column; flex: 1; height: 100%; min-height: 0;">
       <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 22px; flex-wrap: wrap; gap: 12px; flex-shrink: 0">
@@ -406,7 +408,7 @@ interface Announcement {
           </div>
           <div class="modal-footer">
             <button class="btn btn-outline" type="button" (click)="closeCreateModal()">Cancel</button>
-            <button class="btn btn-primary" type="button" (click)="submitAnnouncement()" [disabled]="isSubmitting()">
+            <button class="btn btn-primary" type="button" (click)="submitAnnouncement()" [disabled]="isSubmitting()" [unchanged]="!!editingId && !savedForm.changed(formValues())">
               {{ isSubmitting() ? 'Saving...' : (editingId ? 'Save Changes' : 'Publish Announcement') }}
             </button>
           </div>
@@ -762,6 +764,12 @@ export class EmpAnnouncementsComponent implements OnInit {
     this.showModal.set(true);
   }
 
+  protected readonly savedForm = new SavedForm();
+
+  protected formValues(): unknown {
+    return [this.formTitle, this.formTag, this.formSeverity, this.formMessage, this.formExpiryMode, this.formExpiryMode === 'custom' ? this.formExpiryDate : ''];
+  }
+
   openEditModal(a: Announcement): void {
     if (!this.canManage()) return;
     this.editingId = a.id ?? null;
@@ -776,6 +784,7 @@ export class EmpAnnouncementsComponent implements OnInit {
       this.formExpiryMode = 'custom';
       this.formExpiryDate = EmpAnnouncementsComponent.toLocalIsoDate(new Date(a.expiresAtUtc));
     }
+    this.savedForm.set(this.formValues());
     this.showModal.set(true);
   }
 
@@ -856,15 +865,16 @@ export class EmpAnnouncementsComponent implements OnInit {
       neverExpire: expiry.neverExpire,
     };
 
-    const action$ = this.editingId
-      ? this.api.updateAnnouncement(this.editingId, payload)
+    const editingId = this.editingId;
+    const action$ = editingId
+      ? this.api.updateAnnouncement(editingId, payload)
       : this.api.createAnnouncement(payload);
 
     action$.subscribe({
       next: () => {
         this.isSubmitting.set(false);
         this.closeCreateModal();
-        this.toast.show(this.editingId ? 'Announcement updated successfully!' : 'Announcement published successfully!', 'success');
+        this.toast.show(editingId ? 'Announcement updated successfully!' : 'Announcement published successfully!', 'success');
         this.editingId = null;
         this.loadAnnouncements();
       },

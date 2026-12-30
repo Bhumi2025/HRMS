@@ -69,8 +69,9 @@ public sealed class LeaveController : ControllerBase
         [FromQuery] LeaveStatus? status,
         [FromQuery] int page = 1,
         [FromQuery] int pageSize = 10,
+        [FromQuery] string? leaveType = null,
         CancellationToken ct = default) =>
-        Ok(await _leave.SearchAsync(search, status, page, pageSize, ct));
+        Ok(await _leave.SearchAsync(search, status, page, pageSize, ct, leaveType));
 
     [HttpGet("requests/employee/{employeeId:guid}")]
     [ProducesResponseType(typeof(IReadOnlyList<LeaveRequestDto>), StatusCodes.Status200OK)]
@@ -126,7 +127,7 @@ public sealed class LeaveController : ControllerBase
         Ok(await _leave.GetBalancesAsync(employeeId, ct));
 
     [HttpGet("balances")]
-    [Authorize(Policy = "HrAdmin")]
+    [Authorize(Policy = "ManagerOrAbove")]
     [ProducesResponseType(typeof(IReadOnlyList<EmployeeLeaveBalanceSummaryDto>), StatusCodes.Status200OK)]
     public async Task<ActionResult<IReadOnlyList<EmployeeLeaveBalanceSummaryDto>>> AllBalances(
         [FromQuery] int? year,

@@ -1418,6 +1418,7 @@ IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_AttendanceRecords_Empl
             }
 
             await db.SaveChangesAsync(ct);
+            await Hrms.Infrastructure.Seed.TeamManagerRole.EnsureAsync(db, ct);
             logger.LogInformation("Seeded standard navigation items and permissions for all roles into tenant database.");
         }
         catch (Exception ex)

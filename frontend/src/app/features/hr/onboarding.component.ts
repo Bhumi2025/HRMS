@@ -12,6 +12,7 @@ import { PermissionService } from '../../core/services/permission.service';
 import { extractApiError, isValidEmail, isValidPhone, validatePersonName, sameNameError } from '../../core/utils/validation.util';
 import { SelectComponent, SelectOption } from '../../shared/select.component';
 import { KeyGroupSelectComponent } from '../../shared/key-select.component';
+import { LocationFieldsComponent, LocationValue, NEW_LOCATION } from '../../shared/location-fields.component';
 import { KeyGroupCacheService } from '../../core/services/key-group-cache.service';
 import { SessionService } from '../../core/services/session.service';
 import { environment } from '../../../environments/environment';
@@ -29,7 +30,7 @@ interface AccountItem {
  */
 @Component({
   selector: 'app-onboarding',
-  imports: [CommonModule, IconDirective, SelectComponent, KeyGroupSelectComponent],
+  imports: [CommonModule, IconDirective, SelectComponent, KeyGroupSelectComponent, LocationFieldsComponent],
   template: `
     <!-- Stepper -->
     <div class="ob-stepper">
@@ -210,18 +211,7 @@ interface AccountItem {
               <label class="form-label">Blood Group</label>
               <app-key-select groupCode="BLOOD_GROUP" [value]="personal().bloodGroup" (valueChange)="patchP('bloodGroup', $event)" width="100%" />
             </div>
-            <div class="form-group">
-              <label class="form-label">City</label>
-              <input class="form-control" placeholder="City" [value]="personal().city" (input)="patchP('city', $any($event.target).value)" />
-            </div>
-            <div class="form-group">
-              <label class="form-label">State</label>
-              <input class="form-control" placeholder="State" [value]="personal().state" (input)="patchP('state', $any($event.target).value)" />
-            </div>
-            <div class="form-group">
-              <label class="form-label">Country</label>
-              <input class="form-control" placeholder="Country" [value]="personal().country" (input)="patchP('country', $any($event.target).value)" />
-            </div>
+            <app-location-fields [value]="personal()" (valueChange)="patchLocation($event)" />
             <div class="form-group" style="grid-column: 1/-1">
               <label class="form-label">Residential Address</label>
               <textarea class="form-control" rows="3" placeholder="Flat, building, street" [value]="personal().address" (input)="patchP('address', $any($event.target).value)"></textarea>
@@ -1794,10 +1784,8 @@ export class OnboardingComponent implements OnInit, OnDestroy {
     gender: '',
     maritalStatus: '',
     bloodGroup: '',
-    city: '',
-    state: '',
-    country: '',
     address: '',
+    ...NEW_LOCATION,
   });
 
   protected readonly job = signal({
@@ -1828,6 +1816,7 @@ export class OnboardingComponent implements OnInit, OnDestroy {
 
   protected readonly roleOptions: SelectOption[] = [
     { v: 'Employee', l: 'Employee (Self-Service Portal)' },
+    { v: 'TeamManager', l: 'Team Manager (own team only)' },
     { v: 'HrManager', l: 'HR Manager' },
   ];
 
@@ -1943,6 +1932,10 @@ export class OnboardingComponent implements OnInit, OnDestroy {
 
   protected patchP(key: keyof ReturnType<typeof this.personal>, value: string): void {
     this.personal.update((p) => ({ ...p, [key]: value }));
+  }
+
+  protected patchLocation(location: LocationValue): void {
+    this.personal.update((p) => ({ ...p, ...(location as typeof NEW_LOCATION) }));
   }
 
   private syncDefaultDesignation(forceReset = false): void {
@@ -2327,7 +2320,7 @@ export class OnboardingComponent implements OnInit, OnDestroy {
     this.dismissOnboardSuccess();
     this.onboardedEmployeeName.set(name);
     this.onboardedEmployeeEmail.set(email);
-    this.onboardedEmployeeRole.set(roleCode === 'HrManager' ? 'HR Manager' : 'Employee');
+    this.onboardedEmployeeRole.set(roleCode === 'HrManager' ? 'HR Manager' : roleCode === 'TeamManager' ? 'Team Manager' : 'Employee');
     this.showOnboardSuccess.set(true);
     this.successPopupTimer = setTimeout(() => {
       this.showOnboardSuccess.set(false);
@@ -2403,7 +2396,9 @@ export class OnboardingComponent implements OnInit, OnDestroy {
       address: personal.address.trim() || null,
       city: personal.city.trim() || null,
       state: personal.state.trim() || null,
+      stateCode: personal.stateCode || null,
       country: personal.country.trim() || null,
+      countryCode: personal.countryCode || null,
       bankName: salary.bankName.trim() || null,
       accountName: `${personal.firstName} ${personal.lastName}`.trim() || null,
       accountNumber: salary.accountNumber.trim() || null,
@@ -2538,10 +2533,8 @@ export class OnboardingComponent implements OnInit, OnDestroy {
       gender: '',
       maritalStatus: '',
       bloodGroup: '',
-      city: '',
-      state: '',
-      country: '',
       address: '',
+      ...NEW_LOCATION,
     });
     const firstShift = this.shiftOptions()[0];
     this.job.set({

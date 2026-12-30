@@ -37,7 +37,18 @@ public class Branch : BaseEntity
 {
     public string Name { get; set; } = string.Empty;
 
+    /// <summary>The street address.</summary>
     public string Location { get; set; } = string.Empty;
+
+    public string? City { get; set; }
+
+    public string? State { get; set; }
+
+    public string? StateCode { get; set; }
+
+    public string? Country { get; set; }
+
+    public string? CountryCode { get; set; }
 
     public string ManagerName { get; set; } = string.Empty;
 

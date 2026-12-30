@@ -1,3 +1,4 @@
+import { UnchangedDirective } from '../../shared/unchanged.directive';
 import { CommonModule } from '@angular/common';
 import { AfterViewInit, Component, ElementRef, OnInit, ViewChild, computed, inject, signal } from '@angular/core';
 import { formatDisplayDate } from '../../core/utils/date.util';
@@ -17,8 +18,10 @@ import { extractApiError } from '../../core/utils/validation.util';
 import { TablePaginationComponent, paginateSlice } from '../../shared/table-pagination.component';
 import { NoAutofillDirective } from '../../shared/no-autofill.directive';
 import { SelectComponent, SelectOption } from '../../shared/select.component';
+import { serverPage } from '../../core/server-page';
 import { serverSearch } from '../../core/server-search';
-import { Observable, map } from 'rxjs';
+import { SavedForm } from '../../core/utils/form-changes.util';
+import { map, tap } from 'rxjs';
 
 export interface ComprehensivePayrollRow {
   empId: string;
@@ -46,7 +49,7 @@ export interface ComprehensivePayrollRow {
 
 @Component({
   selector: 'app-payroll',
-  imports: [CommonModule, FormsModule, IconDirective, TablePaginationComponent, NoAutofillDirective, SelectComponent],
+  imports: [CommonModule, FormsModule, IconDirective, TablePaginationComponent, NoAutofillDirective, SelectComponent, UnchangedDirective],
   template: `
     <div class="flex justify-end items-center" style="margin-bottom: 20px; flex-wrap: wrap; gap: 12px;">
       <div class="flex gap-2">
@@ -200,7 +203,7 @@ export interface ComprehensivePayrollRow {
             </tr>
           </thead>
           <tbody>
-            @for (r of paginatedRows(); track (r.empId + '_' + r.name + '_' + $index)) {
+            @for (r of register.rows(); track (r.empId + '_' + r.name + '_' + $index)) {
               <tr>
                 <td>
                   <div class="table-avatar">
@@ -245,14 +248,14 @@ export interface ComprehensivePayrollRow {
             } @empty {
               <tr>
                 <td colspan="11" style="text-align: center; padding: 24px; color: var(--muted);">
-                  No payroll records found for this period.
+                  {{ register.loaded() ? 'No payroll records found for this period.' : 'Loading payroll…' }}
                 </td>
               </tr>
             }
           </tbody>
         </table>
       </div>
-      <app-table-pagination [total]="filteredRows().length" [page]="payrollPage()" (pageChange)="payrollPage.set($event)" />
+      <app-table-pagination [total]="register.total()" [page]="payrollPage()" (pageChange)="payrollPage.set($event)" />
 
       <!-- Table Footer Actions: View Payslips for Month button behind the table -->
       <div style="display: flex; justify-content: flex-end; align-items: center; padding: 14px 20px; border-top: 1px solid var(--border); background: var(--surface-2);">
@@ -545,7 +548,7 @@ export interface ComprehensivePayrollRow {
           </div>
           <div class="modal-footer">
             <button type="button" class="btn btn-outline" (click)="showGroupModal.set(false)">Cancel</button>
-            <button type="button" class="btn btn-primary" (click)="savePayrollGroup()">Save Group</button>
+            <button type="button" class="btn btn-primary" [unchanged]="!!editingGroupId() && !savedGroup.changed(groupValues())" (click)="savePayrollGroup()">Save Group</button>
           </div>
         </div>
       </div>
@@ -1146,7 +1149,6 @@ export class PayrollComponent implements OnInit, AfterViewInit {
     { l: 'Net Payable', v: '0', c: 'var(--success)' },
   ]);
 
-  protected readonly rows = signal<ComprehensivePayrollRow[]>([]);
 
   protected readonly activeMonthLabel = computed(() => {
     const parts = this.selectedMonth().split('-');
@@ -1185,10 +1187,37 @@ export class PayrollComponent implements OnInit, AfterViewInit {
     return remaining;
   });
 
-  private readonly found = serverSearch(this.searchKeyword, (search) => this.searchRegister(search), this.rows);
-  protected readonly filteredRows = computed(() => {
-    const d = this.selectedDept();
-    return (this.found() ?? this.rows()).filter((r) => !d || r.department === d);
+  private readonly runsLoaded = signal(false);
+  /** The finished run of the chosen month, if there is one. */
+  private readonly monthRun = computed(() => {
+    const [year, month] = this.selectedMonth().split('-').map(Number);
+    return this.payrollRuns().find((r) => r.year === year && r.month === month && r.status !== 'Draft');
+  });
+
+  protected readonly payrollPage = signal(1);
+  /** The finished run, or what the server would pay today, marked Pending. */
+  protected readonly register = serverPage({
+    page: this.payrollPage,
+    active: this.runsLoaded,
+    query: computed(() => ({
+      month: this.selectedMonth(),
+      run: this.monthRun(),
+      search: this.searchKeyword().trim(),
+      department: this.selectedDept(),
+    })),
+    fetch: ({ month: period, run, search, department }, page, pageSize) => {
+      if (run) {
+        return this.api.page<Payslip>(`/payroll/runs/${run.id}/payslips`, { search, department, page, pageSize }).pipe(
+          tap(() => this.showTotals(run.totalGross, run.totalDeductions, run.totalNet)),
+          map((res) => ({ items: res.items.map((p) => this.toRow(p)), total: res.total })),
+        );
+      }
+      const [year, month] = period.split('-').map(Number);
+      return this.api.payrollRunPreviewPage({ month, year, search, department, page, pageSize }).pipe(
+        tap((res) => this.showTotals(res.totalGross, res.totalDeductions, res.totalNet)),
+        map((res) => ({ items: res.rows.map((r) => this.previewToRow(r)), total: res.total ?? res.rows.length })),
+      );
+    },
   });
 
   protected readonly historyYears = computed<string[]>(() => {
@@ -1201,9 +1230,10 @@ export class PayrollComponent implements OnInit, AfterViewInit {
     ...this.historyYears().map((y) => ({ v: y, l: y })),
   ]);
 
+  private readonly departmentNames = signal<string[]>([]);
   protected readonly deptFilterOptions = computed<SelectOption[]>(() => [
     { v: '', l: 'All Departments' },
-    ...[...new Set(this.rows().map((r) => r.department).filter(Boolean))].sort().map((d) => ({ v: d, l: d })),
+    ...this.departmentNames().map((d) => ({ v: d, l: d })),
   ]);
 
   protected readonly paymentMethodOptions: SelectOption[] = [
@@ -1228,9 +1258,7 @@ export class PayrollComponent implements OnInit, AfterViewInit {
     };
   });
 
-  protected readonly payrollPage = signal(1);
   protected readonly historyPage = signal(1);
-  protected readonly paginatedRows = computed(() => paginateSlice(this.filteredRows(), this.payrollPage()));
   protected readonly paginatedRuns = computed(() => paginateSlice(this.filteredHistoryRuns(), this.historyPage()));
 
   protected enableSearchEdit(): void {
@@ -1268,6 +1296,10 @@ export class PayrollComponent implements OnInit, AfterViewInit {
   ngOnInit(): void {
     this.api.company().subscribe({
       next: (c) => this.company.set(c),
+      error: () => { },
+    });
+    this.api.departments().subscribe({
+      next: (list) => this.departmentNames.set((list || []).map((d) => d.name).sort()),
       error: () => { },
     });
     this.loadBackendPayroll();
@@ -1364,40 +1396,15 @@ export class PayrollComponent implements OnInit, AfterViewInit {
   }
 
   private loadBackendPayroll(): void {
-    const [year, month] = this.selectedMonth().split('-').map(Number);
-    const forMonth = this.selectedMonth();
-    const show = (rows: ComprehensivePayrollRow[]): void => {
-      if (forMonth !== this.selectedMonth()) return; // the user has already moved to another month
-      this.rows.set(rows);
-      this.updateKpisFromRows(rows);
-    };
-    const fail = (err: unknown): void => {
-      show([]);
-      this.toast.show(extractApiError(err, 'Could not load the payroll register.'), 'danger');
-    };
-
+    // The register waits until it is known whether the month is finalized.
+    this.runsLoaded.set(false);
     this.api.payrollRuns().subscribe({
       next: (runs) => {
         this.payrollRuns.set(runs || []);
-        const run = this.payrollRuns().find((r) => r.year === year && r.month === month && r.status !== 'Draft');
-        if (run) {
-          this.api.payslipsForRun(run.id).subscribe({ next: (slips) => show(slips.map((p) => this.toRow(p))), error: fail });
-        } else {
-          // Not finalized yet: show what the server would pay today, marked Pending.
-          this.api.payrollRunPreview(month, year).subscribe({ next: (res) => show(res.rows.map((r) => this.previewToRow(r))), error: fail });
-        }
+        this.runsLoaded.set(true);
       },
-      error: fail,
+      error: (err) => this.toast.show(extractApiError(err, 'Could not load the payroll register.'), 'danger'),
     });
-  }
-
-  /** Same source as the register: the finished run, or what the server would pay today. */
-  private searchRegister(search: string): Observable<ComprehensivePayrollRow[]> {
-    const [year, month] = this.selectedMonth().split('-').map(Number);
-    const run = this.payrollRuns().find((r) => r.year === year && r.month === month && r.status !== 'Draft');
-    return run
-      ? this.api.payslipsForRun(run.id, search).pipe(map((slips) => slips.map((p) => this.toRow(p))))
-      : this.api.payrollRunPreview(month, year, 0, false, search).pipe(map((res) => res.rows.map((r) => this.previewToRow(r))));
   }
 
   private toRow(p: Payslip): ComprehensivePayrollRow {
@@ -1492,6 +1499,12 @@ export class PayrollComponent implements OnInit, AfterViewInit {
     this.showGroupModal.set(true);
   }
 
+  protected readonly savedGroup = new SavedForm();
+
+  protected groupValues(): unknown {
+    return [this.groupForm, [...this.groupSelectedEmpIds()].sort()];
+  }
+
   protected editPayrollGroup(g: PayrollGroup): void {
     this.editingGroupId.set(g.id);
     this.groupEmpSearch.set('');
@@ -1509,6 +1522,7 @@ export class PayrollComponent implements OnInit, AfterViewInit {
       payFrequency: g.payFrequency,
       isActive: g.isActive,
     };
+    this.savedGroup.set(this.groupValues());
     this.loadGroupEmployees();
     this.showGroupModal.set(true);
   }
@@ -1609,10 +1623,8 @@ export class PayrollComponent implements OnInit, AfterViewInit {
     this.toast.show('Payroll history exported to CSV.', 'success');
   }
 
-  private updateKpisFromRows(rows: ComprehensivePayrollRow[]): void {
-    const gross = rows.reduce((s, r) => s + r.grossEarnings, 0);
-    const deductions = rows.reduce((s, r) => s + r.deductions, 0);
-    const net = rows.reduce((s, r) => s + r.netPay, 0);
+  /** The totals of the whole month, worked out by the server. */
+  private showTotals(gross = 0, deductions = 0, net = 0): void {
     const sym = this.currencySymbol();
 
     this.kpis.set([
@@ -1998,6 +2010,13 @@ export class PayrollComponent implements OnInit, AfterViewInit {
   }
 
   protected exportCsv(): void {
+    this.register.all().subscribe({
+      next: (rows) => this.downloadRegister(rows),
+      error: (err) => this.toast.show(extractApiError(err, 'Could not export the payroll register.'), 'danger'),
+    });
+  }
+
+  private downloadRegister(records: ComprehensivePayrollRow[]): void {
     const headers = [
       'Emp ID',
       'Name',
@@ -2012,7 +2031,7 @@ export class PayrollComponent implements OnInit, AfterViewInit {
       'Net Pay',
       'Status',
     ];
-    const rows = this.filteredRows().map((r) =>
+    const rows = records.map((r) =>
       [
         r.empId,
         `"${r.name}"`,

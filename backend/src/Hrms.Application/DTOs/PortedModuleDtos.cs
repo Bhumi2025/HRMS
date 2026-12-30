@@ -31,7 +31,9 @@ public sealed record NavigationItemDto(
     string? Badge,
     IReadOnlyList<NavigationItemDto> Children,
     string Code = "",
-    bool IsActive = true);
+    bool IsActive = true,
+    // Whether the signed-in user may change things on this page. Only filled in for their own menu.
+    bool CanEdit = false);
 
 public sealed record SaveNavigationItemRequest(
     Guid? Id,
@@ -63,7 +65,9 @@ public sealed record RoleNavigationDto(
     bool IsView,
     bool IsCreate,
     bool IsEdit,
-    bool IsDelete);
+    bool IsDelete,
+    // "none" or "view" when the role can never have more than that on this page; null when it is free to set.
+    string? Limit = null);
 
 public sealed record SaveRolePermissionItem(
     Guid NavigationItemId,

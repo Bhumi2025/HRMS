@@ -1,3 +1,4 @@
+import { UnchangedDirective } from '../../shared/unchanged.directive';
 import { switchMap } from 'rxjs';
 import { CommonModule } from '@angular/common';
 import { Component, OnInit, computed, inject, signal } from '@angular/core';
@@ -9,14 +10,15 @@ import { ToastService } from '../../core/services/toast.service';
 import { UiService } from '../../core/services/ui.service';
 import { NotificationStateService } from '../../core/services/notification-state.service';
 import { SelectComponent, SelectOption } from '../../shared/select.component';
-import { TablePaginationComponent, paginateSlice } from '../../shared/table-pagination.component';
+import { TablePaginationComponent } from '../../shared/table-pagination.component';
 import { NoAutofillDirective } from '../../shared/no-autofill.directive';
-import { serverSearch } from '../../core/server-search';
+import { serverPage } from '../../core/server-page';
+import { SavedForm } from '../../core/utils/form-changes.util';
 
 @Component({
   selector: 'app-offboarding',
   standalone: true,
-  imports: [CommonModule, FormsModule, IconDirective, SelectComponent, TablePaginationComponent, NoAutofillDirective],
+  imports: [CommonModule, FormsModule, IconDirective, SelectComponent, TablePaginationComponent, NoAutofillDirective, UnchangedDirective],
   template: `
     <!-- KPI Summary Row -->
     <div class="grid-5" style="margin-bottom: 20px;">
@@ -133,7 +135,7 @@ import { serverSearch } from '../../core/server-search';
             </tr>
           </thead>
           <tbody>
-            @for (rec of paginatedRecords(); track rec.id) {
+            @for (rec of records.rows(); track rec.id) {
               <tr>
                 <td>
                   <div class="table-avatar">
@@ -189,7 +191,7 @@ import { serverSearch } from '../../core/server-search';
               <tr>
                 <td colspan="8" style="text-align: center; padding: 36px 20px; color: var(--muted);">
                   <div style="font-size: 13px; font-weight: 500;">
-                    {{ records().length === 0 ? 'No offboarding records found. Click "+ Initiate Offboarding" to begin.' : 'No records match your search filters.' }}
+                    {{ !records.loaded() ? 'Loading offboarding records…' : !searchQuery() && !statusFilter() ? 'No offboarding records found. Click "+ Initiate Offboarding" to begin.' : 'No records match your search filters.' }}
                   </div>
                 </td>
               </tr>
@@ -197,7 +199,7 @@ import { serverSearch } from '../../core/server-search';
           </tbody>
         </table>
       </div>
-      <app-table-pagination [total]="filteredRecords().length" [page]="page()" (pageChange)="page.set($event)" />
+      <app-table-pagination [total]="records.total()" [page]="page()" (pageChange)="page.set($event)" />
     </div>
 
     <!-- Modal: Initiate Offboarding -->
@@ -388,7 +390,7 @@ import { serverSearch } from '../../core/server-search';
           <button class="btn btn-outline" [disabled]="isSubmitting()" (click)="ui.close('manageOffboardingModal')">Cancel</button>
 
           <div style="display: flex; gap: 8px;">
-            <button class="btn btn-outline" [disabled]="isSubmitting()" (click)="saveProgress()">
+            <button class="btn btn-outline" [disabled]="isSubmitting()" [unchanged]="!savedManage.changed(manageForm)" (click)="saveProgress()">
               {{ isSubmitting() ? 'Saving...' : 'Save Progress' }}
             </button>
             <button class="btn btn-success" [disabled]="isSubmitting()" (click)="completeExit()">
@@ -425,7 +427,6 @@ export class OffboardingComponent implements OnInit {
   protected readonly toast = inject(ToastService);
   protected readonly notifState = inject(NotificationStateService);
 
-  protected readonly records = signal<OffboardingRecord[]>([]);
   protected readonly summary = signal<OffboardingSummary>({
     total: 0,
     pending: 0,
@@ -490,13 +491,12 @@ export class OffboardingComponent implements OnInit {
     })),
   );
 
-  private readonly found = serverSearch(this.searchQuery, (search) => this.api.offboardings({ search }), this.records);
-  protected readonly filteredRecords = computed(() => {
-    const s = this.statusFilter().toLowerCase();
-    return (this.found() ?? this.records()).filter((r) => !s || r.status.toLowerCase() === s);
-  });
   protected readonly page = signal(1);
-  protected readonly paginatedRecords = computed(() => paginateSlice(this.filteredRecords(), this.page()));
+  protected readonly records = serverPage({
+    page: this.page,
+    query: computed(() => ({ search: this.searchQuery().trim(), status: this.statusFilter() })),
+    fetch: (query, page, pageSize) => this.api.page<OffboardingRecord>('/offboarding', { ...query, page, pageSize }),
+  });
 
   ngOnInit(): void {
     this.loadData();
@@ -504,10 +504,7 @@ export class OffboardingComponent implements OnInit {
   }
 
   protected loadData(): void {
-    this.api.offboardings().subscribe({
-      next: (list) => this.records.set(list || []),
-      error: () => this.records.set([]),
-    });
+    this.records.reload();
 
     this.api.offboardingSummary().subscribe({
       next: (s) => this.summary.set(s),
@@ -586,6 +583,8 @@ export class OffboardingComponent implements OnInit {
       });
   }
 
+  protected readonly savedManage = new SavedForm();
+
   protected openManageModal(rec: OffboardingRecord): void {
     this.activeRecord.set(rec);
     this.manageError.set('');
@@ -593,6 +592,7 @@ export class OffboardingComponent implements OnInit {
     this.manageForm.accessRevoked = rec.accessRevoked;
     this.manageForm.finalSettlementProcessed = rec.finalSettlementProcessed;
     this.manageForm.notes = rec.handoverNotes || '';
+    this.savedManage.set(this.manageForm);
     this.ui.open('manageOffboardingModal');
   }
 

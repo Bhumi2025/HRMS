@@ -282,6 +282,10 @@ public sealed class CompanyService : ICompanyService
         settings.FoundedYear = request.FoundedYear ?? 2018;
         settings.Website = request.Website?.Trim() ?? string.Empty;
         settings.Address = request.Address?.Trim() ?? string.Empty;
+        // State came later, so a caller that does not know it must not wipe it.
+        settings.CountryCode = LocationCodes.Resolve(request.CountryCode, request.Country, settings.Country, settings.CountryCode);
+        settings.StateCode = LocationCodes.Resolve(request.StateCode, request.State ?? settings.State, settings.State, settings.StateCode);
+        if (request.State is not null) settings.State = string.IsNullOrWhiteSpace(request.State) ? null : request.State.Trim();
         settings.City = request.City?.Trim() ?? string.Empty;
         settings.Country = request.Country?.Trim() ?? string.Empty;
         settings.Phone = request.Phone?.Trim() ?? string.Empty;
@@ -327,7 +331,10 @@ public sealed class CompanyService : ICompanyService
         s.WorkingDaysPerWeek,
         s.OfficeLatitude,
         s.OfficeLongitude,
-        s.OfficeRadiusMeters);
+        s.OfficeRadiusMeters,
+        s.State,
+        s.CountryCode,
+        s.StateCode);
 }
 
 public sealed class TaskService : ITaskService

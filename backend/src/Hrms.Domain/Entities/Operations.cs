@@ -22,7 +22,13 @@ public class CompanySettings : BaseEntity
 
     public string City { get; set; } = string.Empty;
 
+    public string? State { get; set; }
+
     public string Country { get; set; } = string.Empty;
+
+    public string? CountryCode { get; set; }
+
+    public string? StateCode { get; set; }
 
     public string Phone { get; set; } = string.Empty;
 

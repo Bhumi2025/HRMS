@@ -37,8 +37,8 @@ public sealed class AttendanceService : IAttendanceService
 
     public async Task<AttendanceSummaryDto> GetSummaryAsync(CancellationToken ct = default)
     {
-        var scope = _currentUser.SelfServiceScope();
-        var records = (await LoadLatestDayAsync(ct)).Where(r => scope is null || r.EmployeeId == scope).ToList();
+        var scope = _currentUser.TeamScope();
+        var records = (await LoadLatestDayAsync(ct)).Where(r => scope is null || scope.Contains(r.EmployeeId)).ToList();
         return new AttendanceSummaryDto(
             records.Count(r => r.Status == AttendanceStatus.Present || r.Status == AttendanceStatus.HalfDay),
             records.Count(r => r.Status == AttendanceStatus.Absent),
@@ -52,16 +52,16 @@ public sealed class AttendanceService : IAttendanceService
         int month,
         CancellationToken ct = default)
     {
-        _currentUser.EnsureCanAccessEmployee(employeeId);
+        _currentUser.EnsureCanViewEmployee(employeeId);
         var records = await _uow.Attendance.ListForEmployeeMonthAsync(employeeId, year, month, ct);
         return records.Select(ToDto).ToList();
     }
 
     public async Task<IReadOnlyList<AttendanceRecordDto>> GetTodayAsync(CancellationToken ct = default)
     {
-        var scope = _currentUser.SelfServiceScope();
+        var scope = _currentUser.TeamScope();
         var records = await LoadLatestDayAsync(ct);
-        return records.Where(r => scope is null || r.EmployeeId == scope).Select(ToDto).ToList();
+        return records.Where(r => scope is null || scope.Contains(r.EmployeeId)).Select(ToDto).ToList();
     }
 
     public async Task<IReadOnlyList<MonthlyMusterDayDto>> GetMusterAsync(
@@ -70,7 +70,7 @@ public sealed class AttendanceService : IAttendanceService
         int month,
         CancellationToken ct = default)
     {
-        _currentUser.EnsureCanAccessEmployee(employeeId);
+        _currentUser.EnsureCanViewEmployee(employeeId);
         var (tz, _, maxPunchDurationHours) = await GetCompanyTimeZoneAsync(ct);
         var settings = await _uow.CompanySettings.FirstOrDefaultAsync(
             _uow.CompanySettings.Query().OrderBy(c => c.CreatedAtUtc), ct);
@@ -418,11 +418,33 @@ public sealed class AttendanceService : IAttendanceService
         return result;
     }
 
-    public async Task<IReadOnlyList<RegularizationDto>> GetRegularizationsAsync(CancellationToken ct = default)
+    public async Task<IReadOnlyList<RegularizationDto>> GetRegularizationsAsync(CancellationToken ct = default, ApprovalStatus? status = null)
     {
-        var scope = _currentUser.SelfServiceScope();
-        var items = await _uow.Regularizations.ListWithEmployeeAsync(ct);
-        return items.Where(r => scope is null || r.EmployeeId == scope).Select(ToRegularizationDto).ToList();
+        var (items, _) = await _uow.Regularizations.SearchAsync(status, 1, int.MaxValue, ct, _currentUser.TeamScope());
+        return items.Select(ToRegularizationDto).ToList();
+    }
+
+    public async Task<PagedResult<RegularizationDto>> SearchRegularizationsAsync(
+        ApprovalStatus? status, int page, int pageSize, CancellationToken ct = default)
+    {
+        var (safePage, safeSize) = Paging.Normalise(page, pageSize);
+        var (items, total) = await _uow.Regularizations.SearchAsync(status, safePage, safeSize, ct, _currentUser.TeamScope());
+        return new PagedResult<RegularizationDto>(items.Select(ToRegularizationDto).ToList(), total, safePage, safeSize);
+    }
+
+    public async Task<DailyAttendancePageDto> GetDailyPageAsync(
+        DateOnly? date, string? search, string? status, int page, int pageSize, CancellationToken ct = default)
+    {
+        var day = await GetTodayOverviewAsync(date, search, ct);
+        static string Key(string? text) => (text ?? "").Replace(" ", "").ToLowerInvariant();
+        var wanted = Key(status);
+        var (safePage, safeSize) = Paging.Normalise(page, pageSize);
+        IReadOnlyList<AttendancePersonDto> rows = day.Present.Concat(day.OnLeave).Concat(day.Absent)
+            .Where(p => wanted.Length == 0 || Key(p.Status) == wanted)
+            .ToList();
+        var shown = rows.ToPage(safePage, safeSize);
+        return new DailyAttendancePageDto(
+            day.PresentCount, day.AbsentCount, day.OnLeaveCount, day.LateCount, shown.Items, shown.Total, safePage, safeSize);
     }
 
     private static string? NormalizeDayType(string? raw)
@@ -521,6 +543,8 @@ public sealed class AttendanceService : IAttendanceService
         }
         else
         {
+            await TeamAccess.NotifyManagerAsync(_uow, emp, "Team Attendance Correction",
+                $"{empName} asked to correct their attendance for {request.Date:MMM d, yyyy}: {request.Reason}", ct);
             await _uow.Notifications.AddAsync(new Notification
             {
                 IconKey = "clock",
@@ -894,6 +918,7 @@ public sealed class AttendanceService : IAttendanceService
     {
         var entity = await _uow.Regularizations.GetWithEmployeeAsync(id, ct)
                      ?? throw NotFoundException.For("Regularization request", id);
+        _currentUser.EnsureCanDecideFor(entity.EmployeeId);
 
         if (entity.Status != ApprovalStatus.Pending)
         {
@@ -1059,11 +1084,12 @@ public sealed class AttendanceService : IAttendanceService
         return (maxHours, targetHours, lateGrace, shiftStart, isOvernight);
     }
 
+    /// <summary>For showing punches only; recording one checks the employee itself.</summary>
     private async Task<Guid?> ResolveSelfOrExplicitEmployeeIdOrNullAsync(Guid? explicitId, CancellationToken ct)
     {
         if (explicitId is { } id && id != Guid.Empty)
         {
-            _currentUser.EnsureCanAccessEmployee(id);
+            _currentUser.EnsureCanViewEmployee(id);
             return id;
         }
         if (_currentUser.EmployeeId is { } own && own != Guid.Empty) return own;
@@ -1991,7 +2017,8 @@ public sealed class AttendanceService : IAttendanceService
         var localToday = DateOnly.FromDateTime(localNow);
         var target = targetDate ?? localToday;
 
-        var employees = await _uow.Employees.ListWithDepartmentAsync(ct);
+        var scope = _currentUser.TeamScope();
+        var employees = (await _uow.Employees.ListWithDepartmentAsync(ct)).Where(e => scope is null || scope.Contains(e.Id)).ToList();
         var dateRecords = await _uow.Attendance.ToListAsync(
             _uow.Attendance.Query()
                 .Where(a => a.Date == target)

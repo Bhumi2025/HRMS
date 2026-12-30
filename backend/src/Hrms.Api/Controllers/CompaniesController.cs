@@ -1,3 +1,4 @@
+using Hrms.Api.Services;
 using Hrms.Application.Common;
 using Hrms.Application.Abstractions.Services;
 using Hrms.Application.DTOs;
@@ -25,6 +26,7 @@ public sealed class CompaniesController : ControllerBase
 
     /// <summary>Lists companies with provisioning and invitation status.</summary>
     [HttpGet]
+    [Paged]
     [ProducesResponseType(typeof(IReadOnlyList<CompanyListItemDto>), StatusCodes.Status200OK)]
     public async Task<ActionResult<IReadOnlyList<CompanyListItemDto>>> List(
         [FromQuery] string? search,

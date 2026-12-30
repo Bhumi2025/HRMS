@@ -88,6 +88,8 @@ public sealed class DatabaseMigrationCopyTests
 
                 await using var tenantCtx = new HrmsDbContext(tenantOpts);
 
+                var addressesBefore = await SavedAddressesAsync(tenantConnStr);
+
                 // First run (exactly as DatabaseBootstrap startup does)
                 await tenantCtx.Database.MigrateAsync();
                 await tenantCtx.Database.ExecuteSqlRawAsync(DatabaseBootstrap.EnsureSchemaSql);
@@ -102,6 +104,9 @@ public sealed class DatabaseMigrationCopyTests
                 Assert.Contains("20261019044109_test", appliedTenant);
                 Assert.Contains("20261019044255_test1", appliedTenant);
                 Assert.Contains("20261019085803_PortedEntitiesAndPunches", appliedTenant);
+
+                // Saved addresses must come through the upgrade unchanged
+                Assert.Equal(addressesBefore, await SavedAddressesAsync(tenantConnStr));
 
                 // Verify all new columns exist in INFORMATION_SCHEMA.COLUMNS
                 await using (var conn = new SqlConnection(tenantConnStr))
@@ -139,6 +144,16 @@ public sealed class DatabaseMigrationCopyTests
                         ("LeaveRequests", "HalfDaySession"),
                         ("LeaveRequests", "ChangeLog"),
                         ("AttendanceBulkActions", "Reason"),
+                        ("Employees", "CountryCode"),
+                        ("Employees", "StateCode"),
+                        ("CompanySettings", "State"),
+                        ("CompanySettings", "CountryCode"),
+                        ("CompanySettings", "StateCode"),
+                        ("Branches", "City"),
+                        ("Branches", "State"),
+                        ("Branches", "StateCode"),
+                        ("Branches", "Country"),
+                        ("Branches", "CountryCode"),
                     };
 
                     foreach (var (table, col) in expectedColumns)
@@ -199,6 +214,28 @@ public sealed class DatabaseMigrationCopyTests
             catch { }
             try { Directory.Delete(tempDir, true); } catch { }
         }
+    }
+
+    /// <summary>Every address saved in the database, using only the columns that existed before the country and state codes.</summary>
+    private static async Task<List<string>> SavedAddressesAsync(string connectionString)
+    {
+        await using var conn = new SqlConnection(connectionString);
+        await conn.OpenAsync();
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            SELECT 'E', CONVERT(nvarchar(36), Id), Address, City, State, Country FROM Employees
+            UNION ALL SELECT 'C', CONVERT(nvarchar(36), Id), Address, City, NULL, Country FROM CompanySettings
+            UNION ALL SELECT 'B', CONVERT(nvarchar(36), Id), Location, NULL, NULL, NULL FROM Branches
+            ORDER BY 1, 2;
+            """;
+        var rows = new List<string>();
+        await using var reader = await cmd.ExecuteReaderAsync();
+        while (await reader.ReadAsync())
+        {
+            rows.Add(string.Join("|", Enumerable.Range(0, reader.FieldCount).Select(n => reader.IsDBNull(n) ? "<null>" : reader.GetString(n))));
+        }
+
+        return rows;
     }
 
     private static async Task ExecAsync(SqlConnection conn, string sql)

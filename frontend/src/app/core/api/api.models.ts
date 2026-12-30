@@ -78,7 +78,9 @@ export interface EmployeeDetail {
   address?: string | null;
   city?: string | null;
   state?: string | null;
+  stateCode?: string | null;
   country?: string | null;
+  countryCode?: string | null;
   departmentId: string;
   department: string;
   designationId?: string | null;
@@ -474,7 +476,10 @@ export interface CompanySettings {
   website?: string | null;
   address?: string | null;
   city?: string | null;
+  state?: string | null;
+  stateCode?: string | null;
   country?: string | null;
+  countryCode?: string | null;
   phone?: string | null;
   hrEmail: string;
   payrollCurrency?: string | null;
@@ -500,7 +505,10 @@ export interface SaveCompanySettingsRequest {
   website?: string | null;
   address?: string | null;
   city?: string | null;
+  state?: string | null;
+  stateCode?: string | null;
   country?: string | null;
+  countryCode?: string | null;
   phone?: string | null;
   payrollCurrency?: string | null;
   logoUrl?: string | null;
@@ -740,6 +748,10 @@ export interface PayrollRunPreview {
   holidayCount: number;
   defaultReductionPercent: number;
   rows: PayrollRunPreviewRow[];
+  total?: number;
+  totalGross?: number;
+  totalDeductions?: number;
+  totalNet?: number;
 }
 
 export interface OvertimeReportRow {
@@ -778,7 +790,13 @@ export interface CompanyItemDto {
 export interface BranchDto {
   id: string;
   name: string;
+  /** The street address. */
   location: string;
+  city?: string | null;
+  state?: string | null;
+  stateCode?: string | null;
+  country?: string | null;
+  countryCode?: string | null;
   managerName: string;
   employeeCount: number;
   isActive: boolean;
@@ -951,6 +969,18 @@ export interface AttendancePerson {
   workHours?: number;
   status?: string | null;
   leaveReason?: string | null;
+}
+
+/** One page of the daily punch log. The counts are for the whole day. */
+export interface DailyAttendancePage {
+  presentCount: number;
+  absentCount: number;
+  onLeaveCount: number;
+  lateCount: number;
+  items: AttendancePerson[];
+  total: number;
+  page: number;
+  pageSize: number;
 }
 
 export interface TodayAttendanceOverview {
@@ -1281,6 +1311,8 @@ export interface NavigationItem {
   children: NavigationItem[];
   code?: string;
   isActive?: boolean;
+  /** Only filled in for the signed-in user's own menu. */
+  canEdit?: boolean;
 }
 
 export interface SaveNavigationItemRequest {
@@ -1317,6 +1349,8 @@ export interface RoleNavigationPermission {
   isCreate: boolean;
   isEdit: boolean;
   isDelete: boolean;
+  /** 'none' or 'view' when this role can never have more than that on this page. */
+  limit?: 'none' | 'view' | null;
 }
 
 export interface SaveRolePermissionItem {

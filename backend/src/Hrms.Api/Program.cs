@@ -132,7 +132,8 @@ builder.Services.AddAuthorization(options =>
             return true;
 
         // Custom roles: allowed past basic policy check; PermissionAuthorizationFilter validates granular module permissions
-        return !role.Equals("Employee", StringComparison.OrdinalIgnoreCase);
+        // A Team Manager works through ManagerOrAbove, on endpoints that limit the answer to their team.
+        return !role.Equals("Employee", StringComparison.OrdinalIgnoreCase) && !RoleGuard.IsTeamManager(role);
     }));
 
     options.AddPolicy("ManagerOrAbove", policy => policy.RequireAssertion(ctx =>

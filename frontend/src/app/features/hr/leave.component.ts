@@ -1,3 +1,4 @@
+import { UnchangedDirective } from '../../shared/unchanged.directive';
 import { CommonModule } from '@angular/common';
 import { AfterViewInit, Component, ElementRef, OnInit, ViewChild, computed, inject, signal } from '@angular/core';
 import { formatDisplayDate, localIsoDate } from '../../core/utils/date.util';
@@ -18,7 +19,8 @@ import { SelectComponent, SelectOption } from '../../shared/select.component';
 import { TablePaginationComponent, paginateSlice } from '../../shared/table-pagination.component';
 import { NoAutofillDirective } from '../../shared/no-autofill.directive';
 import { HALF_DAY_OPTIONS, halfDayLabel, summarizeLeaveHolidays } from '../../shared/leave-holiday.util';
-import { serverSearch } from '../../core/server-search';
+import { serverPage } from '../../core/server-page';
+import { SavedForm } from '../../core/utils/form-changes.util';
 import { map } from 'rxjs';
 
 interface LeaveRequest {
@@ -54,7 +56,7 @@ const CARRY_ALL = 365;
 /** Leave Management — ported from pages/leave.html. */
 @Component({
   selector: 'app-leave',
-  imports: [CommonModule, FormsModule, IconDirective, SelectComponent, TablePaginationComponent, NoAutofillDirective],
+  imports: [CommonModule, FormsModule, IconDirective, SelectComponent, TablePaginationComponent, NoAutofillDirective, UnchangedDirective],
   template: `
     @if (isAdmin()) {
       <div class="card" style="margin-bottom: 16px; overflow: hidden; display: flex; flex-direction: column;">
@@ -127,12 +129,15 @@ const CARRY_ALL = 365;
         <app-table-pagination [total]="leaveTypes().length" [page]="typesPage()" (pageChange)="typesPage.set($event)" />
       </div>
 
+    }
+
+    @if (isAdmin() || session.isTeamManager()) {
       <!-- Employee Leave Balances & Adjustments -->
       <div class="card" style="margin-bottom: 16px; overflow: visible; display: flex; flex-direction: column;">
         <div class="card-header" style="overflow: visible; flex-wrap: wrap; gap: 8px;">
           <div>
-            <div class="card-title">Leave Balances &amp; Adjustments</div>
-            <div style="font-size: 12px; color: var(--muted);">View employee leave quotas &amp; manually credit or deduct leave days.</div>
+            <div class="card-title">{{ isAdmin() ? 'Leave Balances & Adjustments' : 'Team Leave Balances' }}</div>
+            <div style="font-size: 12px; color: var(--muted);">{{ isAdmin() ? 'View employee leave quotas & manually credit or deduct leave days.' : 'Leave left for you and everyone who reports to you.' }}</div>
           </div>
           <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
             <app-select
@@ -154,7 +159,7 @@ const CARRY_ALL = 365;
                 <th>Employee</th>
                 <th>Department</th>
                 <th>Leave Balances (Remaining / Total)</th>
-                <th style="text-align: right;">Action</th>
+                @if (isAdmin()) { <th style="text-align: right;">Action</th> }
               </tr>
             </thead>
             <tbody>
@@ -192,7 +197,7 @@ const CARRY_ALL = 365;
                       }
                     </div>
                   </td>
-                  <td style="text-align: right;">
+                  @if (isAdmin()) { <td style="text-align: right;">
                     @if (perms.canEdit('Leave')) {
                       @if (!session.isOwnRequest(row.employeeId)) {
                         <button type="button" class="btn btn-outline btn-sm" (click)="openAdjustModal(row.employeeId)">Adjust</button>
@@ -200,7 +205,7 @@ const CARRY_ALL = 365;
                         <span style="font-size: 12px; color: var(--muted);">Someone else must change this</span>
                       }
                     }
-                  </td>
+                  </td> }
                 </tr>
               } @empty {
                 <tr>
@@ -286,7 +291,7 @@ const CARRY_ALL = 365;
             </tr>
           </thead>
           <tbody>
-            @for (r of paginatedRequests(); track r.apiId || ($index + '-' + r.n + '-' + r.f)) {
+            @for (r of requests.rows(); track r.apiId || ($index + '-' + r.n + '-' + r.f)) {
               <tr>
                 <td>
                   <div class="table-avatar">
@@ -311,7 +316,7 @@ const CARRY_ALL = 365;
                     @if (canEditRequest(r)) {
                       <button class="btn btn-ghost btn-sm" data-tooltip="Edit" aria-label="Edit leave" (click)="openEditRequest(r)"><span [appIcon]="'edit'"></span></button>
                     }
-                    @if (r.s === 'Pending') {
+                    @if (r.s === 'Pending' && perms.canDecideFor(r.api?.employeeId)) {
                       @if (!session.isOwnRequest(r.api?.employeeId)) {
                         <button class="tbl-btn success" data-tooltip="Approve" (click)="action(r, 'Approved')"><span [appIcon]="'check'"></span></button>
                       }
@@ -348,7 +353,7 @@ const CARRY_ALL = 365;
           </tbody>
         </table>
       </div>
-      <app-table-pagination [total]="filtered().length" [page]="requestsPage()" (pageChange)="requestsPage.set($event)" />
+      <app-table-pagination [total]="requests.total()" [page]="requestsPage()" (pageChange)="requestsPage.set($event)" />
     </div>
 
     <!-- View Modal -->
@@ -378,7 +383,7 @@ const CARRY_ALL = 365;
                 <span style="font-size: 12px; font-weight: 600">Status</span>
                 <span class="badge" [class]="leaveClass(r.s)" style="font-size: 12px">{{ r.s }}</span>
               </div>
-              @if (r.s === 'Pending' && (perms.canEdit('Leave') || perms.canEdit('Approvals'))) {
+              @if (r.s === 'Pending' && (perms.canEdit('Leave') || perms.canEdit('Approvals')) && perms.canDecideFor(r.api?.employeeId)) {
                 <div class="modal-footer" style="padding: 12px 0 0; border-top: 1px solid var(--border); margin-top: 12px">
                   @if (!session.isOwnRequest(r.api?.employeeId)) {
                     <button class="btn btn-success" (click)="action(r, 'Approved'); ui.close('leaveViewModal')">
@@ -510,7 +515,7 @@ const CARRY_ALL = 365;
           </div>
           <div class="modal-footer">
             <button class="btn btn-outline" (click)="ui.close('ltModal')">Cancel</button>
-            <button class="btn btn-primary" (click)="saveType()"><span [appIcon]="'check'"></span> Save</button>
+            <button class="btn btn-primary" [unchanged]="!!typeForm().id && !savedType.changed(typeForm())" (click)="saveType()"><span [appIcon]="'check'"></span> Save</button>
           </div>
         </div>
       </div>
@@ -632,7 +637,7 @@ const CARRY_ALL = 365;
         </div>
         <div class="modal-footer">
           <button class="btn btn-outline" (click)="ui.close('applyModal')">Cancel</button>
-          <button class="btn btn-primary" (click)="submitApply()">{{ editingRequest() ? 'Save Changes' : 'Submit Request' }}</button>
+          <button class="btn btn-primary" [unchanged]="!!editingRequest() && !savedRequest.changed(requestValues())" (click)="submitApply()">{{ editingRequest() ? 'Save Changes' : 'Submit Request' }}</button>
         </div>
       </div>
     </div>
@@ -797,7 +802,7 @@ const CARRY_ALL = 365;
           </div>
           <div class="modal-footer">
             <button type="button" class="btn btn-outline" (click)="showHolidayModal.set(false)" [disabled]="savingHoliday()">Cancel</button>
-            <button type="button" class="btn btn-primary" (click)="saveHolidayItem()" [disabled]="savingHoliday()">
+            <button type="button" class="btn btn-primary" (click)="saveHolidayItem()" [disabled]="savingHoliday()" [unchanged]="!!editingHolidayId() && !savedHoliday.changed(holidayForm)">
               {{ savingHoliday() ? 'Saving...' : 'Save Holiday' }}
             </button>
           </div>
@@ -888,7 +893,6 @@ export class LeaveComponent implements OnInit, AfterViewInit {
     { v: 'no', l: 'No - Unpaid' },
   ];
 
-  protected readonly requests = signal<LeaveRequest[]>([]);
   protected readonly leaveTypes = signal<LeaveType[]>([]);
   protected readonly typesPage = signal(1);
   protected readonly paginatedLeaveTypes = computed(() => paginateSlice(this.leaveTypes(), this.typesPage()));
@@ -983,6 +987,9 @@ export class LeaveComponent implements OnInit, AfterViewInit {
   };
 
   protected readonly typeForm = signal<LeaveType>(this.newType());
+  protected readonly savedType = new SavedForm();
+  protected readonly savedRequest = new SavedForm();
+  protected readonly savedHoliday = new SavedForm();
   protected readonly viewTarget = signal<LeaveRequest | null>(null);
   protected readonly rejectTarget = signal<LeaveRequest | null>(null);
   protected readonly rejectionReason = signal('');
@@ -1010,6 +1017,10 @@ export class LeaveComponent implements OnInit, AfterViewInit {
     return !!r.api && (r.s === 'Pending' || r.s === 'Approved') && this.perms.canEdit('Leave');
   }
 
+  protected requestValues(): unknown {
+    return [this.applyType(), this.applyFrom(), this.applyTo(), this.half(), this.applyReason()];
+  }
+
   protected openEditRequest(r: LeaveRequest): void {
     const saved = r.api!;
     this.openApplyModal();
@@ -1019,6 +1030,7 @@ export class LeaveComponent implements OnInit, AfterViewInit {
     this.applyTo.set(saved.toDate.slice(0, 10));
     this.half.set(saved.isHalfDay ? (saved.halfDaySession ?? '') : '');
     this.applyReason.set(saved.reason);
+    this.savedRequest.set(this.requestValues());
     this.selectedApplyBalances.set([]);
     this.loadSelectedApplyBalances(saved.employeeId);
   }
@@ -1083,28 +1095,22 @@ export class LeaveComponent implements OnInit, AfterViewInit {
   protected readonly calculatedDays = computed(() => (this.isHalfDay() ? 0.5 : this.holidaySummary().leaveDays));
   protected readonly showDate = formatDisplayDate;
 
-  private readonly found = serverSearch(
-    this.search,
-    (search) => this.api.leaveRequests({ search, page: 1, pageSize: 500 }).pipe(map((page) => page.items.map((r) => this.toRequest(r)))),
-    this.requests,
-  );
-
-  protected readonly filtered = computed(() => {
-    const t = this.typeFilter().toLowerCase().trim();
-    const s = this.statusFilter().toLowerCase().trim();
-    return (this.found() ?? this.requests())
-      .filter((r) => (!t || r.t.toLowerCase().includes(t)) && (!s || r.s.toLowerCase() === s))
-      .sort((a, b) => (a.s === 'Pending' ? 0 : 1) - (b.s === 'Pending' ? 0 : 1));
-  });
   protected readonly requestsPage = signal(1);
-  protected readonly paginatedRequests = computed(() => paginateSlice(this.filtered(), this.requestsPage()));
+  /** Pending requests first, then the newest. Search, filters and paging happen on the server. */
+  protected readonly requests = serverPage({
+    page: this.requestsPage,
+    query: computed(() => ({ search: this.search().trim(), leaveType: this.typeFilter(), status: this.statusFilter() })),
+    fetch: (query, page, pageSize) =>
+      this.api.leaveRequests({ ...query, page, pageSize }).pipe(
+        map((res) => ({ items: res.items.map((r) => this.toRequest(r)), total: res.total })),
+      ),
+  });
 
   ngOnInit(): void {
     this.loadTypes();
-    this.loadRequests();
     this.loadEmployees();
     this.loadHolidays();
-    if (this.isAdmin()) {
+    if (this.isAdmin() || this.session.isTeamManager()) {
       this.loadLeaveBalances();
     }
 
@@ -1206,6 +1212,7 @@ export class LeaveComponent implements OnInit, AfterViewInit {
         location: existing.location || '',
         description: existing.description || '',
       };
+      this.savedHoliday.set(this.holidayForm);
     } else {
       this.editingHolidayId.set(null);
       this.holidayForm = {
@@ -1264,7 +1271,7 @@ export class LeaveComponent implements OnInit, AfterViewInit {
   }
 
   protected loadLeaveBalances(): void {
-    if (!this.isAdmin()) return;
+    if (!this.isAdmin() && !this.session.isTeamManager()) return;
     const empId = this.balanceFilterEmpId() || undefined;
     this.api.allLeaveBalances(this.balanceYear(), empId).subscribe({
       next: (list) => this.employeeBalances.set(list || []),
@@ -1344,12 +1351,7 @@ export class LeaveComponent implements OnInit, AfterViewInit {
   }
 
   private loadRequests(): void {
-    this.api.leaveRequests({ page: 1, pageSize: 500 }).subscribe({
-      next: (page) => this.requests.set(page.items.map((r) => this.toRequest(r))),
-      error: () => {
-        /* API offline — keep the demo requests. */
-      },
-    });
+    this.requests.reload();
   }
 
   private toRequest(r: ApiLeaveRequest): LeaveRequest {
@@ -1455,18 +1457,13 @@ export class LeaveComponent implements OnInit, AfterViewInit {
 
     if (!r.apiId) {
       this.isRejecting.set(false);
-      this.requests.update((list) => list.map((x) => (x === r ? { ...x, s: 'Rejected', decisionNote: reason } : x)));
-      this.ui.close('leaveRejectModal');
-      this.toast.show('Leave rejected', 'danger');
       return;
     }
 
     this.api.rejectLeave(r.apiId, reason).subscribe({
-      next: (updated) => {
+      next: () => {
         this.isRejecting.set(false);
-        this.requests.update((list) =>
-          list.map((x) => (x === r ? { ...x, s: 'Rejected', decisionNote: reason } : x)),
-        );
+        this.loadRequests();
         this.ui.close('leaveRejectModal');
         this.notifState.refresh();
         this.toast.show('Leave rejected with reason recorded.', 'danger');
@@ -1485,22 +1482,12 @@ export class LeaveComponent implements OnInit, AfterViewInit {
   }
 
   protected action(r: LeaveRequest, status: 'Approved' | 'Rejected'): void {
-    const applyLocal = () => {
-      this.requests.update((list) => list.map((x) => (x === r ? { ...x, s: status } : x)));
-      this.toast.show(status === 'Approved' ? 'Leave approved!' : 'Leave rejected', status === 'Approved' ? 'success' : 'danger');
-    };
-
-    if (!r.apiId) {
-      applyLocal();
-      return;
-    }
+    if (!r.apiId) return;
 
     const request = status === 'Approved' ? this.api.approveLeave(r.apiId) : this.api.rejectLeave(r.apiId);
     request.subscribe({
-      next: (updated) => {
-        this.requests.update((list) =>
-          list.map((x) => (x === r ? { ...x, s: updated.status as LeaveRequest['s'] } : x)),
-        );
+      next: () => {
+        this.loadRequests();
         this.notifState.refresh();
         this.toast.show(status === 'Approved' ? 'Leave approved!' : 'Leave rejected', status === 'Approved' ? 'success' : 'danger');
       },
@@ -1511,7 +1498,10 @@ export class LeaveComponent implements OnInit, AfterViewInit {
   protected openType(id: string | null): void {
     if (id) {
       const lt = this.leaveTypes().find((x) => x.id === id);
-      if (lt) this.typeForm.set({ ...lt });
+      if (lt) {
+        this.typeForm.set({ ...lt });
+        this.savedType.set(lt);
+      }
     } else {
       this.typeForm.set(this.newType());
     }

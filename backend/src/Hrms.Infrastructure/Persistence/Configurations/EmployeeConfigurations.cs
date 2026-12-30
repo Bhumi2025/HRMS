@@ -25,6 +25,8 @@ public sealed class EmployeeConfiguration : IEntityTypeConfiguration<Employee>
         builder.Property(e => e.City).HasMaxLength(60);
         builder.Property(e => e.State).HasMaxLength(60);
         builder.Property(e => e.Country).HasMaxLength(60);
+        builder.Property(e => e.CountryCode).HasMaxLength(2);
+        builder.Property(e => e.StateCode).HasMaxLength(10);
         builder.Property(e => e.JobTitle).HasMaxLength(80).IsRequired();
         builder.Property(e => e.Grade).HasMaxLength(10).IsRequired();
         builder.Property(e => e.Currency).HasMaxLength(3).IsRequired();

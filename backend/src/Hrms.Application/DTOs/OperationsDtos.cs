@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using Hrms.Application.Common;
 using Hrms.Domain.Enums;
 
 namespace Hrms.Application.DTOs;
@@ -24,7 +25,10 @@ public sealed record CompanySettingsDto(
     decimal WorkingDaysPerWeek = 5.0m,
     double? OfficeLatitude = null,
     double? OfficeLongitude = null,
-    int? OfficeRadiusMeters = null);
+    int? OfficeRadiusMeters = null,
+    string? State = null,
+    string? CountryCode = null,
+    string? StateCode = null);
 
 public sealed record SaveCompanySettingsRequest(
     [Required, MaxLength(160)] string CompanyName,
@@ -36,8 +40,8 @@ public sealed record SaveCompanySettingsRequest(
     int? FoundedYear = null,
     string? Website = null,
     string? Address = null,
-    string? City = null,
-    string? Country = null,
+    [MaxLength(80)] string? City = null,
+    [MaxLength(80)] string? Country = null,
     string? Phone = null,
     string? PayrollCurrency = null,
     string? LogoUrl = null,
@@ -47,7 +51,10 @@ public sealed record SaveCompanySettingsRequest(
     [Range(-90.0, 90.0)] double? OfficeLatitude = null,
     [Range(-180.0, 180.0)] double? OfficeLongitude = null,
     [Range(20, 5000)] int? OfficeRadiusMeters = null,
-    bool UpdateOfficeLocation = false);
+    bool UpdateOfficeLocation = false,
+    [MaxLength(80)] string? State = null,
+    [CountryCode] string? CountryCode = null,
+    [StateCode] string? StateCode = null);
 
 public sealed record CompanyLogoResponse(string LogoUrl);
 

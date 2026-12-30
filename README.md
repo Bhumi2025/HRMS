@@ -67,6 +67,10 @@ Company Admins can change what each role sees under role permissions.
 
 A local "Demo Company" (code `DEMO`) can be used for manual testing. It has 17 employees who joined on 28 October 2026: full-time, part-time, contract and intern, including people on long leave, serving notice, resigned, left, terminated and inactive. It also has attendance, leave, corrections and documents. It exists only in the database of the computer it was made on. The logins are in `docs/demo-company-logins.md` there, which is kept out of git.
 
+## Location data
+
+The Country, State and City lists contain data from the [Countries States Cities Database](https://github.com/dr5hn/countries-states-cities-database), licensed under the [Open Database License (ODbL) 1.0](https://opendatacommons.org/licenses/odbl/1-0/). They come from the package `@countrystatecity/countries-browser` 3.0.2 and are downloaded by the browser from `cdn.jsdelivr.net` when an address form is open. If that address is blocked, the fields can be typed. Nothing is copied into the database except the names and codes picked for an address.
+
 ## Known limits
 
 - Shifts can't run past midnight.

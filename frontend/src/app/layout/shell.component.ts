@@ -298,10 +298,10 @@ export class ShellComponent implements OnInit, OnDestroy {
       const own = NAV_CONFIG['Employee'];
       const ownLabels = new Set(own.flatMap((s) => s.items.map((i) => i.label.toLowerCase())));
       const given = backendItems
-        .filter((i) => !!i.route && !['/dashboard', '/employee-profile'].includes(i.route) && !i.route.startsWith('/me/') && !isExcludedFromSidebar(i.route, i.title))
+        .filter((i) => !!i.route && !['/dashboard', '/employee-profile', ...(this.session.isTeamManager() ? ['/payslips'] : [])].includes(i.route) && !i.route.startsWith('/me/') && !isExcludedFromSidebar(i.route, i.title))
         .map((i) => parseBackendItem(i))
         .map((i) => ({ ...i, label: !ownLabels.has(i.label.toLowerCase()) ? i.label : i.path === '/settings' ? 'Company Settings' : `Team ${i.label}` }));
-      return given.length > 0 ? [...own, { section: 'Modules', items: given }] : own;
+      return given.length > 0 ? [...own, { section: this.session.isTeamManager() ? 'My Team' : 'Modules', items: given }] : own;
     }
 
     // Company Admin, HR Manager: the names, icons, order and status saved in Settings > Navigation.
@@ -457,7 +457,7 @@ export class ShellComponent implements OnInit, OnDestroy {
   }
 
   private loadPendingApprovals(): void {
-    if (!this.session.isAuthenticated() || this.role() === 'Employee') {
+    if (!this.session.isAuthenticated() || (this.role() === 'Employee' && !this.session.isTeamManager())) {
       this.pendingApprovalsCount.set(0);
       return;
     }
@@ -493,6 +493,11 @@ export class ShellComponent implements OnInit, OnDestroy {
 
     this.ui.closePanel();
     const isEmp = this.role() === 'Employee';
+    // A request from the team; everything else about leave or attendance is about themselves.
+    if (this.session.isTeamManager() && (notification.title || '').startsWith('Team ')) {
+      this.router.navigate(['/approvals']);
+      return;
+    }
     if (notification.actionUrl) {
       let target = notification.actionUrl;
       if (isEmp) {

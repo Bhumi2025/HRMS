@@ -1,9 +1,35 @@
 import { CommonModule } from '@angular/common';
-import { Component, computed, input, output } from '@angular/core';
+import { Component, computed, input, output, signal } from '@angular/core';
 
-export const DEFAULT_TABLE_PAGE_SIZE = 8;
+export const TABLE_PAGE_SIZES = [5, 10, 20, 30, 50, 100];
+const DEFAULT_TABLE_PAGE_SIZE = 10;
+const STORAGE_KEY = 'hrms.rowsPerPage';
 
-export function paginateSlice<T>(items: readonly T[], page: number, pageSize = DEFAULT_TABLE_PAGE_SIZE): T[] {
+function savedPageSize(): number {
+  try {
+    const saved = Number(localStorage.getItem(STORAGE_KEY));
+    return TABLE_PAGE_SIZES.includes(saved) ? saved : DEFAULT_TABLE_PAGE_SIZE;
+  } catch {
+    return DEFAULT_TABLE_PAGE_SIZE;
+  }
+}
+
+const pageSizeSignal = signal(savedPageSize());
+
+/** Rows per page, chosen under any table. It applies to every table and is remembered in this browser. */
+export const tablePageSize = pageSizeSignal.asReadonly();
+
+export function setTablePageSize(size: number): void {
+  if (!TABLE_PAGE_SIZES.includes(size)) return;
+  pageSizeSignal.set(size);
+  try {
+    localStorage.setItem(STORAGE_KEY, String(size));
+  } catch {
+    /* Storage is blocked: the choice lasts until the page is closed. */
+  }
+}
+
+export function paginateSlice<T>(items: readonly T[], page: number, pageSize = tablePageSize()): T[] {
   if (items.length === 0) return [];
   const totalPages = Math.max(1, Math.ceil(items.length / pageSize));
   const safePage = Math.min(Math.max(1, page), totalPages);
@@ -12,7 +38,7 @@ export function paginateSlice<T>(items: readonly T[], page: number, pageSize = D
 }
 
 /**
- * Shared 8-row-per-page table pagination footer without a rows-per-page selector.
+ * Shared table footer: rows per page, what is shown, and the page buttons.
  */
 @Component({
   selector: 'app-table-pagination',
@@ -20,9 +46,17 @@ export function paginateSlice<T>(items: readonly T[], page: number, pageSize = D
   template: `
     @if (total() > 0) {
       <div class="tp-bar">
-        <span class="tp-info">
-          Showing {{ startIndex() }} - {{ endIndex() }} of {{ total() }}
-        </span>
+        <div class="tp-left">
+          <label class="tp-info tp-size">
+            Rows per page
+            <select class="tp-select" (change)="resize($any($event.target).value)">
+              @for (size of sizes; track size) {
+                <option [value]="size" [selected]="size === pageSize()">{{ size }}</option>
+              }
+            </select>
+          </label>
+          <span class="tp-info">Showing {{ startIndex() }} - {{ endIndex() }} of {{ total() }}</span>
+        </div>
         <div class="tp-btns">
           <button
             type="button"
@@ -78,6 +112,33 @@ export function paginateSlice<T>(items: readonly T[], page: number, pageSize = D
         font-size: 13px;
         color: var(--muted);
       }
+      .tp-left {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 8px 18px;
+      }
+      .tp-size {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+      }
+      .tp-select {
+        height: 28px;
+        padding: 0 6px;
+        border: 1px solid var(--border);
+        border-radius: var(--r-sm);
+        background: var(--surface);
+        color: var(--text);
+        font: inherit;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      .tp-select:hover,
+      .tp-select:focus-visible {
+        border-color: var(--p);
+        outline: none;
+      }
       .tp-btns {
         display: flex;
         align-items: center;
@@ -89,8 +150,10 @@ export function paginateSlice<T>(items: readonly T[], page: number, pageSize = D
 export class TablePaginationComponent {
   readonly total = input.required<number>();
   readonly page = input.required<number>();
-  readonly pageSize = input<number>(DEFAULT_TABLE_PAGE_SIZE);
   readonly pageChange = output<number>();
+
+  protected readonly sizes = TABLE_PAGE_SIZES;
+  protected readonly pageSize = tablePageSize;
 
   protected readonly totalPages = computed(() => Math.max(1, Math.ceil(this.total() / this.pageSize())));
   protected readonly safePage = computed(() => Math.min(Math.max(1, this.page()), this.totalPages()));
@@ -117,6 +180,12 @@ export class TablePaginationComponent {
     }
     return Array.from({ length: end - start + 1 }, (_, i) => start + i);
   });
+
+  /** Page 3 of the old size is a different set of rows, so start again from the first page. */
+  protected resize(size: string): void {
+    setTablePageSize(Number(size));
+    this.pageChange.emit(1);
+  }
 
   protected go(target: number): void {
     if (target >= 1 && target <= this.totalPages() && target !== this.safePage()) {

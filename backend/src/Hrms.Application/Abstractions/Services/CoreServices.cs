@@ -90,7 +90,8 @@ public interface ILeaveService
         LeaveStatus? status,
         int page,
         int pageSize,
-        CancellationToken ct = default);
+        CancellationToken ct = default,
+        string? leaveType = null);
 
     Task<IReadOnlyList<LeaveRequestDto>> ListForEmployeeAsync(Guid employeeId, CancellationToken ct = default);
 
@@ -120,7 +121,13 @@ public interface IAttendanceService
 
     Task<IReadOnlyList<MonthlyMusterDayDto>> GetMusterAsync(Guid employeeId, int year, int month, CancellationToken ct = default);
 
-    Task<IReadOnlyList<RegularizationDto>> GetRegularizationsAsync(CancellationToken ct = default);
+    Task<IReadOnlyList<RegularizationDto>> GetRegularizationsAsync(CancellationToken ct = default, ApprovalStatus? status = null);
+
+    Task<PagedResult<RegularizationDto>> SearchRegularizationsAsync(
+        ApprovalStatus? status, int page, int pageSize, CancellationToken ct = default);
+
+    Task<DailyAttendancePageDto> GetDailyPageAsync(
+        DateOnly? date, string? search, string? status, int page, int pageSize, CancellationToken ct = default);
 
     Task<RegularizationDto> CreateRegularizationAsync(CreateRegularizationRequest request, CancellationToken ct = default);
 

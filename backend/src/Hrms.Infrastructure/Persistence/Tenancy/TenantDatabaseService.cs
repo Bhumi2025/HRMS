@@ -218,6 +218,9 @@ public sealed class TenantDatabaseService : ITenantDatabaseService
             }
         }
 
+        await db.SaveChangesAsync(ct);
+        await Seed.TeamManagerRole.EnsureAsync(db, ct);
+
         if (!await db.LeaveTypes.AnyAsync(ct))
         {
             db.LeaveTypes.AddRange(

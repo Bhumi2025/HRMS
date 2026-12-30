@@ -1,3 +1,4 @@
+import { UnchangedDirective } from '../../shared/unchanged.directive';
 import { CommonModule } from '@angular/common';
 import { Component, OnInit, computed, inject, signal } from '@angular/core';
 import { localIsoDate } from '../../core/utils/date.util';
@@ -8,6 +9,7 @@ import { ConfirmDialogService } from '../../core/services/confirm-dialog.service
 import { ToastService } from '../../core/services/toast.service';
 import { UiService } from '../../core/services/ui.service';
 import { extractApiError } from '../../core/utils/validation.util';
+import { SavedForm } from '../../core/utils/form-changes.util';
 import { HALF_DAY_OPTIONS, halfDayLabel, summarizeLeaveHolidays } from '../../shared/leave-holiday.util';
 import { SelectComponent, SelectOption } from '../../shared/select.component';
 
@@ -37,7 +39,7 @@ interface LeaveHistory {
 /** My Leave — ported from pages/emp-leave.html. */
 @Component({
   selector: 'app-emp-leave',
-  imports: [CommonModule, IconDirective, SelectComponent],
+  imports: [CommonModule, IconDirective, SelectComponent, UnchangedDirective],
   styles: [
     `
       @media (max-width: 768px) {
@@ -239,7 +241,7 @@ interface LeaveHistory {
           </div>
           <div class="modal-footer">
             <button class="btn btn-outline" (click)="ui.close('applyModal')">Cancel</button>
-            <button class="btn btn-primary" (click)="submit()">{{ editing() ? 'Save Changes' : 'Submit' }}</button>
+            <button class="btn btn-primary" [unchanged]="!!editing() && !savedRequest.changed(requestValues())" (click)="submit()">{{ editing() ? 'Save Changes' : 'Submit' }}</button>
           </div>
         </div>
       </div>
@@ -381,6 +383,12 @@ export class EmpLeaveComponent implements OnInit {
     return r.status === 'Pending' || (r.status === 'Approved' && r.fromDate.slice(0, 10) >= this.todayIso);
   }
 
+  protected readonly savedRequest = new SavedForm();
+
+  protected requestValues(): unknown {
+    return [this.type(), this.from(), this.to(), this.half(), this.reason()];
+  }
+
   protected openEdit(r: LeaveRequest): void {
     this.openApplyModal();
     this.editing.set(r);
@@ -389,6 +397,7 @@ export class EmpLeaveComponent implements OnInit {
     this.to.set(r.toDate.slice(0, 10));
     this.half.set(r.isHalfDay ? (r.halfDaySession ?? '') : '');
     this.reason.set(r.reason);
+    this.savedRequest.set(this.requestValues());
   }
 
   protected openApplyModal(): void {

@@ -1,13 +1,16 @@
+import { UnchangedDirective } from '../../shared/unchanged.directive';
 import { CommonModule } from '@angular/common';
 import { Component, HostListener, OnInit, OnDestroy, computed, inject, signal, ViewChild, ElementRef } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router } from '@angular/router';
 import { ApiService } from '../../core/api/api.service';
-import {
+import { BranchDto,
   CompanyDetail,
   CompanyListItem,
   CompanyProvisioningResult,
   CreateCompanyRequest,
+  DepartmentDto,
+  DesignationDto,
   SaveCompanySettingsRequest,
   UpdateCompanyRequest,
   STANDARD_TIMEZONES,
@@ -22,15 +25,18 @@ import { ToastService } from '../../core/services/toast.service';
 import { CurrencyService } from '../../core/services/currency.service';
 import { ACCEPT_IMG_TYPES, validateImageFile } from '../../core/utils/file-validator';
 import { ModalBackdropTracker, extractApiError, isValidEmail } from '../../core/utils/validation.util';
-import { TablePaginationComponent, paginateSlice } from '../../shared/table-pagination.component';
+import { TablePaginationComponent, tablePageSize } from '../../shared/table-pagination.component';
 import { NoAutofillDirective } from '../../shared/no-autofill.directive';
 import { DateRangePickerComponent, DateRangeValue } from '../../shared/date-range-picker.component';
 import { SelectComponent, SelectOption } from '../../shared/select.component';
+import { LocationFieldsComponent, LocationValue, NEW_LOCATION } from '../../shared/location-fields.component';
+import { serverPage } from '../../core/server-page';
 import { serverSearch } from '../../core/server-search';
+import { formKey } from '../../core/utils/form-changes.util';
 import { TenantActionsComponent, TenantDatabaseComponent, TenantStatusComponent, tenantStatusQuestion } from '../../shared/tenant-table.component';
 import { map } from 'rxjs';
 
-export type CompanyTab = 'directory' | 'profile' | 'departments' | 'designations';
+export type CompanyTab = 'directory' | 'profile' | 'departments' | 'designations' | 'branches';
 
 export interface CompanyRow {
   id: string;
@@ -94,19 +100,19 @@ function emptyTenantForm(): CreateCompanyRequest {
 @Component({
   selector: 'app-company',
   standalone: true,
-  imports: [CommonModule, FormsModule, IconDirective, TablePaginationComponent, NoAutofillDirective, DateRangePickerComponent, SelectComponent, TenantActionsComponent, TenantDatabaseComponent, TenantStatusComponent],
+  imports: [CommonModule, FormsModule, IconDirective, TablePaginationComponent, NoAutofillDirective, DateRangePickerComponent, SelectComponent, LocationFieldsComponent, TenantActionsComponent, TenantDatabaseComponent, TenantStatusComponent, UnchangedDirective],
   template: `
     <div class="company-page">
       @if (!isSuperAdmin()) {
         <!-- Top Navigation Tabs (Fixed at Top - Red Highlighted Portion) -->
         <div class="card p-0 company-tabs-bar" style="margin-bottom: 14px; border-radius: 10px; overflow: hidden; border: 1px solid var(--border);">
-          <div style="display: flex; gap: 4px; border-bottom: 1px solid var(--border); background: var(--surface); padding: 4px 16px 0 16px; overflow-x: auto;">
+          <div style="display: flex; gap: 4px; border-bottom: 1px solid var(--border); background: var(--surface); padding: 4px 16px 0 16px; overflow-x: auto; overflow-y: hidden; scrollbar-width: none;">
             @for (tab of displayTabs(); track tab.id) {
               <button
                 class="tab-btn"
                 [class.active]="activeTab() === tab.id"
                 (click)="selectTab(tab.id)"
-                style="padding: 12px 22px; font-weight: 700; font-size: 13.5px; border: none; background: transparent; cursor: pointer; border-bottom: 2.5px solid transparent; transition: all .15s; white-space: nowrap;"
+                style="margin-bottom: 0; flex-shrink: 0; padding: 12px 22px; font-weight: 700; font-size: 13.5px; border: none; background: transparent; cursor: pointer; border-bottom: 2.5px solid transparent; transition: all .15s; white-space: nowrap;"
                 [style.border-bottom-color]="activeTab() === tab.id ? 'var(--p)' : 'transparent'"
                 [style.color]="activeTab() === tab.id ? 'var(--p)' : 'var(--muted)'"
               >
@@ -290,14 +296,7 @@ function emptyTenantForm(): CreateCompanyRequest {
                       <label class="form-label" style="font-weight: 600; font-size: 13px;">Address</label>
                       <input class="form-control" type="text" [(ngModel)]="profileForm.address" name="address" [disabled]="!canEditCompany()" placeholder="Street, Building, Suite" />
                     </div>
-                    <div style="flex: 1; min-width: 180px;">
-                      <label class="form-label" style="font-weight: 600; font-size: 13px;">City</label>
-                      <input class="form-control" type="text" [(ngModel)]="profileForm.city" name="city" [disabled]="!canEditCompany()" placeholder="e.g. Mumbai" />
-                    </div>
-                    <div style="flex: 1; min-width: 180px;">
-                      <label class="form-label" style="font-weight: 600; font-size: 13px;">Country</label>
-                      <input class="form-control" type="text" [(ngModel)]="profileForm.country" name="country" [disabled]="!canEditCompany()" placeholder="e.g. India" />
-                    </div>
+                    <app-location-fields [value]="profileForm" [disabled]="!canEditCompany()" (valueChange)="patchProfileLocation($event)" />
                   </div>
                 </div>
               </div>
@@ -341,7 +340,7 @@ function emptyTenantForm(): CreateCompanyRequest {
                   @if (isProfileDirty()) {
                     <span style="font-size: 12.5px; color: #b45309; font-weight: 600;">You have unsaved changes</span>
                   }
-                  <button type="submit" class="btn btn-primary" [disabled]="savingProfile()" style="display: inline-flex; align-items: center; gap: 8px; padding: 9px 22px;">
+                  <button type="submit" class="btn btn-primary" [disabled]="savingProfile()" [unchanged]="!isProfileDirty()" style="display: inline-flex; align-items: center; gap: 8px; padding: 9px 22px;">
                     <span [appIcon]="'check'"></span>
                     {{ savingProfile() ? 'Saving Profile...' : 'Save Profile Changes' }}
                   </button>
@@ -455,7 +454,7 @@ function emptyTenantForm(): CreateCompanyRequest {
                       <span [appIcon]="'filter'"></span>
                     </button>
                   }
-                  @if (perms.canCreate('Company')) {
+                  @if (activeTab() === 'branches' ? canManageBranches() : perms.canCreate('Company')) {
                     <button 
                       type="button"
                       class="btn btn-primary btn-sm action-icon-btn" 
@@ -486,16 +485,16 @@ function emptyTenantForm(): CreateCompanyRequest {
                 </tr>
               </thead>
               <tbody>
-                @if (tenantLoading()) {
+                @if (!tenants.loaded()) {
                   <tr>
                     <td colspan="6" style="text-align: center; padding: 32px; color: var(--muted);">Loading tenant companies…</td>
                   </tr>
-                } @else if (tenantCompanies().length === 0) {
+                } @else if (tenants.total() === 0 && !tenantSearch()) {
                   <tr>
                     <td colspan="6" style="text-align: center; padding: 32px; color: var(--muted);">No companies yet. Create one to provision its dedicated database.</td>
                   </tr>
                 } @else {
-                  @for (c of paginatedTenantCompanies(); track c.id) {
+                  @for (c of tenants.rows(); track c.id) {
                     <tr style="border-bottom: 1px solid var(--border);">
                       <td style="padding: 14px 16px;">
                         <div style="display: flex; align-items: center; gap: 12px;">
@@ -567,12 +566,12 @@ function emptyTenantForm(): CreateCompanyRequest {
 
           <!-- Mobile Cards for Super Admin Tenant Companies (visible <= 768px) -->
           <div class="mobile-sa-company-list">
-            @if (tenantLoading()) {
+            @if (!tenants.loaded()) {
               <div style="text-align: center; padding: 32px; color: var(--muted);">Loading tenant companies…</div>
-            } @else if (tenantCompanies().length === 0) {
+            } @else if (tenants.total() === 0 && !tenantSearch()) {
               <div style="text-align: center; padding: 32px; color: var(--muted);">No companies yet. Create one to provision its dedicated database.</div>
             } @else {
-              @for (c of paginatedTenantCompanies(); track c.id) {
+              @for (c of tenants.rows(); track c.id) {
                 <div class="m-sa-company-card">
                   <div class="m-sa-card-header">
                     <div style="display: flex; align-items: center; gap: 10px;">
@@ -648,7 +647,7 @@ function emptyTenantForm(): CreateCompanyRequest {
               }
             }
           </div>
-          <app-table-pagination [total]="filteredTenantCompanies().length" [page]="tenantPage()" (pageChange)="tenantPage.set($event)" />
+          <app-table-pagination [total]="tenants.total()" [page]="tenantPage()" (pageChange)="tenantPage.set($event)" />
         }
 
 
@@ -704,7 +703,7 @@ function emptyTenantForm(): CreateCompanyRequest {
                 }
               </thead>
               <tbody>
-                @for (d of paginatedDepartments(); track d.id) {
+                @for (d of departmentPage.rows(); track d.id) {
                   <tr style="border-bottom: 1px solid var(--border);">
                     <td style="padding: 14px 16px; font-weight: 600; color: var(--muted);">{{ d.srNo }}</td>
                     <td style="padding: 14px 16px;">
@@ -801,7 +800,7 @@ function emptyTenantForm(): CreateCompanyRequest {
                 }
               </thead>
               <tbody>
-                @for (ds of paginatedDesignations(); track ds.id) {
+                @for (ds of designationPage.rows(); track ds.id) {
                   <tr style="border-bottom: 1px solid var(--border);">
                     <td style="padding: 14px 16px; font-weight: 600; color: var(--muted);">{{ ds.srNo }}</td>
                     <td style="padding: 14px 16px;">
@@ -838,6 +837,93 @@ function emptyTenantForm(): CreateCompanyRequest {
                         <button type="button" class="btn btn-outline btn-sm" style="margin-left: 8px;" (click)="clearDesigFilter()">Clear Filter</button>
                       } @else {
                         No designations found.
+                      }
+                    </td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+        }
+
+        @if (activeTab() === 'branches') {
+          <div class="table-wrap" style="overflow-x: auto;">
+            <table style="width: 100%; border-collapse: collapse;">
+              <thead>
+                <tr style="background: var(--bg); border-bottom: 1px solid var(--border);">
+                  <th style="width: 80px; padding: 12px 16px; text-align: left; font-size: 12px; font-weight: 700; color: var(--muted); text-transform: uppercase;">SR No</th>
+                  <th style="padding: 12px 16px; text-align: left; font-size: 12px; font-weight: 700; color: var(--muted); text-transform: uppercase;">Name</th>
+                  <th style="width: 180px; padding: 12px 16px; text-align: left; font-size: 12px; font-weight: 700; color: var(--muted); text-transform: uppercase;">Manager</th>
+                  <th style="width: 100px; padding: 12px 16px; text-align: right; font-size: 12px; font-weight: 700; color: var(--muted); text-transform: uppercase;">Action</th>
+                </tr>
+                @if (showFilterRow()) {
+                  <tr style="background: var(--surface-2); border-bottom: 1px solid var(--border);">
+                    <th style="padding: 6px 16px;"></th>
+                    <th style="padding: 6px 16px;">
+                      <div style="position: relative; display: flex; align-items: center; width: 100%;">
+                        <input 
+                          #branchFilterInput
+                          type="text" 
+                          appNoAutofill
+                          class="form-control" 
+                          placeholder="Search branch, city or manager..." 
+                          [value]="branchFilterName()"
+                          (input)="branchFilterName.set($any($event.target).value); currentPage.set(1)"
+                          (change)="branchFilterName.set($any($event.target).value); currentPage.set(1)"
+                          (keydown.escape)="closeAndClearFilter()"
+                          style="width: 100%; font-size: 12px; padding: 6px 28px 6px 8px;"
+                        />
+                        @if (branchFilterName()) {
+                          <button 
+                            type="button" 
+                            (click)="clearBranchFilter(branchFilterInput)" 
+                            style="position: absolute; right: 6px; background: transparent; border: none; cursor: pointer; color: var(--muted); display: inline-flex; align-items: center; justify-content: center; padding: 2px;"
+                            data-tooltip="Clear input"
+                            title="Clear search text"
+                          >
+                            <span [appIcon]="'x'" style="font-size: 12px;"></span>
+                          </button>
+                        }
+                      </div>
+                    </th>
+                    <th style="padding: 6px 16px;"></th>
+                    <th style="padding: 6px 16px; text-align: right;">
+                      <button type="button" class="btn btn-ghost btn-sm" (click)="closeAndClearFilter()" data-tooltip="Cancel / Close Filter" title="Cancel / Close Filter">
+                        <span [appIcon]="'x'"></span>
+                      </button>
+                    </th>
+                  </tr>
+                }
+              </thead>
+              <tbody>
+                @for (b of branchPage.rows(); track b.id) {
+                  <tr style="border-bottom: 1px solid var(--border);">
+                    <td style="padding: 14px 16px; font-weight: 600; color: var(--muted);">{{ b.srNo }}</td>
+                    <td style="padding: 14px 16px;">
+                      <div style="font-weight: 700; font-size: 14px; color: var(--text);">{{ b.name }}</div>
+                      <div style="font-size: 12px; color: var(--muted);">{{ b.address }}</div>
+                    </td>
+                    <td style="padding: 14px 16px;">
+                      {{ b.managerName }}
+                    </td>
+                    <td style="padding: 14px 16px; text-align: right;">
+                      <div style="display: inline-flex; gap: 8px;">
+                        @if (canManageBranches()) {
+                          <button class="icon-edit-btn" (click)="openEditBranch(b)" data-tooltip="Edit">
+                            <span [appIcon]="'edit'"></span>
+                          </button>
+                        }
+                      </div>
+                    </td>
+                  </tr>
+                } @empty {
+                  <tr>
+                    <td colspan="4" style="text-align: center; padding: 32px; color: var(--muted);">
+                      @if (branchFilterName()) {
+                        No branches match "{{ branchFilterName() }}".
+                        <button type="button" class="btn btn-outline btn-sm" style="margin-left: 8px;" (click)="clearBranchFilter()">Clear Filter</button>
+                      } @else {
+                        No branches found.
                       }
                     </td>
                   </tr>
@@ -969,7 +1055,7 @@ function emptyTenantForm(): CreateCompanyRequest {
         }
 
         <!-- Table Footer / Pagination (Tabs 2, 3, 4 only) -->
-        @if (activeTab() === 'departments' || activeTab() === 'designations') {
+        @if (activeTab() === 'departments' || activeTab() === 'designations' || activeTab() === 'branches') {
           <app-table-pagination [total]="currentTotalCount()" [page]="currentPage()" (pageChange)="currentPage.set($event)" />
         }
           </div>
@@ -1177,7 +1263,7 @@ function emptyTenantForm(): CreateCompanyRequest {
           </div>
           <div class="modal-footer">
             <button type="button" class="btn btn-outline" (click)="requestCloseModal('editTenant')">Cancel</button>
-            <button class="btn btn-primary" (click)="saveEditTenant()" [disabled]="savingTenant()">
+            <button class="btn btn-primary" (click)="saveEditTenant()" [disabled]="savingTenant()" [unchanged]="!modalChanged('editTenant', tenantEditForm)">
               {{ savingTenant() ? 'Saving…' : 'Save Changes' }}
             </button>
           </div>
@@ -1472,7 +1558,7 @@ function emptyTenantForm(): CreateCompanyRequest {
           </div>
           <div class="modal-footer">
             <button type="button" class="btn btn-outline" (click)="requestCloseModal('company')">Cancel</button>
-            <button class="btn btn-primary" (click)="saveCompany()">Save</button>
+            <button class="btn btn-primary" [unchanged]="!!editingCompanyId() && !modalChanged('company', companyForm)" (click)="saveCompany()">Save</button>
           </div>
         </div>
       </div>
@@ -1502,7 +1588,7 @@ function emptyTenantForm(): CreateCompanyRequest {
           </div>
           <div class="modal-footer">
             <button type="button" class="btn btn-outline" (click)="requestCloseModal('dept')">Cancel</button>
-            <button class="btn btn-primary" (click)="saveDepartment()">Save</button>
+            <button class="btn btn-primary" [unchanged]="!!editingDeptId() && !modalChanged('dept', deptForm)" (click)="saveDepartment()">Save</button>
           </div>
         </div>
       </div>
@@ -1536,7 +1622,40 @@ function emptyTenantForm(): CreateCompanyRequest {
           </div>
           <div class="modal-footer">
             <button type="button" class="btn btn-outline" (click)="requestCloseModal('desig')">Cancel</button>
-            <button class="btn btn-primary" (click)="saveDesignation()">Save</button>
+            <button class="btn btn-primary" [unchanged]="!!editingDesigId() && !modalChanged('desig', desigForm)" (click)="saveDesignation()">Save</button>
+          </div>
+        </div>
+      </div>
+    }
+
+    <!-- MODAL: ADD / EDIT BRANCH -->
+    @if (showBranchModal()) {
+      <div class="modal-overlay open" (mousedown)="backdrop.onPointerDown($event)" (click)="onModalOverlayClick($event, 'branch')">
+        <div class="modal" style="max-width: 560px;" (click)="$event.stopPropagation()">
+          <div class="modal-header">
+            <div style="font-weight: 700; font-size: 1.1rem;">{{ editingBranch() ? 'Edit Branch' : 'Add Branch' }}</div>
+            <button type="button" class="btn btn-ghost btn-sm" (click)="requestCloseModal('branch')"><span [appIcon]="'x'"></span></button>
+          </div>
+          <div class="modal-body">
+            <div class="form-group">
+              <label class="form-label">Branch Name *</label>
+              <input class="form-control" maxlength="80" [(ngModel)]="branchForm.name" placeholder="e.g. Surat Office" />
+            </div>
+            <div class="form-group">
+              <label class="form-label">Branch Manager *</label>
+              <input class="form-control" maxlength="120" [(ngModel)]="branchForm.managerName" placeholder="Full name" />
+            </div>
+            <div class="form-group">
+              <label class="form-label">Address *</label>
+              <input class="form-control" maxlength="120" [(ngModel)]="branchForm.location" placeholder="Building, street, area" />
+            </div>
+            <div style="display: flex; flex-wrap: wrap; gap: 0 16px;">
+              <app-location-fields [value]="branchForm" (valueChange)="patchBranchLocation($event)" />
+            </div>
+          </div>
+          <div class="modal-footer">
+            <button type="button" class="btn btn-outline" (click)="requestCloseModal('branch')">Cancel</button>
+            <button class="btn btn-primary" [disabled]="savingBranch()" [unchanged]="!!editingBranch() && !modalChanged('branch', branchForm)" (click)="saveBranch()">Save</button>
           </div>
         </div>
       </div>
@@ -1570,7 +1689,7 @@ function emptyTenantForm(): CreateCompanyRequest {
           </div>
           <div class="modal-footer">
             <button type="button" class="btn btn-outline" (click)="requestCloseModal('holiday')">Cancel</button>
-            <button class="btn btn-primary" (click)="saveHoliday()">Save</button>
+            <button class="btn btn-primary" [unchanged]="!!editingHolidayId() && !modalChanged('holiday', holidayForm)" (click)="saveHoliday()">Save</button>
           </div>
         </div>
       </div>
@@ -1876,6 +1995,7 @@ export class CompanyComponent implements OnInit, OnDestroy, CanComponentDeactiva
       { id: 'profile' as CompanyTab, label: 'Company Profile' },
       { id: 'departments' as CompanyTab, label: 'Departments' },
       { id: 'designations' as CompanyTab, label: 'Designations' },
+      { id: 'branches' as CompanyTab, label: 'Branches' },
     ];
   });
 
@@ -1903,7 +2023,10 @@ export class CompanyComponent implements OnInit, OnDestroy, CanComponentDeactiva
     website: '',
     address: '',
     city: '',
+    state: '',
+    stateCode: '',
     country: '',
+    countryCode: '',
     phone: '',
     payrollCurrency: 'INR',
     logoUrl: null,
@@ -1942,7 +2065,7 @@ export class CompanyComponent implements OnInit, OnDestroy, CanComponentDeactiva
   protected readonly initialProfileSnapshot = signal('');
 
   // Pagination state (for non-SuperAdmin directory & tabs 2, 3, 4)
-  protected readonly pageSize = signal<number>(8);
+  protected readonly pageSize = tablePageSize;
   protected readonly currentPage = signal(1);
 
   // Filter models as reactive signals
@@ -1955,7 +2078,6 @@ export class CompanyComponent implements OnInit, OnDestroy, CanComponentDeactiva
   // Data signals
   protected readonly companies = signal<CompanyRow[]>([]);
   protected readonly departments = signal<DepartmentRow[]>([]);
-  protected readonly designations = signal<DesignationRow[]>([]);
   protected readonly holidays = signal<HolidayRow[]>([]);
 
   protected readonly standardTimezoneOptions: SelectOption[] = this.standardTimezones.map((tz) => ({
@@ -1987,8 +2109,6 @@ export class CompanyComponent implements OnInit, OnDestroy, CanComponentDeactiva
   ]);
 
   // Super Admin Tenant Database State
-  protected readonly tenantCompanies = signal<CompanyListItem[]>([]);
-  protected readonly tenantLoading = signal(false);
   protected readonly tenantSearch = signal('');
 
   private tenantSearchRef?: ElementRef<HTMLInputElement>;
@@ -2012,15 +2132,12 @@ export class CompanyComponent implements OnInit, OnDestroy, CanComponentDeactiva
     }
   }
   protected readonly tenantPage = signal<number>(1);
-  private readonly foundTenantCompanies = serverSearch(
-    this.tenantSearch,
-    (search) => this.api.tenantCompanies(search),
-    this.tenantCompanies,
-  );
-  protected readonly filteredTenantCompanies = computed(() => this.foundTenantCompanies() ?? this.tenantCompanies());
-  protected readonly paginatedTenantCompanies = computed(() =>
-    paginateSlice(this.filteredTenantCompanies(), this.tenantPage()),
-  );
+  protected readonly tenants = serverPage({
+    page: this.tenantPage,
+    active: computed(() => this.isSuperAdmin() && this.activeTab() === 'directory'),
+    query: computed(() => ({ search: this.tenantSearch().trim() })),
+    fetch: (query, page, pageSize) => this.api.page<CompanyListItem>('/companies', { ...query, page, pageSize }),
+  });
   protected readonly showCreateTenant = signal(false);
   protected readonly showEditTenant = signal(false);
   protected readonly showDeleteTenantConfirm = signal(false);
@@ -2122,6 +2239,14 @@ export class CompanyComponent implements OnInit, OnDestroy, CanComponentDeactiva
   protected readonly editingDesigId = signal<string | null>(null);
   protected desigForm = { name: '', department: '', description: '' };
 
+  protected readonly showBranchModal = signal(false);
+  protected readonly savingBranch = signal(false);
+  protected readonly editingBranch = signal<BranchDto | null>(null);
+  protected readonly branchFilterName = signal('');
+  protected branchForm: LocationValue & { name: string; managerName: string; location: string } = { name: '', managerName: '', location: '', ...NEW_LOCATION };
+  /** The server lets only HR and admins change branches. */
+  protected readonly canManageBranches = computed(() => ['Super Admin', 'Company Admin', 'HR Manager', 'HR'].includes(this.session.activeRole()) && this.perms.canEdit('Company'));
+
   protected readonly showHolidayModal = signal(false);
   protected readonly editingHolidayId = signal<string | null>(null);
   protected readonly selectedHolidayMonth = signal<number | 'all'>('all');
@@ -2150,6 +2275,7 @@ export class CompanyComponent implements OnInit, OnDestroy, CanComponentDeactiva
     else if (this.showCompanyModal()) void this.requestCloseModal('company');
     else if (this.showDeptModal()) void this.requestCloseModal('dept');
     else if (this.showDesigModal()) void this.requestCloseModal('desig');
+    else if (this.showBranchModal()) void this.requestCloseModal('branch');
     else if (this.showHolidayModal()) void this.requestCloseModal('holiday');
   }
 
@@ -2176,10 +2302,7 @@ export class CompanyComponent implements OnInit, OnDestroy, CanComponentDeactiva
           !this.showEditTenant() &&
           !this.showDeleteTenantConfirm()
         ) {
-          this.api.tenantCompanies().subscribe({
-            next: (list) => this.tenantCompanies.set(list || []),
-            error: () => { },
-          });
+          this.tenants.reload(true);
         }
       }, 15000);
 
@@ -2199,7 +2322,6 @@ export class CompanyComponent implements OnInit, OnDestroy, CanComponentDeactiva
           const targetId = params['id'];
           this.api.tenantCompanies().subscribe({
             next: (list) => {
-              this.tenantCompanies.set(list || []);
               const target = list?.find((x) => x.id === targetId);
               if (target) {
                 this.viewTenant(target);
@@ -2219,7 +2341,7 @@ export class CompanyComponent implements OnInit, OnDestroy, CanComponentDeactiva
         if (params['tab'] === 'holiday') {
           // Holidays moved to the Leave page; keep old links and bookmarks working.
           void this.router.navigate(['/leave'], { queryParams: { section: 'holidays' }, replaceUrl: true });
-        } else if (tab && ['profile', 'departments', 'designations'].includes(tab)) {
+        } else if (tab && ['profile', 'departments', 'designations', 'branches'].includes(tab)) {
           this.selectTab(tab);
         } else {
           this.activeTab.set('profile');
@@ -2241,7 +2363,7 @@ export class CompanyComponent implements OnInit, OnDestroy, CanComponentDeactiva
   protected isProfileDirty(): boolean {
     const base = this.initialProfileSnapshot();
     if (!base || this.activeTab() !== 'profile' || this.isSuperAdmin()) return false;
-    return JSON.stringify(this.profileForm) !== base;
+    return formKey(this.profileForm) !== base;
   }
 
   async canDeactivate(): Promise<boolean> {
@@ -2276,6 +2398,7 @@ export class CompanyComponent implements OnInit, OnDestroy, CanComponentDeactiva
       case 'profile': return 'Company Profile & Branding';
       case 'departments': return 'Departments';
       case 'designations': return 'Designations';
+      case 'branches': return 'Branches';
     }
   }
 
@@ -2283,6 +2406,7 @@ export class CompanyComponent implements OnInit, OnDestroy, CanComponentDeactiva
     switch (this.activeTab()) {
       case 'departments': return 'Add Department';
       case 'designations': return 'Add Designation';
+      case 'branches': return 'Add Branch';
       case 'directory': return 'New Company';
       default: return 'Add New';
     }
@@ -2307,7 +2431,10 @@ export class CompanyComponent implements OnInit, OnDestroy, CanComponentDeactiva
             website: data.website || '',
             address: data.address || '',
             city: data.city || '',
+            state: data.state || '',
+            stateCode: data.stateCode || '',
             country: data.country || '',
+            countryCode: data.countryCode || '',
             phone: data.phone || '',
             payrollCurrency: data.payrollCurrency || 'INR',
             logoUrl: data.logoUrl || null,
@@ -2319,7 +2446,7 @@ export class CompanyComponent implements OnInit, OnDestroy, CanComponentDeactiva
             officeRadiusMeters: data.officeRadiusMeters ?? null,
             updateOfficeLocation: true,
           };
-          this.initialProfileSnapshot.set(JSON.stringify(this.profileForm));
+          this.initialProfileSnapshot.set(formKey(this.profileForm));
           if (data.logoUrl) {
             this.session.updateCompanyLogo(data.logoUrl);
           }
@@ -2333,6 +2460,10 @@ export class CompanyComponent implements OnInit, OnDestroy, CanComponentDeactiva
         this.toast.show('Could not load company profile settings.', 'danger');
       },
     });
+  }
+
+  protected patchProfileLocation(location: LocationValue): void {
+    this.profileForm = { ...this.profileForm, ...location };
   }
 
   protected saveCompanyProfile(): void {
@@ -2354,10 +2485,11 @@ export class CompanyComponent implements OnInit, OnDestroy, CanComponentDeactiva
     }
 
     this.savingProfile.set(true);
+    const sent = formKey(this.profileForm);
     this.api.updateCompany(this.profileForm).subscribe({
       next: (res) => {
         this.savingProfile.set(false);
-        this.initialProfileSnapshot.set(JSON.stringify(this.profileForm));
+        this.initialProfileSnapshot.set(sent);
         this.toast.show('Company profile and branding saved successfully!', 'success');
         if (res.logoUrl !== undefined) {
           this.session.updateCompanyLogo(res.logoUrl);
@@ -2417,17 +2549,7 @@ export class CompanyComponent implements OnInit, OnDestroy, CanComponentDeactiva
 
   // --- Super Admin Tenant Companies Methods ---
   protected loadTenantCompanies(): void {
-    this.tenantLoading.set(true);
-    this.api.tenantCompanies().subscribe({
-      next: (list) => {
-        this.tenantCompanies.set(list || []);
-        this.tenantLoading.set(false);
-      },
-      error: () => {
-        this.tenantLoading.set(false);
-        this.toast.show('Could not load tenant companies.', 'danger');
-      },
-    });
+    this.tenants.reload();
   }
 
   protected onTenantLogoSelected(event: Event, isEdit: boolean = false): void {
@@ -2479,7 +2601,7 @@ export class CompanyComponent implements OnInit, OnDestroy, CanComponentDeactiva
   protected openCreateTenant(): void {
     this.tenantCreateForm = emptyTenantForm();
     this.tenantLogoLoadFailed.set(false);
-    this.modalSnapshots['createTenant'] = JSON.stringify(this.tenantCreateForm);
+    this.modalSnapshots['createTenant'] = formKey(this.tenantCreateForm);
     this.showCreateTenant.set(true);
   }
 
@@ -2576,13 +2698,13 @@ export class CompanyComponent implements OnInit, OnDestroy, CanComponentDeactiva
       logoUrl: company.logoUrl ?? '',
     };
     this.tenantEditForm = { ...initial };
-    this.modalSnapshots['editTenant'] = JSON.stringify(this.tenantEditForm);
+    this.modalSnapshots['editTenant'] = formKey(this.tenantEditForm);
     this.showEditTenant.set(true);
 
     this.api.tenantCompany(company.id).subscribe({
       next: (d) => {
         if (this.editingTenant()?.id !== company.id) return;
-        const wasUntouched = JSON.stringify(this.tenantEditForm) === this.modalSnapshots['editTenant'];
+        const wasUntouched = formKey(this.tenantEditForm) === this.modalSnapshots['editTenant'];
         this.tenantEditForm = {
           name: this.tenantEditForm.name === initial.name ? d.name : this.tenantEditForm.name,
           adminFullName: this.tenantEditForm.adminFullName === initial.adminFullName ? d.adminFullName : this.tenantEditForm.adminFullName,
@@ -2593,7 +2715,7 @@ export class CompanyComponent implements OnInit, OnDestroy, CanComponentDeactiva
           logoUrl: this.tenantEditForm.logoUrl === initial.logoUrl ? (d.logoUrl ?? initial.logoUrl) : this.tenantEditForm.logoUrl,
         };
         if (wasUntouched) {
-          this.modalSnapshots['editTenant'] = JSON.stringify(this.tenantEditForm);
+          this.modalSnapshots['editTenant'] = formKey(this.tenantEditForm);
         }
       },
       error: () => { },
@@ -2630,25 +2752,6 @@ export class CompanyComponent implements OnInit, OnDestroy, CanComponentDeactiva
         this.savingTenant.set(false);
         this.showEditTenant.set(false);
         this.editingTenant.set(null);
-        this.tenantCompanies.update((list) =>
-          list.map((item) =>
-            item.id === updated.id
-              ? {
-                  ...item,
-                  name: updated.name,
-                  adminFullName: updated.adminFullName,
-                  adminEmail: updated.adminEmail,
-                  contactName: updated.contactName ?? null,
-                  contactEmail: updated.contactEmail ?? null,
-                  timeZone: updated.timeZone ?? null,
-                  logoUrl: updated.logoUrl ?? null,
-                  invitationStatus: updated.invitationStatus,
-                  invitationSentAtUtc: updated.invitationSentAtUtc,
-                  invitationError: updated.invitationError,
-                }
-              : item
-          )
-        );
         if (adminEmailChanged) {
           this.activationUrl.set(updated.activationUrl ?? null);
           this.activationEmailError.set(updated.invitationError || null);
@@ -2761,6 +2864,7 @@ export class CompanyComponent implements OnInit, OnDestroy, CanComponentDeactiva
   /** Mail servers answer in technical terms: name the likely cause first, then keep the original words. */
   protected emailErrorText(error: string): string {
     const e = error.toLowerCase();
+    if (e.includes('mail server could not be reached')) return error;
     if (/5\.7\.|authenticat|username and password|credentials/.test(e)) {
       return `The mail account refused the sign-in. Check the email password on the server. (${error})`;
     }
@@ -2875,25 +2979,66 @@ export class CompanyComponent implements OnInit, OnDestroy, CanComponentDeactiva
     });
   });
 
-  private readonly foundDepartmentIds = serverSearch(
-    this.deptFilterName,
-    (search) => this.api.searchDepartments(search).pipe(map((list) => list.map((d) => d.id))),
-    this.departments,
-  );
-  protected readonly filteredDepartments = computed(() => {
-    const found = this.foundDepartmentIds();
-    return found ? this.departments().filter((d) => found.includes(d.id!)) : this.departments();
+  protected readonly departmentPage = serverPage({
+    page: this.currentPage,
+    active: computed(() => this.activeTab() === 'departments'),
+    query: computed(() => ({ search: this.deptFilterName().trim() })),
+    fetch: (query, page, pageSize) =>
+      this.api.page<DepartmentDto>('/organization/departments', { ...query, page, pageSize }).pipe(
+        map((res) => ({ items: res.items.map((d, i) => this.toDepartmentRow(d, (page - 1) * pageSize + i)), total: res.total })),
+      ),
   });
 
-  private readonly foundDesignationIds = serverSearch(
-    this.desigFilterName,
-    (search) => this.api.searchDesignations(search).pipe(map((list) => list.map((d) => d.id))),
-    this.designations,
-  );
-  protected readonly filteredDesignations = computed(() => {
-    const found = this.foundDesignationIds();
-    return found ? this.designations().filter((d) => found.includes(d.id!)) : this.designations();
+  protected readonly designationPage = serverPage({
+    page: this.currentPage,
+    active: computed(() => this.activeTab() === 'designations'),
+    query: computed(() => ({ search: this.desigFilterName().trim() })),
+    fetch: (query, page, pageSize) =>
+      this.api.page<DesignationDto>('/organization/designations', { ...query, page, pageSize }).pipe(
+        map((res) => ({
+          items: res.items.map((ds, i): DesignationRow => ({
+            id: ds.id,
+            srNo: (page - 1) * pageSize + i + 1,
+            name: ds.name,
+            employeeCount: ds.employeeCount || 0,
+            grade: ds.grade,
+            department: ds.department || '',
+            description: ds.description || '',
+          })),
+          total: res.total,
+        })),
+      ),
   });
+
+  protected readonly branchPage = serverPage({
+    page: this.currentPage,
+    active: computed(() => this.activeTab() === 'branches'),
+    query: computed(() => ({ search: this.branchFilterName().trim() })),
+    fetch: (query, page, pageSize) =>
+      this.api.page<BranchDto>('/organization/branches', { ...query, page, pageSize }).pipe(
+        map((res) => ({
+          items: res.items.map((b, i) => ({ ...b, srNo: (page - 1) * pageSize + i + 1, address: this.branchAddress(b) })),
+          total: res.total,
+        })),
+      ),
+  });
+
+  /** Older branches have the city and state inside the address text, so those are not repeated. */
+  private branchAddress(b: BranchDto): string {
+    const written = b.location.toLowerCase();
+    return [b.location, ...[b.city, b.state, b.country].filter((part) => part && !written.includes(part.toLowerCase()))].join(', ');
+  }
+
+  private toDepartmentRow(d: DepartmentDto, index: number): DepartmentRow {
+    return {
+      id: d.id,
+      srNo: index + 1,
+      name: d.name,
+      code: d.code,
+      employeeCount: d.employeeCount || 0,
+      description: d.description || '',
+    };
+  }
 
   protected holidayIntersectsMonth(h: HolidayRow, monthIdx: number): boolean {
     if (!h.date) return false;
@@ -2970,20 +3115,6 @@ export class CompanyComponent implements OnInit, OnDestroy, CanComponentDeactiva
     return list.slice(start, start + size);
   });
 
-  protected readonly paginatedDepartments = computed(() => {
-    const list = this.filteredDepartments();
-    const size = Number(this.pageSize());
-    const start = (this.currentPage() - 1) * size;
-    return list.slice(start, start + size);
-  });
-
-  protected readonly paginatedDesignations = computed(() => {
-    const list = this.filteredDesignations();
-    const size = Number(this.pageSize());
-    const start = (this.currentPage() - 1) * size;
-    return list.slice(start, start + size);
-  });
-
   protected readonly paginatedHolidays = computed(() => {
     const list = this.filteredHolidays();
     const size = Number(this.pageSize());
@@ -2995,8 +3126,9 @@ export class CompanyComponent implements OnInit, OnDestroy, CanComponentDeactiva
     switch (this.activeTab()) {
       case 'directory': return this.filteredCompanies().length;
       case 'profile': return 1;
-      case 'departments': return this.filteredDepartments().length;
-      case 'designations': return this.filteredDesignations().length;
+      case 'departments': return this.departmentPage.total();
+      case 'designations': return this.designationPage.total();
+      case 'branches': return this.branchPage.total();
     }
   }
 
@@ -3034,11 +3166,6 @@ export class CompanyComponent implements OnInit, OnDestroy, CanComponentDeactiva
     return pages;
   });
 
-  protected onPageSizeChange(newSize: number): void {
-    this.pageSize.set(Number(newSize));
-    this.currentPage.set(1);
-  }
-
   protected toggleFilterRow(): void {
     if (this.showFilterRow()) {
       this.closeAndClearFilter();
@@ -3051,6 +3178,7 @@ export class CompanyComponent implements OnInit, OnDestroy, CanComponentDeactiva
   protected closeAndClearFilter(): void {
     this.deptFilterName.set('');
     this.desigFilterName.set('');
+    this.branchFilterName.set('');
     this.holidayFilterName.set('');
     this.showFilterRow.set(false);
     this.currentPage.set(1);
@@ -3058,6 +3186,12 @@ export class CompanyComponent implements OnInit, OnDestroy, CanComponentDeactiva
 
   protected clearDeptFilter(inputEl?: HTMLInputElement): void {
     this.deptFilterName.set('');
+    if (inputEl) inputEl.value = '';
+    this.currentPage.set(1);
+  }
+
+  protected clearBranchFilter(inputEl?: HTMLInputElement): void {
+    this.branchFilterName.set('');
     if (inputEl) inputEl.value = '';
     this.currentPage.set(1);
   }
@@ -3099,20 +3233,23 @@ export class CompanyComponent implements OnInit, OnDestroy, CanComponentDeactiva
             timeZone: defaultTimeZone(),
             registrationNumber: '',
           };
-          this.modalSnapshots['company'] = JSON.stringify(this.companyForm);
+          this.modalSnapshots['company'] = formKey(this.companyForm);
           this.showCompanyModal.set(true);
         }
+        break;
+      case 'branches':
+        this.openBranch(null);
         break;
       case 'departments':
         this.editingDeptId.set(null);
         this.deptForm = { name: '', code: '', description: '' };
-        this.modalSnapshots['dept'] = JSON.stringify(this.deptForm);
+        this.modalSnapshots['dept'] = formKey(this.deptForm);
         this.showDeptModal.set(true);
         break;
       case 'designations':
         this.editingDesigId.set(null);
         this.desigForm = { name: '', department: '', description: '' };
-        this.modalSnapshots['desig'] = JSON.stringify(this.desigForm);
+        this.modalSnapshots['desig'] = formKey(this.desigForm);
         this.showDesigModal.set(true);
         break;
     }
@@ -3121,6 +3258,11 @@ export class CompanyComponent implements OnInit, OnDestroy, CanComponentDeactiva
   protected onModalOverlayClick(event: MouseEvent, kind: string): void {
     if (!this.backdrop.shouldCloseOnClick(event)) return;
     void this.requestCloseModal(kind);
+  }
+
+  /** True once an open form differs from what it was opened with. */
+  protected modalChanged(kind: string, state: unknown): boolean {
+    return this.modalSnapshots[kind] !== undefined && formKey(state) !== this.modalSnapshots[kind];
   }
 
   protected async requestCloseModal(kind: string): Promise<void> {
@@ -3152,6 +3294,11 @@ export class CompanyComponent implements OnInit, OnDestroy, CanComponentDeactiva
         getState: () => this.desigForm,
         close: () => this.showDesigModal.set(false),
       },
+      branch: {
+        label: 'Branch',
+        getState: () => this.branchForm,
+        close: () => this.showBranchModal.set(false),
+      },
       holiday: {
         label: 'Holiday',
         getState: () => this.holidayForm,
@@ -3163,8 +3310,7 @@ export class CompanyComponent implements OnInit, OnDestroy, CanComponentDeactiva
     if (!entry) return;
     if (kind === 'createTenant' && this.savingTenant()) return;
 
-    const currentSnapshot = JSON.stringify(entry.getState());
-    if (this.modalSnapshots[kind] !== undefined && currentSnapshot !== this.modalSnapshots[kind]) {
+    if (this.modalChanged(kind, entry.getState())) {
       const discard = await this.confirmDialog.confirmDiscardChanges(entry.label);
       if (!discard) return;
     }
@@ -3187,7 +3333,7 @@ export class CompanyComponent implements OnInit, OnDestroy, CanComponentDeactiva
       timeZone: c.timeZone || defaultTimeZone(),
       registrationNumber: c.registrationNumber || '',
     };
-    this.modalSnapshots['company'] = JSON.stringify(this.companyForm);
+    this.modalSnapshots['company'] = formKey(this.companyForm);
     this.showCompanyModal.set(true);
   }
 
@@ -3247,7 +3393,7 @@ export class CompanyComponent implements OnInit, OnDestroy, CanComponentDeactiva
   protected openEditDepartment(d: DepartmentRow): void {
     this.editingDeptId.set(d.id);
     this.deptForm = { name: d.name, code: d.code, description: d.description || '' };
-    this.modalSnapshots['dept'] = JSON.stringify(this.deptForm);
+    this.modalSnapshots['dept'] = formKey(this.deptForm);
     this.showDeptModal.set(true);
   }
 
@@ -3312,6 +3458,51 @@ export class CompanyComponent implements OnInit, OnDestroy, CanComponentDeactiva
     });
   }
 
+  // Branch Actions
+  protected openEditBranch(b: BranchDto): void {
+    this.openBranch(b);
+  }
+
+  private openBranch(b: BranchDto | null): void {
+    this.editingBranch.set(b);
+    this.branchForm = b
+      ? { name: b.name, managerName: b.managerName, location: b.location, country: b.country ?? '', countryCode: b.countryCode ?? '', state: b.state ?? '', stateCode: b.stateCode ?? '', city: b.city ?? '' }
+      : { name: '', managerName: '', location: '', ...NEW_LOCATION };
+    this.modalSnapshots['branch'] = formKey(this.branchForm);
+    this.showBranchModal.set(true);
+  }
+
+  protected patchBranchLocation(location: LocationValue): void {
+    this.branchForm = { ...this.branchForm, ...location };
+  }
+
+  protected saveBranch(): void {
+    const form = this.branchForm;
+    const name = form.name.trim();
+    const managerName = form.managerName.trim();
+    const location = form.location.trim();
+    if (!name || !managerName || !location) {
+      this.toast.show('Please enter the branch name, manager and address.', 'danger');
+      return;
+    }
+    const editing = this.editingBranch();
+    const body = { ...form, name, managerName, location, employeeCount: editing?.employeeCount ?? 0 };
+    this.savingBranch.set(true);
+    (editing ? this.api.updateBranch(editing.id, body) : this.api.createBranch(body)).subscribe({
+      next: () => {
+        this.savingBranch.set(false);
+        this.toast.show(editing ? 'Branch updated successfully' : 'Branch created successfully');
+        this.branchPage.reload();
+        delete this.modalSnapshots['branch'];
+        this.showBranchModal.set(false);
+      },
+      error: (err) => {
+        this.savingBranch.set(false);
+        this.toast.show(extractApiError(err, 'Failed to save branch'), 'danger');
+      },
+    });
+  }
+
   // Designation Actions
   protected openEditDesignation(ds: DesignationRow): void {
     this.editingDesigId.set(ds.id);
@@ -3320,7 +3511,7 @@ export class CompanyComponent implements OnInit, OnDestroy, CanComponentDeactiva
       department: ds.department || '',
       description: ds.description || '',
     };
-    this.modalSnapshots['desig'] = JSON.stringify(this.desigForm);
+    this.modalSnapshots['desig'] = formKey(this.desigForm);
     this.showDesigModal.set(true);
   }
 
@@ -3371,7 +3562,6 @@ export class CompanyComponent implements OnInit, OnDestroy, CanComponentDeactiva
     });
     if (!ok) return;
     if (id.startsWith('ds-')) {
-      this.designations.update((list) => list.filter((ds) => ds.id !== id));
       this.toast.show('Designation removed');
       return;
     }
@@ -3400,7 +3590,7 @@ export class CompanyComponent implements OnInit, OnDestroy, CanComponentDeactiva
       endDate: h.endDate || h.date,
       description: h.description || '',
     };
-    this.modalSnapshots['holiday'] = JSON.stringify(this.holidayForm);
+    this.modalSnapshots['holiday'] = formKey(this.holidayForm);
     this.showHolidayModal.set(true);
   }
 
@@ -3493,36 +3683,13 @@ export class CompanyComponent implements OnInit, OnDestroy, CanComponentDeactiva
 
     this.api.departments().subscribe({
       next: (list) => {
-        this.departments.set(
-          (list || []).map((d, i) => ({
-            id: d.id,
-            srNo: i + 1,
-            name: d.name,
-            code: d.code,
-            employeeCount: d.employeeCount || 0,
-            description: d.description || '',
-          }))
-        );
+        this.departments.set((list || []).map((d, i) => this.toDepartmentRow(d, i)));
       },
       error: () => { },
     });
 
-    this.api.designations().subscribe({
-      next: (list) => {
-        this.designations.set(
-          (list || []).map((ds, i) => ({
-            id: ds.id,
-            srNo: i + 1,
-            name: ds.name,
-            employeeCount: ds.employeeCount || 0,
-            grade: ds.grade,
-            department: ds.department || '',
-            description: ds.description || '',
-          }))
-        );
-      },
-      error: () => { },
-    });
+    this.departmentPage.reload();
+    this.designationPage.reload();
 
     this.api.holidays().subscribe({
       next: (list) => {

@@ -31,10 +31,13 @@ public sealed class EmployeesController : ControllerBase
         [FromQuery] EmploymentStatus? status,
         [FromQuery] int page = 1,
         [FromQuery] int pageSize = 10,
+        [FromQuery] string? sort = null,
+        [FromQuery] bool desc = false,
         CancellationToken ct = default) =>
-        Ok(await _employees.SearchAsync(new EmployeeQuery(search, departmentId, status, page, pageSize), ct));
+        Ok(await _employees.SearchAsync(new EmployeeQuery(search, departmentId, status, page, pageSize, sort, desc), ct));
 
     [HttpGet("department-headcount")]
+    [Authorize(Policy = "HrAdmin")]
     [ProducesResponseType(typeof(IReadOnlyList<DepartmentHeadcountDto>), StatusCodes.Status200OK)]
     public async Task<ActionResult<IReadOnlyList<DepartmentHeadcountDto>>> DepartmentHeadcount(CancellationToken ct) =>
         Ok(await _employees.DepartmentHeadcountAsync(ct));

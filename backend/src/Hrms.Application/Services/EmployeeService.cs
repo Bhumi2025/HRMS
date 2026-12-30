@@ -51,7 +51,8 @@ public sealed class EmployeeService : IEmployeeService
     public async Task<PagedResult<EmployeeListItemDto>> SearchAsync(EmployeeQuery query, CancellationToken ct = default)
     {
         var (page, pageSize) = Paging.Normalise(query.Page, query.PageSize);
-        var (items, total) = await _uow.Employees.SearchAsync(query.Search, query.DepartmentId, query.Status, page, pageSize, ct);
+        var (items, total) = await _uow.Employees.SearchAsync(query.Search, query.DepartmentId, query.Status, page, pageSize, ct,
+            RoleGuard.IsTeamManager(_currentUser.Role) ? _currentUser.TeamScope() : null, query.Sort, query.Descending);
 
         var empIds = items.Select(e => e.Id).ToList();
         var empEmails = items.Select(e => e.Email.Trim().ToUpperInvariant()).Distinct().ToList();
@@ -105,7 +106,8 @@ public sealed class EmployeeService : IEmployeeService
                 roleName = isHrTitle ? "HR Manager" : "Employee";
             }
 
-            return ToListDto(e, roleCode, roleName);
+            var item = ToListDto(e, roleCode, roleName);
+            return HidesPrivateDetails(e.Id) ? item with { Salary = 0, PayrollGroupId = null, PayrollGroupName = null } : item;
         }).ToList();
 
         return new PagedResult<EmployeeListItemDto>(dtos, total, page, pageSize);
@@ -178,6 +180,8 @@ public sealed class EmployeeService : IEmployeeService
 
     public async Task<EmployeeDetailDto> GetAsync(Guid id, CancellationToken ct = default)
     {
+        if (RoleGuard.IsTeamManager(_currentUser.Role)) _currentUser.EnsureCanViewEmployee(id);
+
         var employee = await _uow.Employees.GetWithDetailsAsync(id, ct)
                        ?? throw NotFoundException.For("Employee", id);
 
@@ -198,8 +202,40 @@ public sealed class EmployeeService : IEmployeeService
 
         var hasPassword = !string.IsNullOrWhiteSpace(linkedUser?.PasswordHash);
 
-        return ToDetailDto(employee, roleCode, roleName, hasPassword);
+        var detail = ToDetailDto(employee, roleCode, roleName, hasPassword);
+        return HidesPrivateDetails(id) ? WithoutPrivateDetails(detail) : detail;
     }
+
+    /// <summary>A Team Manager sees the work side of their team, not pay, bank, identity or home details.</summary>
+    private bool HidesPrivateDetails(Guid employeeId) =>
+        RoleGuard.IsTeamManager(_currentUser.Role) && _currentUser.EmployeeId != employeeId;
+
+    private static EmployeeDetailDto WithoutPrivateDetails(EmployeeDetailDto e) => e with
+    {
+        BasicSalary = 0,
+        HousingAllowance = 0,
+        TransportAllowance = 0,
+        MobileAllowance = 0,
+        OtherAllowances = 0,
+        GrossSalary = 0,
+        BankName = null,
+        AccountName = null,
+        AccountNumber = null,
+        IfscCode = null,
+        PaymentMode = string.Empty,
+        PassportNumber = null,
+        PassportExpiry = null,
+        VisaNumber = null,
+        VisaExpiry = null,
+        EmiratesId = null,
+        DateOfBirth = null,
+        MaritalStatus = string.Empty,
+        BloodGroup = null,
+        Address = null,
+        MobilePunchAuditLog = null,
+        PayrollGroupId = null,
+        PayrollGroupName = null,
+    };
 
     public async Task<EmployeeDetailDto> CreateAsync(CreateEmployeeRequest request, CancellationToken ct = default)
     {
@@ -333,6 +369,8 @@ public sealed class EmployeeService : IEmployeeService
             City = string.IsNullOrWhiteSpace(request.City) ? null : request.City.Trim(),
             State = string.IsNullOrWhiteSpace(request.State) ? null : request.State.Trim(),
             Country = string.IsNullOrWhiteSpace(request.Country) ? null : request.Country.Trim(),
+            CountryCode = LocationCodes.Resolve(request.CountryCode, request.Country, null, null),
+            StateCode = LocationCodes.Resolve(request.StateCode, request.State, null, null),
             EmergencyContactName = string.IsNullOrWhiteSpace(request.EmergencyContactName) ? null : request.EmergencyContactName.Trim(),
             EmergencyContactPhone = string.IsNullOrWhiteSpace(request.EmergencyContactPhone) ? null : request.EmergencyContactPhone.Trim(),
             BankName = string.IsNullOrWhiteSpace(request.BankName) ? null : request.BankName.Trim(),
@@ -571,6 +609,9 @@ public sealed class EmployeeService : IEmployeeService
         if (request.BloodGroup != null) employee.BloodGroup = string.IsNullOrWhiteSpace(request.BloodGroup) ? null : request.BloodGroup.Trim();
         if (request.Nationality != null) employee.Nationality = string.IsNullOrWhiteSpace(request.Nationality) ? null : request.Nationality.Trim();
         if (request.Address != null) employee.Address = string.IsNullOrWhiteSpace(request.Address) ? null : request.Address.Trim();
+        // Codes first: they are compared with the names saved until now.
+        employee.CountryCode = LocationCodes.Resolve(request.CountryCode, request.Country ?? employee.Country, employee.Country, employee.CountryCode);
+        employee.StateCode = LocationCodes.Resolve(request.StateCode, request.State ?? employee.State, employee.State, employee.StateCode);
         if (request.City != null) employee.City = string.IsNullOrWhiteSpace(request.City) ? null : request.City.Trim();
         if (request.State != null) employee.State = string.IsNullOrWhiteSpace(request.State) ? null : request.State.Trim();
         if (request.Country != null) employee.Country = string.IsNullOrWhiteSpace(request.Country) ? null : request.Country.Trim();
@@ -887,7 +928,9 @@ public sealed class EmployeeService : IEmployeeService
         ReportingManagerId: e.ReportingManagerId,
         ReportsToRole: e.ReportsToRole,
         ShiftId: e.ShiftId,
-        ShiftName: e.Shift?.Name);
+        ShiftName: e.Shift?.Name,
+        CountryCode: e.CountryCode,
+        StateCode: e.StateCode);
 
     private const string ReportsToHr = "HrManager";
     private const string ReportsToCompanyAdmin = "CompanyAdmin";

@@ -117,26 +117,27 @@ public sealed class LeaveService : ILeaveService
         LeaveStatus? status,
         int page,
         int pageSize,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        string? leaveType = null)
     {
         var (safePage, safeSize) = Paging.Normalise(page, pageSize);
-        if (_currentUser.SelfServiceScope() is { } ownId)
+        if (_currentUser.TeamEmployeeIds.Count == 0 && _currentUser.SelfServiceScope() is { } ownId)
         {
             var own = (await _uow.LeaveRequests.ListForEmployeeAsync(ownId, ct))
                 .Where(r => status is null || r.Status == status)
+                .Where(r => string.IsNullOrWhiteSpace(leaveType) || r.LeaveType?.Name == leaveType)
                 .Select(ToRequestDto)
                 .ToList()
                 .Matching(search, r => r.LeaveType, r => r.Reason);
-            return new PagedResult<LeaveRequestDto>(
-                own.Skip((safePage - 1) * safeSize).Take(safeSize).ToList(), own.Count, safePage, safeSize);
+            return own.ToPage(safePage, safeSize);
         }
-        var (items, total) = await _uow.LeaveRequests.SearchAsync(search, status, safePage, safeSize, ct);
+        var (items, total) = await _uow.LeaveRequests.SearchAsync(search, status, safePage, safeSize, ct, _currentUser.TeamScope(), leaveType);
         return new PagedResult<LeaveRequestDto>(items.Select(ToRequestDto).ToList(), total, safePage, safeSize);
     }
 
     public async Task<IReadOnlyList<LeaveRequestDto>> ListForEmployeeAsync(Guid employeeId, CancellationToken ct = default)
     {
-        _currentUser.EnsureCanAccessEmployee(employeeId);
+        _currentUser.EnsureCanViewEmployee(employeeId);
         var items = await _uow.LeaveRequests.ListForEmployeeAsync(employeeId, ct);
         return items.Select(ToRequestDto).ToList();
     }
@@ -298,6 +299,11 @@ public sealed class LeaveService : ILeaveService
             }
             targetUserId = empUser?.Id;
         }
+        else
+        {
+            await TeamAccess.NotifyManagerAsync(_uow, emp, "Team Leave Request",
+                $"{empName} applied for {leave.Days:0.#} day(s) of {type.Name} ({leave.FromDate:MMM d} - {leave.ToDate:MMM d}).", ct);
+        }
 
         await _uow.Notifications.AddAsync(new Notification
         {
@@ -415,6 +421,7 @@ public sealed class LeaveService : ILeaveService
     {
         var leave = await _uow.LeaveRequests.GetWithDetailsAsync(id, ct)
                     ?? throw NotFoundException.For("Leave request", id);
+        _currentUser.EnsureCanDecideFor(leave.EmployeeId);
 
         if (leave.Status != LeaveStatus.Pending)
         {
@@ -447,9 +454,10 @@ public sealed class LeaveService : ILeaveService
         }
 
         var reasonSuffix = !approved && !string.IsNullOrWhiteSpace(leave.DecisionNote) ? $" Reason: {leave.DecisionNote}" : "";
+        var decidedBy = _currentUser.IsSelfServiceOnly() ? "your manager" : "HR";
         var notifMessage = approved
-            ? $"Your leave request for {leave.Days:0.#} day(s) ({leave.FromDate:MMM d} - {leave.ToDate:MMM d}) was approved by HR."
-            : $"Your leave request for {leave.Days:0.#} day(s) ({leave.FromDate:MMM d} - {leave.ToDate:MMM d}) was rejected by HR.{reasonSuffix}";
+            ? $"Your leave request for {leave.Days:0.#} day(s) ({leave.FromDate:MMM d} - {leave.ToDate:MMM d}) was approved by {decidedBy}."
+            : $"Your leave request for {leave.Days:0.#} day(s) ({leave.FromDate:MMM d} - {leave.ToDate:MMM d}) was rejected by {decidedBy}.{reasonSuffix}";
 
         await _uow.Notifications.AddAsync(new Notification
         {
@@ -468,7 +476,7 @@ public sealed class LeaveService : ILeaveService
 
     public async Task<IReadOnlyList<LeaveBalanceDto>> GetBalancesAsync(Guid employeeId, CancellationToken ct = default)
     {
-        _currentUser.EnsureCanAccessEmployee(employeeId);
+        _currentUser.EnsureCanViewEmployee(employeeId);
         var year = DateTime.UtcNow.Year;
         var types = await _uow.LeaveTypes.ToListAsync(
             _uow.LeaveTypes.Query().Where(t => t.IsActive).OrderBy(t => t.Name),
@@ -499,8 +507,10 @@ public sealed class LeaveService : ILeaveService
         var firstCarriedYear = types.Min(t => t.CarryForwardFromYear) ?? targetYear;
         var historyFrom = firstCarriedYear < targetYear ? new DateOnly(firstCarriedYear, 1, 1) : jan1;
 
+        var scope = _currentUser.TeamScope();
         var employees = await _uow.Employees.ListWithDepartmentAsync(ct);
         var filteredEmployees = employees
+            .Where(e => scope is null || scope.Contains(e.Id))
             .Where(e => e.Status != EmploymentStatus.Terminated && e.Status != EmploymentStatus.Resigned)
             .Where(e => !employeeId.HasValue || e.Id == employeeId.Value)
             .OrderBy(e => e.EmployeeCode)
@@ -680,9 +690,9 @@ public sealed class LeaveService : ILeaveService
         // Count in SQL instead of materialising every leave request.
         var today = DateOnly.FromDateTime(DateTime.UtcNow);
         var requests = _uow.LeaveRequests.Query();
-        if (_currentUser.SelfServiceScope() is { } ownId)
+        if (_currentUser.TeamScope() is { } scope)
         {
-            requests = requests.Where(r => r.EmployeeId == ownId);
+            requests = requests.Where(r => scope.Contains(r.EmployeeId));
         }
 
         var counts = await _uow.LeaveRequests.FirstOrDefaultAsync(

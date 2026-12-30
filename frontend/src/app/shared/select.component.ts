@@ -1,6 +1,7 @@
 import { CommonModule } from '@angular/common';
 import {
   Component,
+  booleanAttribute,
   ElementRef,
   HostListener,
   Input,
@@ -29,6 +30,8 @@ export interface SelectOption {
   bg?: string;
   color?: string;
   disabled?: boolean;
+  /** Stays in the menu whatever is typed in the search box. */
+  pinned?: boolean;
 }
 
 /**
@@ -80,7 +83,21 @@ export interface SelectOption {
         [style.min-width.px]="menuWidth()"
         [style.max-height.px]="menuMaxHeight()"
       >
-        @for (option of options(); track (option.v === null ? '__null__' : option.v) + '_' + $index) {
+        @if (searchable() && open()) {
+          <input
+            #searchEl
+            type="text"
+            class="form-control csel-search"
+            placeholder="Search…"
+            aria-label="Search the list"
+            autocomplete="off"
+            [value]="search()"
+            (input)="search.set($any($event.target).value)"
+            (keydown.enter)="$event.preventDefault(); pickFirst()"
+            (keydown.escape)="$event.stopPropagation(); close()"
+          />
+        }
+        @for (option of shownOptions(); track (option.v === null ? '__null__' : option.v) + '_' + $index) {
           <div
             class="csel-opt"
             [class.csel-active]="isSelected(option)"
@@ -118,6 +135,12 @@ export interface SelectOption {
       z-index: 99999 !important;
       overflow-y: auto !important;
     }
+    .csel-search {
+      position: sticky;
+      top: 0;
+      z-index: 1;
+      margin-bottom: 4px;
+    }
     .csel-opt-disabled {
       opacity: 0.48;
       cursor: not-allowed !important;
@@ -136,6 +159,7 @@ export class SelectComponent implements OnDestroy, ControlValueAccessor {
   private readonly elementRef = inject(ElementRef);
   @ViewChild('wrapEl') private wrapEl?: ElementRef<HTMLDivElement>;
   @ViewChild('triggerBtn') private triggerBtn?: ElementRef<HTMLButtonElement>;
+  @ViewChild('searchEl') private searchEl?: ElementRef<HTMLInputElement>;
   @ViewChild('menuEl') private menuEl?: ElementRef<HTMLDivElement>;
 
   readonly options = input<SelectOption[]>([]);
@@ -147,6 +171,8 @@ export class SelectComponent implements OnDestroy, ControlValueAccessor {
   readonly dark = input<boolean>(false);
   readonly minMenuWidth = input<number>(90);
   readonly maxHeight = input<number>(230);
+  /** For long lists: a search box on top, and the options exist only while the menu is open. */
+  readonly searchable = input(false, { transform: booleanAttribute });
   readonly valueChange = output<any>();
 
   @Input() set value(val: any) {
@@ -156,6 +182,14 @@ export class SelectComponent implements OnDestroy, ControlValueAccessor {
   protected readonly currentValue = signal<any>('');
   private readonly cvaDisabled = signal<boolean>(false);
   protected readonly isDisabled = computed(() => this.disabled() || this.cvaDisabled());
+
+  protected readonly search = signal('');
+  protected readonly shownOptions = computed(() => {
+    if (!this.searchable()) return this.options();
+    if (!this.open()) return [];
+    const text = this.search().trim().toLowerCase();
+    return text ? this.options().filter((o) => o.pinned || o.l.toLowerCase().includes(text)) : this.options();
+  });
 
   private onChange: (value: any) => void = () => {};
   private onTouched: () => void = () => {};
@@ -248,6 +282,10 @@ export class SelectComponent implements OnDestroy, ControlValueAccessor {
       this.updatePosition();
       this.open.set(true);
       activateOpenedDropdownMenu(menu);
+      if (this.searchable()) {
+        this.search.set('');
+        setTimeout(() => this.searchEl?.nativeElement.focus({ preventScroll: true }));
+      }
       document.addEventListener('scroll', this.onViewportChange, true);
       window.addEventListener('resize', this.onViewportChange);
       this.onTouched();
@@ -283,6 +321,11 @@ export class SelectComponent implements OnDestroy, ControlValueAccessor {
       cancelAnimationFrame(this.rafId);
       this.rafId = null;
     }
+  }
+
+  protected pickFirst(): void {
+    const first = this.shownOptions().find((o) => !o.disabled && !o.pinned && o.v !== '');
+    if (this.search().trim() && first) this.pick(first);
   }
 
   pick(option: SelectOption): void {

@@ -1,3 +1,4 @@
+import { UnchangedDirective } from '../../shared/unchanged.directive';
 import { CommonModule } from '@angular/common';
 import { Component, HostListener, OnInit, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
@@ -8,6 +9,7 @@ import { ConfirmDialogService } from '../../core/services/confirm-dialog.service
 import { PermissionService } from '../../core/services/permission.service';
 import { ToastService } from '../../core/services/toast.service';
 import { ModalBackdropTracker, extractApiError } from '../../core/utils/validation.util';
+import { formKey } from '../../core/utils/form-changes.util';
 import { TablePaginationComponent, paginateSlice } from '../../shared/table-pagination.component';
 import { Time12hPickerComponent, formatTime12h, normalizeTime24h } from '../../shared/time-12h-picker.component';
 
@@ -56,7 +58,7 @@ interface MusterCell {
 
 @Component({
   selector: 'app-shift',
-  imports: [CommonModule, FormsModule, IconDirective, TablePaginationComponent, Time12hPickerComponent],
+  imports: [CommonModule, FormsModule, IconDirective, TablePaginationComponent, Time12hPickerComponent, UnchangedDirective],
   styles: [
     `
       .muster-grid th,
@@ -256,7 +258,7 @@ interface MusterCell {
             }
           </select>
           @if (perms.canEdit('Shift') && selectedMusterShift()) {
-            <button type="button" class="btn btn-primary btn-sm" [disabled]="savingMuster()" (click)="saveMusterWeekOffs()">
+            <button type="button" class="btn btn-primary btn-sm" [disabled]="savingMuster()" [unchanged]="!musterChanged()" (click)="saveMusterWeekOffs()">
               {{ savingMuster() ? 'Saving…' : 'Save Week-Offs' }}
             </button>
           }
@@ -426,7 +428,7 @@ interface MusterCell {
           </div>
           <div class="modal-footer">
             <button type="button" class="btn btn-outline" (click)="requestCloseShiftModal()">Cancel</button>
-            <button type="button" class="btn btn-primary" (click)="saveShift()">Save Shift</button>
+            <button type="button" class="btn btn-primary" [unchanged]="!!editingShiftId() && !shiftChanged()" (click)="saveShift()">Save Shift</button>
           </div>
         </div>
       </div>
@@ -670,7 +672,7 @@ export class ShiftComponent implements OnInit {
 
   private syncMusterStateFromShift(shift: ShiftDto): void {
     this.musterWorkingSet.set(this.parseWorkingDaysSet(shift.workingDays));
-    this.musterRules.set(this.rulesOf(shift));
+    this.musterRules.set(this.rulesOf(shift).sort((a, b) => a.day - b.day));
   }
 
   /** A copy, so editing never changes the loaded shift. */
@@ -735,6 +737,15 @@ export class ShiftComponent implements OnInit {
 
     const others = this.musterRules().filter((x) => x.day !== dow);
     this.musterRules.set(weeks.length > 0 ? [...others, { day: dow, weeks }].sort((a, b) => a.day - b.day) : others);
+  }
+
+  protected musterChanged(): boolean {
+    const shift = this.selectedMusterShift();
+    if (!shift) return false;
+    return (
+      formKey([this.workingDaysText(this.musterWorkingSet()), this.musterRules()]) !==
+      formKey([this.workingDaysText(this.parseWorkingDaysSet(shift.workingDays)), this.rulesOf(shift).sort((a, b) => a.day - b.day)])
+    );
   }
 
   protected saveMusterWeekOffs(): void {
@@ -879,7 +890,11 @@ export class ShiftComponent implements OnInit {
   }
 
   private captureSnapshot(): string {
-    return JSON.stringify(this.shiftForm);
+    return formKey(this.shiftForm);
+  }
+
+  protected shiftChanged(): boolean {
+    return this.captureSnapshot() !== this.initialSnapshot;
   }
 
   protected onOverlayClick(event: MouseEvent): void {
@@ -888,7 +903,7 @@ export class ShiftComponent implements OnInit {
   }
 
   protected async requestCloseShiftModal(): Promise<void> {
-    if (this.captureSnapshot() !== this.initialSnapshot) {
+    if (this.shiftChanged()) {
       const discard = await this.confirmDialog.confirmDiscardChanges('Shift');
       if (!discard) return;
     }

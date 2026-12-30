@@ -10,6 +10,9 @@ public sealed class CurrentUser : ICurrentUser
     /// <summary>Set by the permission filter for this request only.</summary>
     public const string OwnRecordsOnlyKey = "hrms.own-records-only";
 
+    /// <summary>Set by the permission filter for this request only.</summary>
+    public const string TeamKey = "hrms.team";
+
     private readonly IHttpContextAccessor _accessor;
 
     public CurrentUser(IHttpContextAccessor accessor)
@@ -37,6 +40,8 @@ public sealed class CurrentUser : ICurrentUser
     public string? ClientUserAgent => _accessor.HttpContext?.Request.Headers["User-Agent"].ToString();
 
     public bool IsLimitedToOwnRecords => _accessor.HttpContext?.Items.ContainsKey(OwnRecordsOnlyKey) ?? false;
+
+    public IReadOnlyCollection<Guid> TeamEmployeeIds => _accessor.HttpContext?.Items[TeamKey] as IReadOnlyCollection<Guid> ?? [];
 
     public bool IsInRole(string role) => Principal?.IsInRole(role) ?? false;
 }

@@ -667,6 +667,11 @@ body.modal-open [data-tooltip]::after {
   border-color: var(--p);
   color: var(--p);
 }
+.pg-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+  pointer-events: none;
+}
 .pg-btn.active {
   background: var(--p);
   border-color: var(--p);
@@ -989,6 +994,13 @@ tbody td > div:not(.table-avatar) {
   align-items: center;
   gap: 4px;
 }
+/* A cell across the whole table is an empty-table message: keep it in the middle. */
+tbody td[colspan] {
+  text-align: center;
+}
+tbody td[colspan] > div:not(.table-avatar) {
+  display: block;
+}
 
 /* PAGE HEADER */
 .page-header-row {
@@ -1170,4 +1182,10 @@ input[type="search"]::-ms-reveal {
   display: none !important;
   width: 0 !important;
   height: 0 !important;
+}
+
+/* Save while nothing was changed: looks off, but still says why when pressed. */
+.btn.btn-unchanged {
+  opacity: 0.55;
+  cursor: not-allowed;
 }

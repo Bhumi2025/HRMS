@@ -2,6 +2,7 @@ using System.Globalization;
 using Hrms.Application.Common;
 using Hrms.Application.Abstractions.Services;
 using Hrms.Application.DTOs;
+using Hrms.Domain.Enums;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.ModelBinding;
@@ -62,8 +63,14 @@ public sealed class AttendanceController : ControllerBase
 
     [HttpGet("regularizations")]
     [ProducesResponseType(typeof(IReadOnlyList<RegularizationDto>), StatusCodes.Status200OK)]
-    public async Task<ActionResult<IReadOnlyList<RegularizationDto>>> Regularizations(CancellationToken ct) =>
-        Ok(await _attendance.GetRegularizationsAsync(ct));
+    public async Task<IActionResult> Regularizations(
+        CancellationToken ct,
+        [FromQuery] ApprovalStatus? status = null,
+        [FromQuery] int? page = null,
+        [FromQuery] int pageSize = 10) =>
+        page is { } wanted
+            ? Ok(await _attendance.SearchRegularizationsAsync(status, wanted, pageSize, ct))
+            : Ok(await _attendance.GetRegularizationsAsync(ct, status));
 
     [HttpPost("regularizations")]
     [ProducesResponseType(typeof(RegularizationDto), StatusCodes.Status201Created)]
@@ -76,13 +83,13 @@ public sealed class AttendanceController : ControllerBase
     }
 
     [HttpPost("regularizations/{id:guid}/approve")]
-    [Authorize(Policy = "HrAdmin")]
+    [Authorize(Policy = "ManagerOrAbove")]
     [ProducesResponseType(typeof(RegularizationDto), StatusCodes.Status200OK)]
     public async Task<ActionResult<RegularizationDto>> ApproveRegularization(Guid id, CancellationToken ct) =>
         Ok(await _attendance.DecideRegularizationAsync(id, true, ct));
 
     [HttpPost("regularizations/{id:guid}/reject")]
-    [Authorize(Policy = "HrAdmin")]
+    [Authorize(Policy = "ManagerOrAbove")]
     [ProducesResponseType(typeof(RegularizationDto), StatusCodes.Status200OK)]
     public async Task<ActionResult<RegularizationDto>> RejectRegularization(
         Guid id,
@@ -137,6 +144,19 @@ public sealed class AttendanceController : ControllerBase
         [FromQuery] string? search,
         CancellationToken ct) =>
         Ok(await _attendance.GetTodayOverviewAsync(date, search, ct));
+
+    /// <summary>One page of the daily punch log, with search and status filter.</summary>
+    [HttpGet("daily")]
+    [Authorize(Policy = "ManagerOrAbove")]
+    [ProducesResponseType(typeof(DailyAttendancePageDto), StatusCodes.Status200OK)]
+    public async Task<ActionResult<DailyAttendancePageDto>> Daily(
+        CancellationToken ct,
+        [FromQuery] DateOnly? date = null,
+        [FromQuery] string? search = null,
+        [FromQuery] string? status = null,
+        [FromQuery] int page = 1,
+        [FromQuery] int pageSize = 10) =>
+        Ok(await _attendance.GetDailyPageAsync(date, search, status, page, pageSize, ct));
 
     /// <summary>Lists enrolled employee face descriptors for real-time Kiosk matching.</summary>
     [HttpGet("enrolled-faces")]

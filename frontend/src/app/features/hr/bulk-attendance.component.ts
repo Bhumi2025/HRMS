@@ -153,7 +153,7 @@ import { SelectComponent, SelectOption } from '../../shared/select.component';
                     </tr>
                     @if (openId() === h.id) {
                       <tr>
-                        <td colspan="7" style="background: var(--bg); white-space: normal;">
+                        <td colspan="7" style="background: var(--bg); white-space: normal; text-align: left;">
                           @for (c of details(); track c.employeeCode + c.date) {
                             <div style="font-size: 12.5px; padding: 2px 0;">{{ c.employeeName }}, {{ showDate(c.date) }}: {{ actionLabel(c.oldStatus) }} → {{ actionLabel(c.newStatus) }}</div>
                           }

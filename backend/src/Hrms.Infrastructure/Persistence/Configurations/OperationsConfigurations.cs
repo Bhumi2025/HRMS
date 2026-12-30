@@ -16,7 +16,10 @@ public sealed class CompanySettingsConfiguration : IEntityTypeConfiguration<Comp
         builder.Property(c => c.Website).HasMaxLength(200);
         builder.Property(c => c.Address).HasMaxLength(250);
         builder.Property(c => c.City).HasMaxLength(80);
+        builder.Property(c => c.State).HasMaxLength(80);
         builder.Property(c => c.Country).HasMaxLength(80);
+        builder.Property(c => c.CountryCode).HasMaxLength(2);
+        builder.Property(c => c.StateCode).HasMaxLength(10);
         builder.Property(c => c.Phone).HasMaxLength(40);
         builder.Property(c => c.HrEmail).HasMaxLength(160);
         builder.Property(c => c.PayrollCurrency).HasMaxLength(3);

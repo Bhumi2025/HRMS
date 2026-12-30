@@ -1,3 +1,4 @@
+import { UnchangedDirective } from '../../shared/unchanged.directive';
 import { CommonModule } from '@angular/common';
 import { Component, OnInit, computed, inject, signal } from '@angular/core';
 import { ApiService } from '../../core/api/api.service';
@@ -8,10 +9,12 @@ import { UiService } from '../../core/services/ui.service';
 import { CurrencyService, SUPPORTED_CURRENCIES } from '../../core/services/currency.service';
 import { SelectComponent, SelectOption } from '../../shared/select.component';
 import { KeyGroupSelectComponent } from '../../shared/key-select.component';
+import { LocationFieldsComponent, LocationValue } from '../../shared/location-fields.component';
 import { SessionService } from '../../core/services/session.service';
 import { KeyGroupCacheService } from '../../core/services/key-group-cache.service';
 import { ACCEPT_IMG_TYPES, validateImageFile } from '../../core/utils/file-validator';
 import { sameNameError, validatePersonName } from '../../core/utils/validation.util';
+import { SavedForm } from '../../core/utils/form-changes.util';
 
 /**
  * My Profile (employee) — ported from pages/emp-profile.html. The original's
@@ -19,7 +22,7 @@ import { sameNameError, validatePersonName } from '../../core/utils/validation.u
  */
 @Component({
   selector: 'app-emp-profile',
-  imports: [CommonModule, IconDirective, SelectComponent, KeyGroupSelectComponent],
+  imports: [CommonModule, IconDirective, SelectComponent, KeyGroupSelectComponent, LocationFieldsComponent, UnchangedDirective],
   template: `
     <!-- Banner -->
     <div
@@ -160,7 +163,7 @@ import { sameNameError, validatePersonName } from '../../core/utils/validation.u
 
       <div class="form-footer" style="margin-top: 16px;">
         <button class="btn btn-outline btn-sm" type="button" (click)="load()">Cancel</button>
-        <button class="btn btn-primary btn-sm" type="button" (click)="save('Personal details saved!')"><span [appIcon]="'check'"></span> Save Changes</button>
+        <button class="btn btn-primary btn-sm" type="button" [unchanged]="!savedForm.changed(formValues())" (click)="save('Personal details saved!')"><span [appIcon]="'check'"></span> Save Changes</button>
       </div>
     }
 
@@ -212,8 +215,8 @@ import { sameNameError, validatePersonName } from '../../core/utils/validation.u
           </div>
 
           <div class="form-group">
-            <label class="form-label">Address Line 1 (House No. / Street Name & City)</label>
-            <input class="form-control" [value]="contact().addressLine1" (input)="patchContact('addressLine1', $any($event.target).value)" placeholder="House / Flat No., Street, City" />
+            <label class="form-label">Address Line 1 (House No. / Street Name)</label>
+            <input class="form-control" [value]="contact().addressLine1" (input)="patchContact('addressLine1', $any($event.target).value)" placeholder="House / Flat No., Street" />
           </div>
 
           <div class="form-group">
@@ -221,16 +224,15 @@ import { sameNameError, validatePersonName } from '../../core/utils/validation.u
             <input class="form-control" [value]="contact().addressLine2" (input)="patchContact('addressLine2', $any($event.target).value)" placeholder="Postal or ZIP code" />
           </div>
 
-          <div class="form-group">
-            <label class="form-label">Address Line 3 (State & Country)</label>
-            <input class="form-control" [value]="contact().addressLine3" (input)="patchContact('addressLine3', $any($event.target).value)" placeholder="State, Country" />
+          <div class="loc-grid">
+            <app-location-fields [value]="contact()" (valueChange)="patchLocation($event)" />
           </div>
         </div>
       </div>
 
       <div class="form-footer" style="margin-top: 16px;">
         <button class="btn btn-outline btn-sm" (click)="load()">Cancel</button>
-        <button class="btn btn-primary btn-sm" (click)="save('Contact information saved!')"><span [appIcon]="'check'"></span> Save</button>
+        <button class="btn btn-primary btn-sm" [unchanged]="!savedForm.changed(formValues())" (click)="save('Contact information saved!')"><span [appIcon]="'check'"></span> Save</button>
       </div>
     }
 
@@ -285,12 +287,17 @@ import { sameNameError, validatePersonName } from '../../core/utils/validation.u
 
       <div class="form-footer" style="margin-top: 16px;">
         <button class="btn btn-outline btn-sm" type="button" (click)="load()">Cancel</button>
-        <button class="btn btn-primary btn-sm" type="button" (click)="save('Bank details saved!')"><span [appIcon]="'check'"></span> Save Changes</button>
+        <button class="btn btn-primary btn-sm" type="button" [unchanged]="!savedForm.changed(formValues())" (click)="save('Bank details saved!')"><span [appIcon]="'check'"></span> Save Changes</button>
       </div>
     }
   `,
   styles: [
     `
+      .loc-grid {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0 16px;
+      }
       .ptabs {
         display: flex;
         gap: 0;
@@ -525,6 +532,12 @@ export class EmpProfileComponent implements OnInit {
     this.load();
   }
 
+  protected readonly savedForm = new SavedForm();
+
+  protected formValues(): unknown {
+    return [this.personal(), this.job(), this.contact(), this.identity(), this.bank()];
+  }
+
   protected load(): void {
     this.api.employeeMe().subscribe({
       next: (employee) => {
@@ -564,18 +577,18 @@ export class EmpProfileComponent implements OnInit {
           line2 = pinMatch[1] || '';
           line1 = rawAddr.replace(pinMatch[0], '').replace(/[\[\]]/g, '').trim().replace(/,\s*$/, '');
         }
-        if (employee.city && !line1.toLowerCase().includes(employee.city.toLowerCase())) {
-          line1 = line1 ? `${line1}, ${employee.city}` : employee.city;
-        }
-
-        const stateCountry = [employee.state, employee.country].filter(Boolean).join(', ');
+        this.savedLines = [line1, line2];
 
         this.contact.set({
           emergencyName: employee.emergencyContactName ?? '',
           emergencyPhone: employee.emergencyContactPhone ?? '',
           addressLine1: line1,
           addressLine2: line2,
-          addressLine3: stateCountry,
+          city: employee.city ?? '',
+          state: employee.state ?? '',
+          stateCode: employee.stateCode ?? '',
+          country: employee.country ?? '',
+          countryCode: employee.countryCode ?? '',
         });
 
         this.identity.set({
@@ -594,6 +607,7 @@ export class EmpProfileComponent implements OnInit {
           currency: employee.currency || this.currencyService.currencyCode(),
           paymentMode: employee.paymentMode || 'Bank Transfer',
         });
+        this.savedForm.set(this.formValues());
       },
       error: () => {
         this.toast.show('Could not load your profile.', 'danger');
@@ -609,6 +623,7 @@ export class EmpProfileComponent implements OnInit {
       return;
     }
 
+    const sent = this.formValues();
     const personal = this.personal();
     const job = this.job();
     const contact = this.contact();
@@ -630,29 +645,11 @@ export class EmpProfileComponent implements OnInit {
     const email = (personal.email || detail.email).trim().toLowerCase();
     const phone = personal.phone || detail.phone;
 
-    let addr = contact.addressLine1?.trim() || detail.address || null;
-    let city = detail.city;
-    if (contact.addressLine1?.trim()) {
-      const parts = contact.addressLine1.split(',').map((p) => p.trim()).filter(Boolean);
-      if (parts.length > 1) {
-        city = parts[parts.length - 1];
-      }
-    }
-    if (contact.addressLine2?.trim()) {
-      addr = `${addr ? addr + ', ' : ''}PIN: ${contact.addressLine2.trim()}`;
-    }
-
-    let state = detail.state;
-    let country = detail.country;
-    if (contact.addressLine3?.trim()) {
-      const scParts = contact.addressLine3.split(',').map((p) => p.trim()).filter(Boolean);
-      if (scParts.length === 1) {
-        state = scParts[0];
-      } else if (scParts.length >= 2) {
-        state = scParts[0];
-        country = scParts[1];
-      }
-    }
+    // An address that was not edited is sent back exactly as it was saved.
+    const lines = [contact.addressLine1.trim(), contact.addressLine2.trim()];
+    const addr = lines[0] === this.savedLines[0].trim() && lines[1] === this.savedLines[1].trim()
+      ? detail.address
+      : [lines[0], lines[1] ? `PIN: ${lines[1]}` : ''].filter(Boolean).join(', ');
 
     const normalizeGender = (g: string | null | undefined): string | null => {
       if (!g || !g.trim()) return null;
@@ -719,9 +716,11 @@ export class EmpProfileComponent implements OnInit {
         bloodGroup: personal.blood || detail.bloodGroup || null,
         nationality: detail.nationality || null,
         address: addr,
-        city: city || null,
-        state: state || null,
-        country: country || null,
+        city: contact.city.trim(),
+        state: contact.state,
+        stateCode: contact.stateCode,
+        country: contact.country,
+        countryCode: contact.countryCode,
         emergencyContactName: contact.emergencyName?.trim() || null,
         emergencyContactPhone: contact.emergencyPhone?.trim() || null,
         password: personal.password?.trim() || null,
@@ -729,6 +728,8 @@ export class EmpProfileComponent implements OnInit {
       .subscribe({
         next: (updated) => {
           this.detail.set(updated);
+          this.savedForm.set(sent);
+          this.savedLines = [contact.addressLine1, contact.addressLine2];
           this.hasStoredPassword.set(!!updated.password || !!updated.hasPassword);
           const fCh = updated.firstName?.trim().slice(0, 1) || '';
           const lCh = updated.lastName?.trim().slice(0, 1) || '';
@@ -783,12 +784,19 @@ export class EmpProfileComponent implements OnInit {
     joinDate: '',
   });
 
+  /** The two address lines as they were loaded. */
+  private savedLines: [string, string] = ['', ''];
+
   protected readonly contact = signal({
     emergencyName: '',
     emergencyPhone: '',
     addressLine1: '',
     addressLine2: '',
-    addressLine3: '',
+    city: '',
+    state: '',
+    stateCode: '',
+    country: '',
+    countryCode: '',
   });
 
   protected readonly identity = signal({
@@ -867,8 +875,12 @@ export class EmpProfileComponent implements OnInit {
     this.job.update((j) => ({ ...j, [key]: value }));
   }
 
-  protected patchContact(key: 'emergencyName' | 'emergencyPhone' | 'addressLine1' | 'addressLine2' | 'addressLine3', value: string): void {
+  protected patchContact(key: 'emergencyName' | 'emergencyPhone' | 'addressLine1' | 'addressLine2', value: string): void {
     this.contact.update((c) => ({ ...c, [key]: value }));
+  }
+
+  protected patchLocation(location: LocationValue): void {
+    this.contact.update((c) => ({ ...c, ...(location as Required<{ [K in keyof LocationValue]: string }>) }));
   }
 
   protected patchIdentity(key: 'passportNo' | 'passportExp' | 'visaNo' | 'visaExp' | 'emiratesId', value: string): void {

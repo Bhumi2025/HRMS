@@ -41,9 +41,6 @@ import {
   RecentLeave,
   Regularization,
   ApiUser,
-  AttendanceReportRow,
-  DailyPunchReportRow,
-  MusterReportRow,
   BranchDto,
   CompanyLogoResponse,
   CompanySettings,
@@ -54,7 +51,6 @@ import {
   HolidayDto,
   HolidayTemplateDto,
   HolidayTemplateAssignmentDto,
-  LeaveReportRow,
   AdjustLeaveBalanceRequest,
   EmployeeLeaveBalanceSummary,
   ResendWelcomeEmailResponse,
@@ -62,7 +58,6 @@ import {
   SavePayrollGroupRequest,
   PayrollRunPreview,
   NotificationPreference,
-  OvertimeReportRow,
   PayrollReportRow,
   PerformanceReview,
   ShiftDto,
@@ -70,14 +65,13 @@ import {
   EmployeePunch,
   EmployeePunchStatus,
   TodayAttendanceOverview,
+  DailyAttendancePage,
   EnrolledFace,
   EnrollFaceRequest,
   FacePunchRequest,
   FacePunchResult,
   CentralizedPunchRequest,
   CentralizedPunchResult,
-  NoticeBoardItem,
-  CelebrationItem,
   DashboardTemplateData,
   HrEmployeeSummary,
   ShiftTemplateDto,
@@ -185,6 +179,15 @@ export class ApiService {
   }
 
   // ── Platform: company management (Super Admin only) ──
+  /** One page of a list that supports paging on the server. Leave `page` out of the plain methods to get every row. */
+  page<T>(path: string, query: Query): Observable<Paged<T>> {
+    return this.http.get<Paged<T>>(this.url(path), { params: toParams(query) });
+  }
+
+  attendanceDaily(query: Query): Observable<DailyAttendancePage> {
+    return this.http.get<DailyAttendancePage>(this.url('/attendance/daily'), { params: toParams(query) });
+  }
+
   tenantCompanies(search?: string): Observable<CompanyListItem[]> {
     return this.http.get<CompanyListItem[]>(this.url('/companies'), { params: toParams({ search }) });
   }
@@ -352,10 +355,6 @@ export class ApiService {
     return this.http.get<BulkAttendanceChange[]>(this.url(`/attendance/bulk/history/${id}`));
   }
 
-  regularizations(): Observable<Regularization[]> {
-    return this.http.get<Regularization[]>(this.url('/attendance/regularizations'));
-  }
-
   createRegularization(body: unknown): Observable<Regularization> {
     return this.http.post<Regularization>(this.url('/attendance/regularizations'), body);
   }
@@ -377,16 +376,17 @@ export class ApiService {
     return this.http.get<PayrollRun[]>(this.url('/payroll/runs'));
   }
 
-  payslipsForRun(runId: string, search?: string): Observable<Payslip[]> {
-    return this.http.get<Payslip[]>(this.url(`/payroll/runs/${runId}/payslips`), { params: toParams({ search }) });
-  }
-
   payslipsForEmployee(employeeId: string): Observable<Payslip[]> {
     return this.http.get<Payslip[]>(this.url(`/payroll/employees/${employeeId}/payslips`));
   }
 
   myPayslips(employeeId?: string): Observable<Payslip[]> {
     return this.http.get<Payslip[]>(this.url('/payroll/me/payslips'), { params: toParams({ employeeId }) });
+  }
+
+  /** The payroll register of a month that is not finalized yet, one page at a time. The totals are for the whole month. */
+  payrollRunPreviewPage(query: Query): Observable<PayrollRunPreview> {
+    return this.http.get<PayrollRunPreview>(this.url('/payroll/run-preview'), { params: toParams(query) });
   }
 
   payrollRunPreview(month: number, year: number, reductionPercent = 0, deductUnrecordedDays = false, search?: string): Observable<PayrollRunPreview> {
@@ -686,10 +686,12 @@ export class ApiService {
   }
 
   createBranch(body: unknown): Observable<BranchDto> {
+    this.branchesCache$ = undefined;
     return this.http.post<BranchDto>(this.url('/organization/branches'), body);
   }
 
   updateBranch(id: string, body: unknown): Observable<BranchDto> {
+    this.branchesCache$ = undefined;
     return this.http.put<BranchDto>(this.url(`/organization/branches/${id}`), body);
   }
 
@@ -844,30 +846,6 @@ export class ApiService {
   // ── Reports ──
   reportsPayroll(): Observable<PayrollReportRow[]> {
     return this.http.get<PayrollReportRow[]>(this.url('/reports/payroll'));
-  }
-
-  reportsPayrollDetail(month?: number, year?: number, departmentId?: string, employeeId?: string): Observable<any[]> {
-    return this.http.get<any[]>(this.url('/reports/payroll-detail'), { params: toParams({ month, year, departmentId, employeeId }) });
-  }
-
-  reportsAttendance(year?: number, month?: number, employeeId?: string): Observable<AttendanceReportRow[]> {
-    return this.http.get<AttendanceReportRow[]>(this.url('/reports/attendance'), { params: toParams({ year, month, employeeId }) });
-  }
-
-  reportsLeave(year?: number, employeeId?: string): Observable<LeaveReportRow[]> {
-    return this.http.get<LeaveReportRow[]>(this.url('/reports/leave'), { params: toParams({ year, employeeId }) });
-  }
-
-  reportsDailyPunches(date?: string, employeeId?: string): Observable<DailyPunchReportRow[]> {
-    return this.http.get<DailyPunchReportRow[]>(this.url('/reports/daily-punches'), { params: toParams({ date, employeeId }) });
-  }
-
-  reportsMuster(year?: number, month?: number, employeeId?: string, departmentId?: string): Observable<MusterReportRow[]> {
-    return this.http.get<MusterReportRow[]>(this.url('/reports/muster'), { params: toParams({ year, month, employeeId, departmentId }) });
-  }
-
-  reportsOvertime(): Observable<OvertimeReportRow[]> {
-    return this.http.get<OvertimeReportRow[]>(this.url('/reports/overtime'));
   }
 
   // ── Notification preferences ──
@@ -1090,10 +1068,6 @@ export class ApiService {
   }
 
   // ── Offboarding (HR) ──
-  offboardings(params?: { status?: string; search?: string }): Observable<OffboardingRecord[]> {
-    return this.http.get<OffboardingRecord[]>(this.url('/offboarding'), { params: toParams(params || {}) });
-  }
-
   offboardingSummary(): Observable<OffboardingSummary> {
     return this.http.get<OffboardingSummary>(this.url('/offboarding/summary'));
   }

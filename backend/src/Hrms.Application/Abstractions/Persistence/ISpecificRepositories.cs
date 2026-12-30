@@ -27,7 +27,10 @@ public interface IEmployeeRepository : IRepository<Employee>
         EmploymentStatus? status,
         int page,
         int pageSize,
-        CancellationToken ct = default);
+        CancellationToken ct = default,
+        IReadOnlyCollection<Guid>? onlyEmployeeIds = null,
+        string? sort = null,
+        bool descending = false);
 
     Task<IReadOnlyList<Employee>> ListWithDepartmentAsync(CancellationToken ct = default);
 }
@@ -44,7 +47,9 @@ public interface ILeaveRequestRepository : IRepository<LeaveRequest>
         LeaveStatus? status,
         int page,
         int pageSize,
-        CancellationToken ct = default);
+        CancellationToken ct = default,
+        IReadOnlyCollection<Guid>? onlyEmployeeIds = null,
+        string? leaveType = null);
 
     Task<IReadOnlyList<LeaveRequest>> ListForEmployeeAsync(Guid employeeId, CancellationToken ct = default);
 
@@ -66,7 +71,13 @@ public interface IAttendanceRepository : IRepository<AttendanceRecord>
 
 public interface IRegularizationRepository : IRepository<RegularizationRequest>
 {
-    Task<IReadOnlyList<RegularizationRequest>> ListWithEmployeeAsync(CancellationToken ct = default);
+    /// <summary>Newest first, read one page at a time in SQL.</summary>
+    Task<(IReadOnlyList<RegularizationRequest> Items, int Total)> SearchAsync(
+        ApprovalStatus? status,
+        int page,
+        int pageSize,
+        CancellationToken ct = default,
+        IReadOnlyCollection<Guid>? onlyEmployeeIds = null);
 
     Task<RegularizationRequest?> GetWithEmployeeAsync(Guid id, CancellationToken ct = default);
 }

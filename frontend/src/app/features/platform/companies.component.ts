@@ -1,3 +1,4 @@
+import { UnchangedDirective } from '../../shared/unchanged.directive';
 import { CommonModule } from '@angular/common';
 import { Component, OnInit, OnDestroy, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
@@ -11,6 +12,7 @@ import {
 } from '../../core/api/api.models';
 import { IconDirective } from '../../core/icons/icon.directive';
 import { ToastService } from '../../core/services/toast.service';
+import { SavedForm } from '../../core/utils/form-changes.util';
 import { TablePaginationComponent, paginateSlice } from '../../shared/table-pagination.component';
 import { NoAutofillDirective } from '../../shared/no-autofill.directive';
 
@@ -33,7 +35,7 @@ function emptyForm(): CreateCompanyRequest {
  */
 @Component({
   selector: 'app-companies',
-  imports: [CommonModule, FormsModule, IconDirective, TablePaginationComponent, NoAutofillDirective],
+  imports: [CommonModule, FormsModule, IconDirective, TablePaginationComponent, NoAutofillDirective, UnchangedDirective],
   templateUrl: './companies.component.html',
 })
 export class CompaniesComponent implements OnInit, OnDestroy {
@@ -172,6 +174,8 @@ export class CompaniesComponent implements OnInit, OnDestroy {
     });
   }
 
+  protected readonly savedEdit = new SavedForm();
+
   protected edit(company: CompanyListItem): void {
     this.editingCompany.set(company);
     const initial = {
@@ -183,11 +187,20 @@ export class CompaniesComponent implements OnInit, OnDestroy {
       timeZone: company.timeZone ?? '',
     };
     this.editForm = { ...initial };
+    this.savedEdit.set(initial);
     this.showEdit.set(true);
 
     this.api.tenantCompany(company.id).subscribe({
       next: (d) => {
         if (this.editingCompany()?.id !== company.id) return;
+        this.savedEdit.set({
+          name: d.name,
+          adminFullName: d.adminFullName,
+          adminEmail: d.adminEmail,
+          contactName: d.contactName,
+          contactEmail: d.contactEmail,
+          timeZone: d.timeZone,
+        });
         this.editForm = {
           name: this.editForm.name === initial.name ? d.name : this.editForm.name,
           adminFullName: this.editForm.adminFullName === initial.adminFullName ? d.adminFullName : this.editForm.adminFullName,

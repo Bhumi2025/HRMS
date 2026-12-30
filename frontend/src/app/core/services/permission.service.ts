@@ -80,7 +80,7 @@ const STORAGE_PREFIX = 'hrms.perm.';
 export class PermissionService {
   private readonly session = inject(SessionService);
   private readonly version = signal(0);
-  private readonly syncedNavModules = signal<{ roleKey: string; modules: Set<string> } | null>(null);
+  private readonly syncedNavModules = signal<{ roleKey: string; modules: Set<string>; editable: Set<string> } | null>(null);
 
   constructor() {
     this.purgeLegacyStorage();
@@ -102,15 +102,18 @@ export class PermissionService {
   syncFromUserNavigation(items: NavigationItem[]): void {
     const roleKey = (this.session.activeRole() || '').toUpperCase().replace(/\s+/g, '');
     const allowed = new Set<string>();
+    const editable = new Set<string>();
     const visit = (nodes: NavigationItem[]) => {
       for (const n of nodes || []) {
         if (n.title) {
           allowed.add(this.normKey(n.title));
+          if (n.canEdit) editable.add(this.normKey(n.title));
         }
         if (n.route) {
           const baseRoute = n.route.split(/[?#]/)[0].replace(/^\/+/, '').toLowerCase();
           if (baseRoute) {
             allowed.add(this.normKey(baseRoute));
+            if (n.canEdit) editable.add(this.normKey(baseRoute));
           }
         }
         if (Array.isArray(n.children) && n.children.length > 0) {
@@ -119,7 +122,7 @@ export class PermissionService {
       }
     };
     visit(items);
-    this.syncedNavModules.set({ roleKey, modules: allowed });
+    this.syncedNavModules.set({ roleKey, modules: allowed, editable });
     this.version.update((v) => v + 1);
   }
 
@@ -166,7 +169,8 @@ export class PermissionService {
     if (!isAdmin && synced && synced.roleKey === roleNorm && synced.modules.size > 0) {
       for (const mod of synced.modules) {
         if (!map.has(mod) || !map.get(mod)!.canView) {
-          map.set(mod, fullPerm(mod, mod));
+          // A Team Manager looks at the team; the one thing they may be given on top is approving.
+          map.set(mod, this.session.isTeamManager() ? { ...viewOnlyPerm(mod, mod), canEdit: synced.editable.has(mod) } : fullPerm(mod, mod));
         }
       }
     }
@@ -248,6 +252,11 @@ export class PermissionService {
     if (role === 'HR Manager' && moduleName !== 'Company') return true;
     const perm = this.currentPermissions().get(key);
     return perm ? perm.canDelete : false;
+  }
+
+  /** Whether to offer approve and reject for this person's request. Only limits a Team Manager. */
+  canDecideFor(employeeId: string | null | undefined): boolean {
+    return !this.session.isTeamManager() || (this.canEdit('Approvals') && !this.session.isOwnRequest(employeeId));
   }
 
   getPermissionsForRole(roleCodeOrName: string): ModulePermission[] {

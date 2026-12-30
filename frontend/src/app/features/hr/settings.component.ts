@@ -1,3 +1,4 @@
+import { UnchangedDirective } from '../../shared/unchanged.directive';
 import { CommonModule } from '@angular/common';
 import { Component, OnInit, computed, inject, signal } from '@angular/core';
 import { ActivatedRoute, Router } from '@angular/router';
@@ -21,6 +22,7 @@ import { TablePaginationComponent, paginateSlice } from '../../shared/table-pagi
 import { NoAutofillDirective } from '../../shared/no-autofill.directive';
 import { SelectComponent, SelectOption } from '../../shared/select.component';
 import { serverSearch } from '../../core/server-search';
+import { SavedForm } from '../../core/utils/form-changes.util';
 import { map } from 'rxjs';
 
 export interface FlatKeyGroupItem {
@@ -50,12 +52,12 @@ export interface FlatNavigationItem {
 
 @Component({
   selector: 'app-settings',
-  imports: [CommonModule, FormsModule, IconDirective, TablePaginationComponent, NoAutofillDirective, SelectComponent],
+  imports: [CommonModule, FormsModule, IconDirective, TablePaginationComponent, NoAutofillDirective, SelectComponent, UnchangedDirective],
   template: `
     <div class="settings-page">
       <!-- Settings Top Tabs Navigation -->
       <div class="card p-0 settings-tabs-card" style="margin-bottom: 14px; border-radius: 10px; overflow: hidden; flex-shrink: 0;">
-        <div style="display: flex; gap: 4px; border-bottom: 1px solid var(--border); background: var(--surface); padding: 4px 12px 0 12px; overflow-x: auto;">
+        <div style="display: flex; gap: 4px; border-bottom: 1px solid var(--border); background: var(--surface); padding: 4px 12px 0 12px; overflow-x: auto; overflow-y: hidden; scrollbar-width: none;">
           @for (t of tabs(); track t.id) {
             <button
               class="settings-tab-btn"
@@ -222,7 +224,7 @@ export interface FlatNavigationItem {
                 type="button" 
                 class="btn btn-sm" 
                 (click)="saveKeyGroupEditor()"
-                [disabled]="savingKeyGroup()"
+                [disabled]="savingKeyGroup()" [unchanged]="!!keyGroupEditForm.id && !savedKeyGroup.changed([keyGroupEditForm, keyStoreRows()])"
                 style="border: 1px solid #10b981; color: #059669; background: transparent; font-weight: 600; padding: 6px 14px; display: flex; align-items: center; gap: 6px; border-radius: 4px;"
               >
                 <span [appIcon]="'check'"></span> {{ savingKeyGroup() ? 'Saving...' : 'Save' }}
@@ -461,7 +463,7 @@ export interface FlatNavigationItem {
               </tbody>
             </table>
           </div>
-          <app-table-pagination [total]="filteredNavigations().length" [page]="navPage()" [pageSize]="navPageSize" (pageChange)="navPage.set($event)" />
+          <app-table-pagination [total]="filteredNavigations().length" [page]="navPage()" (pageChange)="navPage.set($event)" />
         </div>
       }
 
@@ -487,7 +489,7 @@ export interface FlatNavigationItem {
               <button
                 type="button"
                 class="btn btn-primary btn-sm"
-                [disabled]="savingPerms() || !selectedPermRoleId()"
+                [disabled]="savingPerms() || !selectedPermRoleId()" [unchanged]="!savedPerms.changed(permissionRows())"
                 (click)="savePermissions()"
               >
                 {{ savingPerms() ? 'Saving…' : 'Save Permissions' }}
@@ -516,22 +518,27 @@ export interface FlatNavigationItem {
                 } @else {
                   @for (row of permissionRows(); track row.navigationItemId) {
                     <tr>
-                      <td style="font-weight: 700;">{{ row.navigationTitle }}</td>
+                      <td style="font-weight: 700;">
+                        {{ row.navigationTitle }}
+                        @if (permissionNote(row); as note) {
+                          <div style="font-weight: 400; font-size: 11.5px; color: var(--muted);">{{ note }}</div>
+                        }
+                      </td>
                       <td style="font-size: 12px; font-family: monospace; color: var(--muted);">{{ row.navigationRoute }}</td>
                       <td style="text-align: center;">
-                        <input type="checkbox" [checked]="row.isFull" (change)="togglePermFull(row, $any($event.target).checked)" />
+                        <input type="checkbox" [disabled]="!!row.limit" [checked]="row.isFull" (change)="togglePermFull(row, $any($event.target).checked)" />
                       </td>
                       <td style="text-align: center;">
-                        <input type="checkbox" [checked]="row.isView" (change)="togglePermFlag(row, 'isView', $any($event.target).checked)" />
+                        <input type="checkbox" [disabled]="row.limit === 'none'" [checked]="row.isView" (change)="togglePermFlag(row, 'isView', $any($event.target).checked)" />
                       </td>
                       <td style="text-align: center;">
-                        <input type="checkbox" [checked]="row.isCreate" (change)="togglePermFlag(row, 'isCreate', $any($event.target).checked)" />
+                        <input type="checkbox" [disabled]="!!row.limit" [checked]="row.isCreate" (change)="togglePermFlag(row, 'isCreate', $any($event.target).checked)" />
                       </td>
                       <td style="text-align: center;">
-                        <input type="checkbox" [checked]="row.isEdit" (change)="togglePermFlag(row, 'isEdit', $any($event.target).checked)" />
+                        <input type="checkbox" [disabled]="!!row.limit" [checked]="row.isEdit" (change)="togglePermFlag(row, 'isEdit', $any($event.target).checked)" />
                       </td>
                       <td style="text-align: center;">
-                        <input type="checkbox" [checked]="row.isDelete" (change)="togglePermFlag(row, 'isDelete', $any($event.target).checked)" />
+                        <input type="checkbox" [disabled]="!!row.limit" [checked]="row.isDelete" (change)="togglePermFlag(row, 'isDelete', $any($event.target).checked)" />
                       </td>
                     </tr>
                   } @empty {
@@ -671,7 +678,7 @@ export interface FlatNavigationItem {
           </div>
           <div class="modal-footer">
             <button class="btn btn-outline" (click)="showRoleModal.set(false)">Cancel</button>
-            <button class="btn btn-primary" (click)="saveRole()" [disabled]="savingRole()">
+            <button class="btn btn-primary" (click)="saveRole()" [disabled]="savingRole()" [unchanged]="!!editingRoleId() && !savedRole.changed(roleForm)">
               {{ savingRole() ? 'Saving...' : 'Save Role' }}
             </button>
           </div>
@@ -754,7 +761,7 @@ export interface FlatNavigationItem {
           </div>
           <div class="modal-footer">
             <button class="btn btn-outline" (click)="showNavModal.set(false)">Cancel</button>
-            <button class="btn btn-primary" (click)="saveNav()" [disabled]="savingNav()">
+            <button class="btn btn-primary" (click)="saveNav()" [disabled]="savingNav()" [unchanged]="!!editingNavId() && !savedNav.changed(navForm)">
               {{ savingNav() ? 'Saving...' : 'Save Navigation' }}
             </button>
           </div>
@@ -988,6 +995,7 @@ export class SettingsComponent implements OnInit {
       isCreate: boolean;
       isEdit: boolean;
       isDelete: boolean;
+      limit?: 'none' | 'view' | null;
     }[]
   >([]);
   protected readonly loadingPerms = signal<boolean>(false);
@@ -1104,9 +1112,8 @@ export class SettingsComponent implements OnInit {
   protected readonly keyGroupPage = signal(1);
   protected readonly navPage = signal(1);
   protected readonly rolePage = signal(1);
-  protected readonly navPageSize = 20;
   protected readonly paginatedKeyGroups = computed(() => paginateSlice(this.filteredKeyGroups(), this.keyGroupPage()));
-  protected readonly paginatedNavigations = computed(() => paginateSlice(this.filteredNavigations(), this.navPage(), this.navPageSize));
+  protected readonly paginatedNavigations = computed(() => paginateSlice(this.filteredNavigations(), this.navPage()));
   protected readonly paginatedRoles = computed(() => paginateSlice(this.filteredRoles(), this.rolePage()));
 
   protected readonly availableParents = computed(() => {
@@ -1210,6 +1217,11 @@ export class SettingsComponent implements OnInit {
     }
   }
 
+  protected readonly savedKeyGroup = new SavedForm();
+  protected readonly savedPerms = new SavedForm();
+  protected readonly savedRole = new SavedForm();
+  protected readonly savedNav = new SavedForm();
+
   // ── Role Permissions Matrix ──
   private initPermissionsTab(): void {
     const existingRoles = this.roles();
@@ -1241,6 +1253,7 @@ export class SettingsComponent implements OnInit {
 
   private loadRolePermissions(roleId: string): void {
     this.loadingPerms.set(true);
+    this.savedPerms.clear();
     this.api.rolePermissions(roleId).subscribe({
       next: (rows) => {
         this.permissionRows.set(
@@ -1253,8 +1266,10 @@ export class SettingsComponent implements OnInit {
             isCreate: r.isCreate,
             isEdit: r.isEdit,
             isDelete: r.isDelete,
+            limit: r.limit,
           }))
         );
+        this.savedPerms.set(this.permissionRows());
         this.loadingPerms.set(false);
       },
       error: (err) => {
@@ -1262,6 +1277,15 @@ export class SettingsComponent implements OnInit {
         this.toast.show(err?.error?.message || 'Failed to load role permissions', 'danger');
       },
     });
+  }
+
+  /** What a page means for the Team Manager role, which works only with its own team. */
+  protected permissionNote(row: { navigationRoute: string; limit?: string | null }): string {
+    if (row.limit === 'none') return 'Not available: this page shows the whole company';
+    if (row.limit === 'view') return 'Own team only, without salary, bank and ID details';
+    if (this.roles().find((r) => r.id === this.selectedPermRoleId())?.code !== 'TeamManager') return '';
+    if (row.navigationRoute === '/approvals') return 'Own team only. Edit = approve and reject';
+    return ['/attendance', '/leave'].includes(row.navigationRoute) ? 'Own team only. Create = ask for own leave or correction' : 'Own records only';
   }
 
   protected togglePermFull(
@@ -1288,6 +1312,7 @@ export class SettingsComponent implements OnInit {
     const roleId = this.selectedPermRoleId();
     if (!roleId) return;
     this.savingPerms.set(true);
+    const sent = this.permissionRows().map((r) => ({ ...r }));
     this.api
       .saveRolePermissions({
         roleId,
@@ -1303,6 +1328,7 @@ export class SettingsComponent implements OnInit {
       .subscribe({
         next: () => {
           this.savingPerms.set(false);
+          if (this.selectedPermRoleId() === roleId) this.savedPerms.set(sent);
           this.toast.show('Role permissions saved successfully.', 'success');
           this.ui.triggerNavigationRefresh();
         },
@@ -1344,6 +1370,7 @@ export class SettingsComponent implements OnInit {
       code: role.code,
       description: role.description || '',
     };
+    this.savedRole.set(this.roleForm);
     this.showRoleModal.set(true);
   }
 
@@ -1541,6 +1568,7 @@ export class SettingsComponent implements OnInit {
       orderIndex: item.orderIndex,
       isActive: item.isActive,
     };
+    this.savedNav.set(this.navForm);
     this.showNavModal.set(true);
   }
 
@@ -1693,6 +1721,7 @@ export class SettingsComponent implements OnInit {
       isActive: s.isActive,
     }));
     this.keyStoreRows.set(rows.length > 0 ? rows : [{ key: '', value: '', subValue: '', isActive: true }]);
+    this.savedKeyGroup.set([this.keyGroupEditForm, this.keyStoreRows()]);
     this.isEditingKeyGroup.set(true);
   }
 

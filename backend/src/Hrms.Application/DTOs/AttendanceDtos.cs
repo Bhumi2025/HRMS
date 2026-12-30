@@ -147,6 +147,17 @@ public sealed record AttendancePersonDto(
     decimal WorkHours = 0,
     string? Status = null);
 
+/// <summary>One page of the daily punch log. The counts are for the whole day, whatever the search or filter.</summary>
+public sealed record DailyAttendancePageDto(
+    int PresentCount,
+    int AbsentCount,
+    int OnLeaveCount,
+    int LateCount,
+    IReadOnlyList<AttendancePersonDto> Items,
+    int Total,
+    int Page,
+    int PageSize);
+
 public sealed record TodayAttendanceOverviewDto(
     int TotalEmployees,
     int PresentCount,

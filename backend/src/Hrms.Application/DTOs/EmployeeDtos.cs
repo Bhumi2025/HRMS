@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using Hrms.Application.Common;
 using Hrms.Domain.Enums;
 
 namespace Hrms.Application.DTOs;
@@ -98,7 +99,9 @@ public sealed record EmployeeDetailDto(
     Guid? ReportingManagerId = null,
     string? ReportsToRole = null,
     Guid? ShiftId = null,
-    string? ShiftName = null);
+    string? ShiftName = null,
+    string? CountryCode = null,
+    string? StateCode = null);
 
 public sealed record ProbationCompletedAlertDto(
     Guid EmployeeId,
@@ -142,9 +145,9 @@ public sealed record CreateEmployeeRequest(
     MaritalStatus? MaritalStatus = null,
     string? BloodGroup = null,
     string? Address = null,
-    string? City = null,
-    string? State = null,
-    string? Country = null,
+    [MaxLength(60)] string? City = null,
+    [MaxLength(60)] string? State = null,
+    [MaxLength(60)] string? Country = null,
     string? BankName = null,
     string? AccountName = null,
     string? AccountNumber = null,
@@ -160,7 +163,9 @@ public sealed record CreateEmployeeRequest(
     DateOnly? ProbationEndDate = null,
     bool MobilePunchAllowed = false,
     string? MobilePunchAuditLog = null,
-    string? ReportsToRole = null);
+    string? ReportsToRole = null,
+    [CountryCode] string? CountryCode = null,
+    [StateCode] string? StateCode = null);
 
 public sealed record UpdateEmployeeRequest(
     string? Salutation,
@@ -205,9 +210,9 @@ public sealed record UpdateEmployeeRequest(
     string? BloodGroup = null,
     string? Nationality = null,
     string? Address = null,
-    string? City = null,
-    string? State = null,
-    string? Country = null,
+    [MaxLength(60)] string? City = null,
+    [MaxLength(60)] string? State = null,
+    [MaxLength(60)] string? Country = null,
     string? EmergencyContactName = null,
     string? EmergencyContactPhone = null,
     string? Password = null,
@@ -215,4 +220,6 @@ public sealed record UpdateEmployeeRequest(
     int? ProbationDays = null,
     DateOnly? ProbationEndDate = null,
     string? ReportsToRole = null,
-    Guid? ShiftId = null);
+    Guid? ShiftId = null,
+    [CountryCode] string? CountryCode = null,
+    [StateCode] string? StateCode = null);

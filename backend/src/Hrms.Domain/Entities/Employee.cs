@@ -42,6 +42,10 @@ public class Employee : BaseEntity
 
     public string? Country { get; set; }
 
+    public string? CountryCode { get; set; }
+
+    public string? StateCode { get; set; }
+
     public string? Password { get; set; }
 
     // ── Job information ──

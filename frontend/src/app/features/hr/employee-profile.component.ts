@@ -1,3 +1,4 @@
+import { UnchangedDirective } from '../../shared/unchanged.directive';
 import { CommonModule } from '@angular/common';
 import { Component, ElementRef, OnInit, ViewChild, computed, inject, signal } from '@angular/core';
 import { ActivatedRoute, Router, RouterModule } from '@angular/router';
@@ -11,9 +12,11 @@ import { UiService } from '../../core/services/ui.service';
 import { CurrencyService, SUPPORTED_CURRENCIES } from '../../core/services/currency.service';
 import { SelectComponent, SelectOption } from '../../shared/select.component';
 import { KeyGroupSelectComponent } from '../../shared/key-select.component';
+import { LocationFieldsComponent, LocationValue } from '../../shared/location-fields.component';
 import { KeyGroupCacheService } from '../../core/services/key-group-cache.service';
 import { FaceRecognitionService } from '../../core/services/face-recognition.service';
 import { extractApiError, isValidEmail, validatePersonName, sameNameError } from '../../core/utils/validation.util';
+import { SavedForm } from '../../core/utils/form-changes.util';
 
 interface ProfileData {
   id: string;
@@ -29,7 +32,7 @@ interface ProfileData {
 /** Employee Profile — ported from pages/employee-profile.html. */
 @Component({
   selector: 'app-employee-profile',
-  imports: [CommonModule, IconDirective, SelectComponent, KeyGroupSelectComponent, RouterModule],
+  imports: [CommonModule, IconDirective, SelectComponent, KeyGroupSelectComponent, LocationFieldsComponent, RouterModule, UnchangedDirective],
   template: `
     @if (viewMode() === 'admin') {
       <!-- ADMINISTRATOR BANNER -->
@@ -131,7 +134,7 @@ interface ProfileData {
                 </div>
               }
               <div class="form-footer">
-                <button class="btn btn-primary btn-sm" [disabled]="savingAdminProfile()" (click)="saveAdminProfile()">
+                <button class="btn btn-primary btn-sm" [disabled]="savingAdminProfile()" [unchanged]="adminFullName().trim() === currentAdminName().trim()" (click)="saveAdminProfile()">
                   <span [appIcon]="'check'"></span> Save Administrator Profile
                 </button>
               </div>
@@ -247,7 +250,7 @@ interface ProfileData {
       </div>
 
       <div class="ptabs">
-        @for (t of tabs; track t.id) {
+        @for (t of tabs(); track t.id) {
           <button class="ptab" [class.active]="tab() === t.id" (click)="tab.set(t.id)">
             <span [appIcon]="t.icon"></span> {{ t.label }}
           </button>
@@ -257,7 +260,9 @@ interface ProfileData {
       <div class="profile-content-scroll">
         @if (!canEditCurrentProfile()) {
           <div style="margin-bottom: 14px; padding: 10px 14px; border-radius: 8px; background: rgba(59, 130, 246, 0.08); border: 1px solid rgba(59, 130, 246, 0.28); color: #1e40af; font-size: 13px; font-weight: 500;">
-            Read-only view: HR Managers can edit Employee profiles, not HR Manager or Administrator profiles.
+            {{ viewingTeamMember()
+              ? 'Read-only view of your team member. Pay, bank, ID and private details are only shown to HR.'
+              : 'Read-only view: HR Managers can edit Employee profiles, not HR Manager or Administrator profiles.' }}
           </div>
         }
 
@@ -272,7 +277,7 @@ interface ProfileData {
               <label class="form-label">Full Name</label>
               <input class="form-control" [value]="personal().fullName" (input)="patchPersonal('fullName', $any($event.target).value)" />
             </div>
-            <div class="form-group">
+            <div class="form-group" [style.display]="viewingTeamMember() ? 'none' : null">
               <label class="form-label">Date of Birth</label>
               <input class="form-control" type="date" [value]="personal().dob" (input)="patchPersonal('dob', $any($event.target).value)" />
             </div>
@@ -284,11 +289,11 @@ interface ProfileData {
               <label class="form-label">Nationality</label>
               <input class="form-control" [value]="personal().nationality" (input)="patchPersonal('nationality', $any($event.target).value)" />
             </div>
-            <div class="form-group">
+            <div class="form-group" [style.display]="viewingTeamMember() ? 'none' : null">
               <label class="form-label">Marital Status</label>
               <app-key-select groupCode="MARITAL_STATUS" [value]="personal().marital" (valueChange)="patchPersonal('marital', $event)" width="100%" />
             </div>
-            <div class="form-group">
+            <div class="form-group" [style.display]="viewingTeamMember() ? 'none' : null">
               <label class="form-label">Blood Group</label>
               <app-key-select groupCode="BLOOD_GROUP" [value]="personal().blood" (valueChange)="patchPersonal('blood', $event)" width="100%" />
             </div>
@@ -330,7 +335,7 @@ interface ProfileData {
               <label class="form-label">Shift</label>
               <app-select [options]="shiftOptions()" [value]="job().shiftId" (valueChange)="patchJob('shiftId', $event)" [disabled]="!canManageEmployees()" width="100%" />
             </div>
-            <div class="form-group">
+            <div class="form-group" [style.display]="viewingTeamMember() ? 'none' : null">
               <label class="form-label">Payroll Group</label>
               <app-select [options]="payrollGroupOptions()" [value]="job().payrollGroupId" (valueChange)="patchJob('payrollGroupId', $event)" [disabled]="!canManageEmployees()" width="100%" />
             </div>
@@ -356,7 +361,7 @@ interface ProfileData {
                 <label class="form-label">Email</label>
                 <input class="form-control" type="email" [value]="contact().email" (input)="patchContact('email', $any($event.target).value)" />
               </div>
-              <div class="form-group">
+              <div class="form-group" [style.display]="viewingTeamMember() ? 'none' : null">
                 <label class="form-label">Password</label>
                 <div class="profile-pwd-box">
                   <span class="profile-pwd-icon" [appIcon]="'lock'"></span>
@@ -385,18 +390,15 @@ interface ProfileData {
               <label class="form-label">Emergency Contact</label>
               <input class="form-control" [value]="contact().emergency" (input)="patchContact('emergency', $any($event.target).value)" />
             </div>
-            <div class="form-group">
+            <div class="form-group" [style.display]="viewingTeamMember() ? 'none' : null">
               <label class="form-label">Address</label>
               <input class="form-control" [value]="contact().address" (input)="patchContact('address', $any($event.target).value)" />
             </div>
-            <div class="form-group">
-              <label class="form-label">City</label>
-              <input class="form-control" [value]="contact().city" (input)="patchContact('city', $any($event.target).value)" />
-            </div>
+            <app-location-fields [value]="contact()" [disabled]="!canEditCurrentProfile()" (valueChange)="patchLocation($event)" />
           </div>
         </div>
 
-        <div class="card" style="overflow: visible">
+        <div class="card" [style.display]="viewingTeamMember() ? 'none' : null" style="overflow: visible">
           <div class="card-header"><div class="card-title">Identity Documents</div></div>
           <div class="card-body" style="overflow: visible">
             <div class="form-group">
@@ -524,14 +526,14 @@ interface ProfileData {
         @if (canEditCurrentProfile()) {
           <div class="tab-action-group">
             @if (!isLastTab()) {
-              <button class="btn btn-outline btn-sm" type="button" (click)="save(currentSaveMessage())">
+              <button class="btn btn-outline btn-sm" type="button" [unchanged]="!hasChanges()" (click)="save(currentSaveMessage())">
                 <span [appIcon]="'check'"></span> Save
               </button>
               <button class="btn btn-primary btn-sm" type="button" (click)="saveAndNext(currentSaveMessage())">
                 Save &amp; Next <span [appIcon]="'arrow_right'"></span>
               </button>
             } @else {
-              <button class="btn btn-primary btn-sm" type="button" (click)="save('Biometric & Profile details saved!')">
+              <button class="btn btn-primary btn-sm" type="button" [unchanged]="!hasChanges()" (click)="save('Biometric & Profile details saved!')">
                 <span [appIcon]="'check'"></span> Save Changes
               </button>
             }
@@ -975,7 +977,12 @@ export class EmployeeProfileComponent implements OnInit {
     const code = (this.detail()?.roleCode || this.detail()?.roleName || '').toLowerCase().replace(/[^a-z]/g, '');
     return code === 'hrmanager' || code === 'hr' || code === 'companyadmin' || code === 'superadmin';
   });
+  /** A Team Manager looking at someone else. The server leaves the private details out. */
+  protected readonly viewingTeamMember = computed(() =>
+    this.session.isTeamManager() && !!this.detail() && this.detail()!.id !== this.session.user()?.employeeId
+  );
   protected readonly canEditCurrentProfile = computed(() => {
+    if (this.viewingTeamMember()) return false;
     if (['Super Admin', 'Company Admin'].includes(this.currentRole())) return true;
     if (['HR Manager', 'HR'].includes(this.currentRole())) {
       return !this.isTargetHrOrAdmin();
@@ -1021,7 +1028,7 @@ export class EmployeeProfileComponent implements OnInit {
       },
     });
 
-    this.api.shifts().subscribe({
+    if (!this.session.isTeamManager()) this.api.shifts().subscribe({
       next: (shifts) => {
         this.shiftOptions.set([
           { v: '', l: 'Not Assigned' },
@@ -1031,7 +1038,7 @@ export class EmployeeProfileComponent implements OnInit {
       error: () => {},
     });
 
-    this.api.payrollGroups().subscribe({
+    if (!this.session.isTeamManager()) this.api.payrollGroups().subscribe({
       next: (groups) => {
         this.payrollGroupOptions.set([
           { v: '', l: 'Default / No Specific Group' },
@@ -1126,7 +1133,21 @@ export class EmployeeProfileComponent implements OnInit {
     }
   }
 
+  private readonly savedForm = new SavedForm();
+
+  private formValues(): unknown {
+    return [this.personal(), this.job(), this.contact(), this.identity(), this.bank(), this.editSalary(), this.selectedDesignationId()];
+  }
+
+  protected hasChanges(): boolean {
+    return this.savedForm.changed(this.formValues());
+  }
+
   protected saveAndNext(message?: string): void {
+    if (!this.hasChanges()) {
+      this.nextTab();
+      return;
+    }
     this.save(message || 'Details saved successfully!', () => {
       this.nextTab();
     });
@@ -1260,6 +1281,8 @@ export class EmployeeProfileComponent implements OnInit {
     this.detail.set(employee);
     this.apiId.set(employee.id);
     this.editSalary.set(employee.basicSalary);
+    // A Team Manager cannot load the list of shifts, only see which one this person has.
+    if (this.session.isTeamManager()) this.shiftOptions.set([{ v: employee.shiftId ?? '', l: employee.shiftName || 'Not Assigned' }]);
 
     const sym = this.currencyService.getSymbol(employee.currency || this.currencyService.currencyCode());
     this.profile.set({
@@ -1312,7 +1335,10 @@ export class EmployeeProfileComponent implements OnInit {
         : (employee.emergencyContactName ?? ''),
       address: employee.address ?? '',
       city: employee.city ?? '',
+      state: employee.state ?? '',
+      stateCode: employee.stateCode ?? '',
       country: employee.country ?? '',
+      countryCode: employee.countryCode ?? '',
     });
 
     this.identity.set({
@@ -1331,6 +1357,7 @@ export class EmployeeProfileComponent implements OnInit {
       currency: employee.currency,
       paymentMode: employee.paymentMode,
     });
+    this.savedForm.set(this.formValues());
 
     this.api.enrolledFaces().subscribe({
       next: (faces) => {
@@ -1428,8 +1455,11 @@ export class EmployeeProfileComponent implements OnInit {
       bloodGroup: personal.blood || null,
       nationality: personal.nationality || null,
       address: contact.address || null,
-      city: contact.city || null,
-      country: detail.country || contact.country || null,
+      city: contact.city.trim(),
+      state: contact.state,
+      stateCode: contact.stateCode,
+      country: contact.country,
+      countryCode: contact.countryCode,
       password: contact.password || null,
       emergencyContactName: contact.emergency?.includes('(') ? contact.emergency.split('(')[0].trim() : (contact.emergency?.trim() || null),
       emergencyContactPhone: contact.emergency?.includes('(') ? contact.emergency.split('(')[1]?.replace(')', '').trim() : null,
@@ -1468,12 +1498,16 @@ export class EmployeeProfileComponent implements OnInit {
     return `${y}-${m}-${d}`;
   }
 
-  protected readonly tabs = [
+  private readonly allTabs = [
     { id: 'personal', label: 'Personal', icon: 'user' },
     { id: 'contact', label: 'Contact', icon: 'mail' },
     { id: 'bank', label: 'Bank', icon: 'payroll' },
     { id: 'biometric', label: 'Face ID & Biometrics', icon: 'clock' },
   ] as const;
+
+  protected readonly tabs = computed(() =>
+    this.allTabs.filter((t) => !this.viewingTeamMember() || t.id === 'personal' || t.id === 'contact')
+  );
 
   protected readonly tab = signal<'personal' | 'contact' | 'bank' | 'biometric'>('personal');
 
@@ -1501,6 +1535,7 @@ export class EmployeeProfileComponent implements OnInit {
   protected readonly systemRoleOptions = computed<SelectOption[]>(() => {
     const base: SelectOption[] = [
       { v: 'Employee', l: 'Employee (Self-Service Portal)' },
+      { v: 'TeamManager', l: 'Team Manager (own team only)' },
       { v: 'HrManager', l: 'HR Manager' },
     ];
     if (this.isCompanyOrSuperAdmin()) {
@@ -1540,7 +1575,10 @@ export class EmployeeProfileComponent implements OnInit {
     emergency: '',
     address: '',
     city: '',
+    state: '',
+    stateCode: '',
     country: '',
+    countryCode: '',
   });
 
   protected readonly showContactPassword = signal(false);
@@ -1637,8 +1675,12 @@ export class EmployeeProfileComponent implements OnInit {
     this.job.update((j) => ({ ...j, title: `${desigName}-${deptName}` }));
   }
 
-  protected patchContact(key: 'phone' | 'email' | 'password' | 'emergency' | 'address' | 'city' | 'country', value: string): void {
+  protected patchContact(key: 'phone' | 'email' | 'password' | 'emergency' | 'address', value: string): void {
     this.contact.update((c) => ({ ...c, [key]: value }));
+  }
+
+  protected patchLocation(location: LocationValue): void {
+    this.contact.update((c) => ({ ...c, ...(location as Required<{ [K in keyof LocationValue]: string }>) }));
   }
 
   protected patchIdentity(key: 'passportNo' | 'passportExp' | 'visaNo' | 'visaExp' | 'emiratesId', value: string): void {

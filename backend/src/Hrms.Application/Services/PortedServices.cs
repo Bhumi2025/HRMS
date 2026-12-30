@@ -329,7 +329,7 @@ public sealed class RoleService : IRoleService
 
         if (role.IsSystem)
         {
-            throw new ValidationException("System roles (Super Admin, Company Admin, HR Manager, Employee) cannot be deleted.");
+            throw new ValidationException("System roles (Super Admin, Company Admin, HR Manager, Team Manager, Employee) cannot be deleted.");
         }
 
         var hasUsers = await _uow.Users.AnyAsync(_uow.Users.Query().Where(u => u.RoleId == id), ct);
@@ -415,8 +415,18 @@ public sealed class NavigationService : INavigationService
         var permissions = await _uow.RoleNavigations.ToListAsync(
             _uow.RoleNavigations.Query().Where(rn => rn.RoleId == user.RoleId), ct);
 
+        var isTeamManager = RoleGuard.IsTeamManager(roleCode) || RoleGuard.IsTeamManager(roleName);
+        if (isTeamManager)
+        {
+            allItems = allItems.Where(n => TeamAccess.LimitOf(n.Code) != TeamAccess.NotAvailable).ToList();
+        }
+
         var allowedIds = permissions
             .Where(p => p.IsView || p.IsFull)
+            .Select(p => p.NavigationItemId)
+            .ToHashSet();
+        var editableIds = permissions
+            .Where(p => p.IsEdit || p.IsFull)
             .Select(p => p.NavigationItemId)
             .ToHashSet();
 
@@ -433,6 +443,7 @@ public sealed class NavigationService : INavigationService
             foreach (var nav in allItems)
             {
                 allowedIds.Add(nav.Id);
+                editableIds.Add(nav.Id);
             }
         }
         else if (permissions.Count == 0)
@@ -451,8 +462,12 @@ public sealed class NavigationService : INavigationService
             allItems.Any(child => child.ParentId == i.Id && allowedIds.Contains(child.Id))).ToList();
 
         var lookup = allowedItems.ToLookup(i => i.ParentId);
-        return BuildTree(null, lookup);
+        var editable = allItems.ToDictionary(n => n.Id, n => editableIds.Contains(n.Id) && !(isTeamManager && TeamAccess.LimitOf(n.Code) != null));
+        return WithEditRights(BuildTree(null, lookup), editable);
     }
+
+    private static List<NavigationItemDto> WithEditRights(IEnumerable<NavigationItemDto> items, IReadOnlyDictionary<Guid, bool> editable) =>
+        items.Select(i => i with { CanEdit = editable.GetValueOrDefault(i.Id), Children = WithEditRights(i.Children, editable) }).ToList();
 
     public async Task<IReadOnlyList<RoleNavigationDto>> GetRolePermissionsAsync(Guid roleId, CancellationToken ct = default)
     {
@@ -475,8 +490,16 @@ public sealed class NavigationService : INavigationService
                               role.Code.Equals("SuperAdmin", StringComparison.OrdinalIgnoreCase) ||
                               role.Code.Equals("CompanyAdmin", StringComparison.OrdinalIgnoreCase);
 
+        var isTeamManager = RoleGuard.IsTeamManager(role.Code);
         return allNavs.Select(n =>
         {
+            var limit = isTeamManager ? TeamAccess.LimitOf(n.Code) : null;
+            if (limit != null)
+            {
+                var canView = limit == TeamAccess.ViewOnly && existingDict.TryGetValue(n.Id, out var own) && (own.IsView || own.IsFull);
+                return new RoleNavigationDto(Guid.Empty, roleId, role.Name, n.Id, n.Title, n.Route, false, canView, false, false, false, limit);
+            }
+
             if (existingDict.TryGetValue(n.Id, out var p))
             {
                 return new RoleNavigationDto(p.Id, roleId, role.Name, n.Id, n.Title, n.Route, p.IsFull, p.IsView, p.IsCreate, p.IsEdit, p.IsDelete);
@@ -571,6 +594,13 @@ public sealed class NavigationService : INavigationService
             }
             else if (permDict.TryGetValue(nav.Id, out var p))
             {
+                // What this role can never use is not saved as given, so the page always shows the truth.
+                var limit = RoleGuard.IsTeamManager(role.Code) ? TeamAccess.LimitOf(nav.Code) : null;
+                if (limit != null)
+                {
+                    p = new SaveRolePermissionItem(p.NavigationItemId, false, limit == TeamAccess.ViewOnly && (p.IsView || p.IsFull), false, false, false);
+                }
+
                 await _uow.RoleNavigations.AddAsync(new RoleNavigation
                 {
                     RoleId = request.RoleId,

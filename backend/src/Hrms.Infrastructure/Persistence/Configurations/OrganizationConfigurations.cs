@@ -40,6 +40,11 @@ public sealed class BranchConfiguration : IEntityTypeConfiguration<Branch>
         builder.ToTable("Branches");
         builder.Property(b => b.Name).HasMaxLength(80).IsRequired();
         builder.Property(b => b.Location).HasMaxLength(120).IsRequired();
+        builder.Property(b => b.City).HasMaxLength(80);
+        builder.Property(b => b.State).HasMaxLength(80);
+        builder.Property(b => b.Country).HasMaxLength(80);
+        builder.Property(b => b.CountryCode).HasMaxLength(2);
+        builder.Property(b => b.StateCode).HasMaxLength(10);
         builder.Property(b => b.ManagerName).HasMaxLength(120).IsRequired();
     }
 }

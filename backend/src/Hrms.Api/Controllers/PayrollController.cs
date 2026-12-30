@@ -1,3 +1,4 @@
+using Hrms.Api.Services;
 using Hrms.Application.Common;
 using Hrms.Application.Abstractions.Services;
 using Hrms.Application.DTOs;
@@ -32,9 +33,12 @@ public sealed class PayrollController : ControllerBase
         Ok(await _payroll.GetRunsAsync(ct));
 
     [HttpGet("runs/{runId:guid}/payslips")]
+    [Paged]
     [ProducesResponseType(typeof(IReadOnlyList<PayslipDto>), StatusCodes.Status200OK)]
-    public async Task<ActionResult<IReadOnlyList<PayslipDto>>> RunPayslips(Guid runId, CancellationToken ct, [FromQuery] string? search = null) =>
+    public async Task<ActionResult<IReadOnlyList<PayslipDto>>> RunPayslips(
+        Guid runId, CancellationToken ct, [FromQuery] string? search = null, [FromQuery] string? department = null) =>
         Ok((await _payroll.GetPayslipsForRunAsync(runId, ct))
+            .Where(p => string.IsNullOrEmpty(department) || p.Department == department).ToList()
             .Matching(search, p => p.EmployeeName, p => p.EmployeeCode, p => p.Department, p => p.Designation));
 
     [HttpGet("employees/{employeeId:guid}/payslips")]
@@ -81,12 +85,24 @@ public sealed class PayrollController : ControllerBase
         [FromQuery] decimal reductionPercent = 0,
         [FromQuery] bool deductUnrecordedDays = false,
         [FromQuery] string? search = null,
+        [FromQuery] string? department = null,
+        [FromQuery] int? page = null,
+        [FromQuery] int pageSize = 10,
         CancellationToken ct = default)
     {
         var preview = await _payroll.GetRunPreviewAsync(month, year, reductionPercent, ct, deductUnrecordedDays);
+        IReadOnlyList<PayrollRunPreviewRowDto> rows = preview.Rows
+            .Where(r => string.IsNullOrEmpty(department) || r.Department == department).ToList()
+            .Matching(search, r => r.EmployeeName, r => r.EmployeeCode, r => r.Department, r => r.JobTitle);
+        var (safePage, safeSize) = Paging.Normalise(page ?? 1, pageSize);
         return Ok(preview with
         {
-            Rows = preview.Rows.Matching(search, r => r.EmployeeName, r => r.EmployeeCode, r => r.Department, r => r.JobTitle),
+            Rows = page is null ? rows : rows.ToPage(safePage, safeSize).Items,
+            Total = rows.Count,
+            // The month's totals stay the same whatever is searched or filtered.
+            TotalGross = preview.Rows.Sum(r => r.NetSalary + r.TotalDeductions),
+            TotalDeductions = preview.Rows.Sum(r => r.TotalDeductions),
+            TotalNet = preview.Rows.Sum(r => r.NetSalary),
         });
     }
 

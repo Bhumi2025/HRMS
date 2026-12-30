@@ -1,9 +1,10 @@
+import { UnchangedDirective } from '../../shared/unchanged.directive';
 import { CommonModule } from '@angular/common';
-import { AfterViewInit, Component, ElementRef, OnDestroy, OnInit, ViewChild, computed, inject, signal } from '@angular/core';
+import { AfterViewInit, Component, ElementRef, OnDestroy, OnInit, ViewChild, computed, effect, inject, signal, untracked } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterModule } from '@angular/router';
 import { ApiService } from '../../core/api/api.service';
-import { AttendanceRecord, EmployeeListItem, EmployeePunch, MonthlyMusterDay, ShiftTemplateDto, TodayAttendanceOverview } from '../../core/api/api.models';
+import { AttendancePerson, AttendanceRecord, EmployeeListItem, EmployeePunch, MonthlyMusterDay, ShiftTemplateDto, TodayAttendanceOverview } from '../../core/api/api.models';
 import { IconDirective } from '../../core/icons/icon.directive';
 import { PermissionService } from '../../core/services/permission.service';
 import { SessionService } from '../../core/services/session.service';
@@ -15,8 +16,10 @@ import { NoAutofillDirective } from '../../shared/no-autofill.directive';
 import { BulkAttendanceComponent } from './bulk-attendance.component';
 import { SelectComponent, SelectOption } from '../../shared/select.component';
 import { Time12hPickerComponent, normalizeTime24h } from '../../shared/time-12h-picker.component';
+import { serverPage } from '../../core/server-page';
 import { serverSearch } from '../../core/server-search';
-import { map } from 'rxjs';
+import { SavedForm } from '../../core/utils/form-changes.util';
+import { map, tap } from 'rxjs';
 
 interface Regularization {
   id: string;
@@ -98,7 +101,7 @@ interface MusterDay {
 
 @Component({
   selector: 'app-attendance',
-  imports: [CommonModule, FormsModule, IconDirective, RouterModule, TablePaginationComponent, NoAutofillDirective, SelectComponent, Time12hPickerComponent, BulkAttendanceComponent],
+  imports: [CommonModule, FormsModule, IconDirective, RouterModule, TablePaginationComponent, NoAutofillDirective, SelectComponent, Time12hPickerComponent, BulkAttendanceComponent, UnchangedDirective],
   template: `
     <!-- Top Action Header -->
     @if (tab() !== 'muster') {
@@ -107,7 +110,7 @@ interface MusterDay {
           <button class="btn btn-outline btn-sm" style="display: flex; align-items: center; gap: 6px;" (click)="exportCsv()">
             <span [appIcon]="'download'"></span> Export CSV
           </button>
-          @if (perms.canCreate('Attendance')) {
+          @if (canRecord()) {
             <button class="btn btn-outline btn-sm" style="display: flex; align-items: center; gap: 6px;" (click)="openManualAttendanceModal()">
               <span [appIcon]="'plus'"></span> + Manual Attendance
             </button>
@@ -160,7 +163,7 @@ interface MusterDay {
       >
         Monthly Muster (Employee View)
       </button>
-      @if (canReg()) {
+      @if (canReg() || session.isTeamManager()) {
         <button
           class="tab-btn"
           [class.active]="tab() === 'reg'"
@@ -188,7 +191,7 @@ interface MusterDay {
               Live Records
             </span>
             <span style="font-size: 12px; color: var(--muted); font-weight: 600; margin-left: 6px;">
-              ({{ filteredDailyRows().length }} {{ filteredDailyRows().length === 1 ? 'record' : 'records' }})
+              ({{ daily.total() }} {{ daily.total() === 1 ? 'record' : 'records' }})
             </span>
           </div>
 
@@ -280,7 +283,7 @@ interface MusterDay {
               </tr>
             </thead>
             <tbody>
-              @for (row of paginatedDailyRows(); track row.id) {
+              @for (row of daily.rows(); track row.id) {
                 <tr>
                   <td class="pin-1">
                     <div class="table-avatar" style="cursor: pointer;" (click)="viewEmployeeMuster(row.id)">
@@ -320,7 +323,9 @@ interface MusterDay {
                   <td colspan="8" style="text-align: center; padding: 36px 20px; color: var(--muted);">
                     <div style="display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px;">
                       <div style="font-size: 13px; font-weight: 500;">
-                        @if (searchKeyword() || filterStatus()) {
+                        @if (!daily.loaded()) {
+                          Loading attendance records…
+                        } @else if (searchKeyword() || filterStatus()) {
                           No attendance records found matching filters: "{{ searchKeyword() || filterStatus() }}".
                         } @else {
                           No attendance records found for {{ filterDate() }}.
@@ -343,7 +348,7 @@ interface MusterDay {
             </tbody>
           </table>
         </div>
-        <app-table-pagination [total]="filteredDailyRows().length" [page]="dailyPage()" (pageChange)="dailyPage.set($event)" />
+        <app-table-pagination [total]="daily.total()" [page]="dailyPage()" (pageChange)="dailyPage.set($event)" />
       </div>
     }
 
@@ -494,7 +499,7 @@ interface MusterDay {
                   Change Many Days
                 </button>
               }
-              @if (perms.canCreate('Attendance')) {
+              @if (canRecord()) {
                 <button type="button" class="btn btn-primary btn-sm" (click)="openQuickPunchModal()" style="display: inline-flex; align-items: center; gap: 6px; font-weight: 600;">
                   + Add Attendance
                 </button>
@@ -771,7 +776,7 @@ interface MusterDay {
                           <td style="text-align: center;">
                             <div class="row-actions-group">
                               <button type="button" class="action-icon-btn" (click)="openDayDetails(day)" title="View punches" aria-label="View punches"><span [appIcon]="'eye'"></span></button>
-                              <button type="button" class="action-icon-btn" (click)="openRegularizeForDay(day)" title="Correct attendance" aria-label="Correct attendance"><span [appIcon]="'edit'"></span></button>
+                              <button type="button" class="action-icon-btn" [hidden]="!canCorrectSelected()" (click)="openRegularizeForDay(day)" title="Correct attendance" aria-label="Correct attendance"><span [appIcon]="'edit'"></span></button>
                             </div>
                           </td>
                         </tr>
@@ -798,11 +803,11 @@ interface MusterDay {
     }
 
     <!-- TAB 3: REGULARIZATION REQUESTS -->
-    @if (canReg() && tab() === 'reg') {
+    @if ((canReg() || session.isTeamManager()) && tab() === 'reg') {
       <div class="card">
         <div class="card-header" style="display: flex; justify-content: space-between; align-items: center;">
           <div class="card-title">Regularization Requests</div>
-          <button class="btn btn-primary btn-sm" (click)="openRegModal()">+ New Request</button>
+          @if (canReg()) { <button class="btn btn-primary btn-sm" (click)="openRegModal()">+ New Request</button> }
         </div>
         <div class="table-wrap" style="max-height: 460px; overflow-y: auto; overflow-x: auto;">
           <table>
@@ -818,7 +823,7 @@ interface MusterDay {
               </tr>
             </thead>
             <tbody>
-              @for (r of paginatedRegData(); track r.id) {
+              @for (r of corrections.rows(); track r.id) {
                 <tr>
                   <td>
                     <div class="table-avatar">
@@ -838,7 +843,7 @@ interface MusterDay {
                     </span>
                   </td>
                   <td>
-                    @if (r.status === 'Pending') {
+                    @if (r.status === 'Pending' && perms.canDecideFor(r.employeeId)) {
                       <div class="flex gap-1">
                         @if (!session.isOwnRequest(r.employeeId)) {
                           <button class="btn btn-outline btn-xs" style="color: var(--success); border-color: var(--success);" (click)="regAction(r, 'Approved')">Approve</button>
@@ -860,7 +865,7 @@ interface MusterDay {
             </tbody>
           </table>
         </div>
-        <app-table-pagination [total]="regData().length" [page]="regPage()" (pageChange)="regPage.set($event)" />
+        <app-table-pagination [total]="corrections.total()" [page]="regPage()" (pageChange)="regPage.set($event)" />
       </div>
     }
 
@@ -915,7 +920,7 @@ interface MusterDay {
           </div>
           <div class="modal-footer">
             <button class="btn btn-outline" (click)="showDayDetailModal.set(false)">Close</button>
-            <button class="btn btn-primary" (click)="showDayDetailModal.set(false); openRegularizeForDay(selectedDetailDay()!)">
+            <button class="btn btn-primary" [hidden]="!canCorrectSelected()" (click)="showDayDetailModal.set(false); openRegularizeForDay(selectedDetailDay()!)">
               ✏️ Regularize This Day
             </button>
           </div>
@@ -987,7 +992,7 @@ interface MusterDay {
           </div>
           <div class="modal-footer">
             <button class="btn btn-outline" (click)="showRegModal.set(false)">Cancel</button>
-            <button class="btn btn-primary" (click)="submitNewReg()">{{ canReg() ? 'Apply Update' : 'Submit Request' }}</button>
+            <button class="btn btn-primary" [unchanged]="regUnchanged()" (click)="submitNewReg()">{{ canReg() ? 'Apply Update' : 'Submit Request' }}</button>
           </div>
         </div>
       </div>
@@ -2724,11 +2729,10 @@ export class AttendanceComponent implements OnInit, AfterViewInit, OnDestroy {
     { l: 'On Leave', v: '0', c: 'var(--p)' },
   ]);
 
-  protected readonly regData = signal<Regularization[]>([]);
   protected readonly dailyPage = signal(1);
   protected readonly musterPage = signal(1);
   protected readonly regPage = signal(1);
-  protected readonly pendingCount = computed(() => this.regData().filter((r) => r.status === 'Pending').length);
+  protected readonly pendingCount = signal(0);
 
   // Selected Employee object computed
   protected readonly selectedEmployee = computed(() => {
@@ -2865,26 +2869,37 @@ export class AttendanceComponent implements OnInit, AfterViewInit, OnDestroy {
     });
   });
 
-  // Reactive computed for instant filter & search matching in Daily Punch Log
-  private readonly foundDailyIds = serverSearch(
-    this.searchKeyword,
-    (search) =>
-      this.api
-        .todayAttendanceOverview(this.filterDate(), search)
-        .pipe(map((res) => [...res.present, ...res.onLeave, ...res.absent].map((p) => p.employeeId))),
-    this.dailyRows,
-  );
-  protected readonly filteredDailyRows = computed(() => {
-    const found = this.foundDailyIds();
-    const st = this.filterStatus().toLowerCase().replace(/\s+/g, '');
-    return this.dailyRows().filter(
-      (r) => (!found || found.includes(r.id)) && (!st || r.status.toLowerCase().replace(/\s+/g, '') === st),
-    );
+  /** The daily punch log. Search, status filter and paging happen on the server. */
+  protected readonly daily = serverPage({
+    page: this.dailyPage,
+    active: computed(() => this.tab() === 'daily'),
+    query: computed(() => ({ date: this.filterDate(), search: this.searchKeyword().trim(), status: this.filterStatus() })),
+    fetch: (query, page, pageSize) =>
+      this.api.attendanceDaily({ ...query, page, pageSize }).pipe(
+        tap((res) => this.showDayCounts(res)),
+        map((res) => ({ items: res.items.map((p) => this.toDailyRow(p, query.date)), total: res.total })),
+      ),
   });
 
-  protected readonly paginatedDailyRows = computed(() => paginateSlice(this.filteredDailyRows(), this.dailyPage()));
   protected readonly paginatedMusterDays = computed(() => paginateSlice(this.filteredMusterDays(), this.musterPage()));
-  protected readonly paginatedRegData = computed(() => paginateSlice(this.regData(), this.regPage()));
+
+  /** Correction requests, newest first. Loaded only while that tab is open. */
+  protected readonly corrections = serverPage({
+    page: this.regPage,
+    active: computed(() => this.tab() === 'reg'),
+    query: signal({}),
+    fetch: (_query, page, pageSize) =>
+      this.api.page<Regularization>('/attendance/regularizations', { page, pageSize }).pipe(
+        map((res) => ({ items: res.items.map((r) => ({ ...r, employeeName: r.employeeName || '—' })), total: res.total })),
+      ),
+  });
+
+  /** The other tabs need today's status of everyone in the side list, so they load the whole day. */
+  private readonly loadDayForSideList = effect(() => {
+    if (this.tab() === 'daily') return;
+    this.filterDate();
+    untracked(() => this.loadDayOverview());
+  });
 
   protected onFilterStatusChange(st: string): void {
     this.filterStatus.set(st || '');
@@ -2917,8 +2932,7 @@ export class AttendanceComponent implements OnInit, AfterViewInit, OnDestroy {
 
     this.loadEmployees();
     this.loadShiftTemplates();
-    this.loadDailyAttendance();
-    this.loadRegularizations();
+    this.loadPendingCount();
     this.startLivePolling();
   }
 
@@ -3015,81 +3029,26 @@ export class AttendanceComponent implements OnInit, AfterViewInit, OnDestroy {
   }
 
   protected loadDailyAttendance(silent: boolean = false): void {
+    if (this.tab() === 'daily') this.daily.reload(silent);
+    else this.loadDayOverview(silent);
+  }
+
+  private showDayCounts(day: { presentCount: number; absentCount: number; lateCount: number; onLeaveCount: number }): void {
+    this.kpis.set([
+      { l: 'Present Today', v: `${day.presentCount}`, c: 'var(--success)' },
+      { l: 'Absent', v: `${day.absentCount}`, c: 'var(--danger)' },
+      { l: 'Late Arrivals', v: `${day.lateCount}`, c: 'var(--warning)' },
+      { l: 'On Leave', v: `${day.onLeaveCount}`, c: 'var(--p)' },
+    ]);
+  }
+
+  private loadDayOverview(silent: boolean = false): void {
     const curDate = this.filterDate();
     this.api.todayAttendanceOverview(curDate).subscribe({
       next: (res: TodayAttendanceOverview) => {
         if (res) {
-          const presentCount = res.presentCount ?? 0;
-          const absentCount = res.absentCount ?? 0;
-          const lateCount = res.lateCount ?? 0;
-          const onLeaveCount = res.onLeaveCount ?? 0;
-          this.kpis.set([
-            { l: 'Present Today', v: `${presentCount}`, c: 'var(--success)' },
-            { l: 'Absent', v: `${absentCount}`, c: 'var(--danger)' },
-            { l: 'Late Arrivals', v: `${lateCount}`, c: 'var(--warning)' },
-            { l: 'On Leave', v: `${onLeaveCount}`, c: 'var(--p)' },
-          ]);
-
-          const rows: DynamicAttendanceRow[] = [];
-
-          // 1. Present employees
-          for (const p of res.present || []) {
-            const isLate = p.status === 'Late';
-            rows.push({
-              id: p.employeeId,
-              employeeCode: p.employeeCode,
-              employeeName: p.employeeName,
-              department: p.department,
-              date: curDate,
-              checkIn: p.checkInTime || '—',
-              checkOut: p.checkOutTime || '—',
-              workHours: p.workHours ?? 0,
-              status: p.status || 'Present',
-              device: 'Face Terminal / Web',
-              dayStatusBadge: isLate ? 'HD' : 'FD',
-              dayStatusColor: isLate ? 'var(--warning-text)' : 'var(--success-text)',
-              dayStatusBg: isLate ? 'var(--warning-soft)' : 'var(--success-soft)',
-            });
-          }
-
-          // 2. OnLeave employees
-          for (const p of res.onLeave || []) {
-            rows.push({
-              id: p.employeeId,
-              employeeCode: p.employeeCode,
-              employeeName: p.employeeName,
-              department: p.department,
-              date: curDate,
-              checkIn: '—',
-              checkOut: '—',
-              workHours: 0,
-              status: 'On Leave',
-              device: p.leaveReason ? `Leave: ${p.leaveReason}` : 'Approved Leave',
-              dayStatusBadge: 'LV',
-              dayStatusColor: '#a855f7',
-              dayStatusBg: 'rgba(168, 85, 247, 0.15)',
-            });
-          }
-
-          // 3. Absent employees
-          for (const p of res.absent || []) {
-            rows.push({
-              id: p.employeeId,
-              employeeCode: p.employeeCode,
-              employeeName: p.employeeName,
-              department: p.department,
-              date: curDate,
-              checkIn: '—',
-              checkOut: '—',
-              workHours: 0,
-              status: 'Absent',
-              device: '—',
-              dayStatusBadge: 'AB',
-              dayStatusColor: 'var(--danger-text)',
-              dayStatusBg: 'var(--danger-soft)',
-            });
-          }
-
+          this.showDayCounts(res);
+          const rows = [...(res.present || []), ...(res.onLeave || []), ...(res.absent || [])].map((p) => this.toDailyRow(p, curDate));
           this.dailyRows.set(rows);
         } else {
           this.dailyRows.set([]);
@@ -3108,7 +3067,6 @@ export class AttendanceComponent implements OnInit, AfterViewInit, OnDestroy {
       this.filterDate.set(newDate);
     }
     this.dailyPage.set(1);
-    this.loadDailyAttendance();
   }
 
   protected openMusterTab(): void {
@@ -3170,7 +3128,6 @@ export class AttendanceComponent implements OnInit, AfterViewInit, OnDestroy {
     const newM = String(dateObj.getMonth() + 1).padStart(2, '0');
     const newD = String(dateObj.getDate()).padStart(2, '0');
     this.filterDate.set(`${newY}-${newM}-${newD}`);
-    this.loadDailyAttendance();
   }
 
   protected nextDay(): void {
@@ -3182,7 +3139,6 @@ export class AttendanceComponent implements OnInit, AfterViewInit, OnDestroy {
     const newM = String(dateObj.getMonth() + 1).padStart(2, '0');
     const newD = String(dateObj.getDate()).padStart(2, '0');
     this.filterDate.set(`${newY}-${newM}-${newD}`);
-    this.loadDailyAttendance();
   }
 
   protected prevMonth(): void {
@@ -4105,6 +4061,14 @@ export class AttendanceComponent implements OnInit, AfterViewInit, OnDestroy {
     this.showDayDetailModal.set(true);
   }
 
+  private readonly savedReg = new SavedForm();
+  private regLoaded = false;
+
+  /** Only a day that already has both times can be saved as it is. */
+  protected regUnchanged(): boolean {
+    return this.canReg() && this.regLoaded && !this.savedReg.changed(this.newReg);
+  }
+
   protected openRegularizeForDay(day: MusterDay): void {
     const emp = this.selectedEmployee();
     this.newReg.employeeId = emp?.id || this.selectedMusterEmpId();
@@ -4126,6 +4090,8 @@ export class AttendanceComponent implements OnInit, AfterViewInit, OnDestroy {
       this.newReg.inTime = day.inTimeRaw || shift.fullIn;
       this.newReg.outTime = day.outTimeRaw || shift.fullOut;
     }
+    this.regLoaded = !!day.inTimeRaw && !!day.outTimeRaw && ['Present', 'Late', 'HalfDay'].includes(day.status);
+    this.savedReg.set(this.newReg);
     this.showRegModal.set(true);
   }
 
@@ -4375,24 +4341,57 @@ export class AttendanceComponent implements OnInit, AfterViewInit, OnDestroy {
   }
 
   protected loadRegularizations(): void {
-    this.api.regularizations().subscribe({
-      next: (res: any[]) => {
-        this.regData.set(
-          (res || []).map((item) => ({
-            id: item.id,
-            employeeId: item.employeeId,
-            employeeName: item.employeeName || item.n || '—',
-            n: item.employeeName || item.n || '—',
-            date: item.date,
-            inTime: item.inTime,
-            outTime: item.outTime,
-            reason: item.reason,
-            status: item.status,
-          }))
-        );
-      },
-      error: () => {},
+    this.corrections.reload();
+    this.loadPendingCount();
+  }
+
+  private loadPendingCount(): void {
+    this.api.page<Regularization>('/attendance/regularizations', { status: 'Pending', page: 1, pageSize: 1 }).subscribe({
+      next: (res) => this.pendingCount.set(res.total),
+      error: () => { },
     });
+  }
+
+  private toDailyRow(p: AttendancePerson, date: string): DynamicAttendanceRow {
+    const base = { id: p.employeeId, employeeCode: p.employeeCode, employeeName: p.employeeName, department: p.department, date };
+    if (p.status === 'OnLeave') {
+      return {
+        ...base,
+        checkIn: '—',
+        checkOut: '—',
+        workHours: 0,
+        status: 'On Leave',
+        device: p.leaveReason ? `Leave: ${p.leaveReason}` : 'Approved Leave',
+        dayStatusBadge: 'LV',
+        dayStatusColor: '#a855f7',
+        dayStatusBg: 'rgba(168, 85, 247, 0.15)',
+      };
+    }
+    if (p.status === 'Absent') {
+      return {
+        ...base,
+        checkIn: '—',
+        checkOut: '—',
+        workHours: 0,
+        status: 'Absent',
+        device: '—',
+        dayStatusBadge: 'AB',
+        dayStatusColor: 'var(--danger-text)',
+        dayStatusBg: 'var(--danger-soft)',
+      };
+    }
+    const isLate = p.status === 'Late';
+    return {
+      ...base,
+      checkIn: p.checkInTime || '—',
+      checkOut: p.checkOutTime || '—',
+      workHours: p.workHours ?? 0,
+      status: p.status || 'Present',
+      device: 'Face Terminal / Web',
+      dayStatusBadge: isLate ? 'HD' : 'FD',
+      dayStatusColor: isLate ? 'var(--warning-text)' : 'var(--success-text)',
+      dayStatusBg: isLate ? 'var(--warning-soft)' : 'var(--success-soft)',
+    };
   }
 
   protected statusClass(s: string): string {
@@ -4407,6 +4406,16 @@ export class AttendanceComponent implements OnInit, AfterViewInit, OnDestroy {
 
   protected regClass(s: string): string {
     return s === 'Approved' ? 'badge-success' : s === 'Rejected' ? 'badge-danger' : 'badge-warning';
+  }
+
+  /** Entering attendance for someone. A Team Manager only looks and approves. */
+  protected canRecord(): boolean {
+    return this.perms.canCreate('Attendance') && !this.session.isTeamManager();
+  }
+
+  /** A Team Manager can ask for a correction of their own day, not of a team member's. */
+  protected canCorrectSelected(): boolean {
+    return !this.session.isTeamManager() || this.selectedMusterEmpId() === this.session.user()?.employeeId;
   }
 
   /** The server allows this for HR and administrators only. */
@@ -4447,8 +4456,15 @@ export class AttendanceComponent implements OnInit, AfterViewInit, OnDestroy {
       return;
     }
 
+    this.daily.all().subscribe({
+      next: (rows) => this.downloadDailyCsv(rows),
+      error: (err) => this.toast.show(extractApiError(err, 'Could not export the attendance.'), 'danger'),
+    });
+  }
+
+  private downloadDailyCsv(records: DynamicAttendanceRow[]): void {
     const headers = ['Employee Code', 'Employee Name', 'Department', 'Date', 'Check In', 'Check Out', 'Hours', 'Status'];
-    const rows = this.filteredDailyRows().map((r) =>
+    const rows = records.map((r) =>
       [r.employeeCode, `"${r.employeeName}"`, `"${r.department}"`, r.date, r.checkIn, r.checkOut, r.workHours, r.status].join(',')
     );
     const csv = [headers.join(','), ...rows].join('\n');
@@ -4471,6 +4487,7 @@ export class AttendanceComponent implements OnInit, AfterViewInit, OnDestroy {
   }
 
   private loadShiftTemplates(): void {
+    if (this.session.isTeamManager()) return;
     this.api.shiftTemplates().subscribe({
       next: (list) => this.shiftTemplates.set(list || []),
       error: () => { },
@@ -4570,6 +4587,7 @@ export class AttendanceComponent implements OnInit, AfterViewInit, OnDestroy {
   }
 
   protected openRegModal(): void {
+    this.regLoaded = false;
     if (this.employees().length > 0 && !this.newReg.employeeId) {
       this.newReg.employeeId = this.selectedMusterEmpId() || this.employees()[0].id;
       this.newReg.employeeName = this.selectedEmployee()?.fullName || this.employees()[0].fullName;
@@ -4633,8 +4651,7 @@ export class AttendanceComponent implements OnInit, AfterViewInit, OnDestroy {
 
     action$.subscribe({
       next: () => {
-        r.status = newStatus;
-        this.regData.update((list) => [...list]);
+        this.loadRegularizations();
         this.toast.show(`Regularization request ${newStatus.toLowerCase()} successfully`);
         this.loadDailyAttendance();
         this.generateMuster();

@@ -13,6 +13,7 @@ public static class RoleGuard
     private const string SuperAdmin = "superadmin";
     private const string CompanyAdmin = "companyadmin";
     private const string HrManager = "hrmanager";
+    private const string TeamManager = "teammanager";
     private const string Employee = "employee";
 
     /// <summary>Reduces every spelling of a built-in role to one token; custom roles stay as typed, letters and digits only.</summary>
@@ -30,9 +31,12 @@ public static class RoleGuard
 
     public static bool IsAdmin(string? role) => Normalize(role) is SuperAdmin or CompanyAdmin;
 
+    /// <summary>The built-in role that sees and approves only for the people who report to it.</summary>
+    public static bool IsTeamManager(string? role) => Normalize(role) == TeamManager;
+
     /// <summary>True for a role the company made itself. What it may do comes only from its saved permissions.</summary>
     public static bool IsCustom(string? role) =>
-        Normalize(role) is not ("" or SuperAdmin or CompanyAdmin or HrManager or Employee);
+        Normalize(role) is not ("" or SuperAdmin or CompanyAdmin or HrManager or TeamManager or Employee);
 
     /// <summary>Names that carry built-in rights, so a company cannot use them for a role of its own.</summary>
     public static bool IsReserved(string? role) => !IsCustom(role);

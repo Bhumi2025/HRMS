@@ -1,3 +1,4 @@
+import { UnchangedDirective } from '../../shared/unchanged.directive';
 import { CommonModule } from '@angular/common';
 import { AfterViewInit, Component, ElementRef, OnInit, ViewChild, computed, inject, signal } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
@@ -9,14 +10,16 @@ import { SessionService } from '../../core/services/session.service';
 import { UiService } from '../../core/services/ui.service';
 import { ToastService } from '../../core/services/toast.service';
 import { CurrencyService } from '../../core/services/currency.service';
+import { TablePaginationComponent } from '../../shared/table-pagination.component';
 import { SelectComponent, SelectOption } from '../../shared/select.component';
 import { FaceRecognitionService } from '../../core/services/face-recognition.service';
 import { ConfirmDialogService } from '../../core/services/confirm-dialog.service';
 import { ACCEPT_IMG_TYPES, validateImageFile } from '../../core/utils/file-validator';
 import { extractApiError, isValidEmail, validatePersonName, sameNameError } from '../../core/utils/validation.util';
 import { NoAutofillDirective } from '../../shared/no-autofill.directive';
-import { serverSearch } from '../../core/server-search';
-import { map } from 'rxjs';
+import { serverPage } from '../../core/server-page';
+import { SavedForm } from '../../core/utils/form-changes.util';
+import { map, tap } from 'rxjs';
 
 interface Employee {
   id: string;
@@ -46,7 +49,7 @@ interface Employee {
  */
 @Component({
   selector: 'app-employees',
-  imports: [CommonModule, IconDirective, SelectComponent, RouterLink, NoAutofillDirective],
+  imports: [CommonModule, IconDirective, SelectComponent, TablePaginationComponent, RouterLink, NoAutofillDirective, UnchangedDirective],
   template: `
     <!-- Single Card: Filter + Table -->
     <div class="card" style="overflow: visible;">
@@ -112,7 +115,7 @@ interface Employee {
       </div>
 
       <div style="padding: 12px 20px; border-bottom: 1px solid var(--border); font-size: 13px; color: var(--muted)">
-        Showing <strong>{{ filtered().length }}</strong> of {{ employees().length }} employee{{ employees().length === 1 ? '' : 's' }}
+        Showing <strong>{{ list.total() }}</strong> of {{ everyone() }} employee{{ everyone() === 1 ? '' : 's' }}
       </div>
 
       <div class="table-wrap" style="position: relative; z-index: 1;">
@@ -126,11 +129,11 @@ interface Employee {
               <th style="cursor: pointer; user-select: none;" (click)="toggleSort('shiftName')">Shift {{ sortArrow('shiftName') }}</th>
               <th class="emp-col-join" style="cursor: pointer; user-select: none;" (click)="toggleSort('join')">Joining Date {{ sortArrow('join') }}</th>
               <th style="cursor: pointer; user-select: none;" (click)="toggleSort('status')">Status {{ sortArrow('status') }}</th>
-              <th>Actions</th>
+              <th class="emp-col-actions">Actions</th>
             </tr>
           </thead>
           <tbody>
-            @for (e of paginatedEmployees(); track e.id) {
+            @for (e of list.rows(); track e.id) {
               <tr [class.hr-manager-row]="isHrManager(e)">
                 <td style="color: var(--text); font-weight: 600; white-space: nowrap">{{ e.id }}</td>
                 <td>
@@ -162,7 +165,7 @@ interface Employee {
                 <td style="white-space: nowrap">{{ e.shiftName || '—' }}</td>
                 <td class="emp-col-join" style="white-space: nowrap">{{ e.join }}</td>
                 <td><span class="badge" [class]="statusClass(e.status)">{{ e.status }}</span></td>
-                <td>
+                <td class="emp-col-actions">
                   <div style="display: flex; gap: 4px">
                     <a class="btn btn-ghost btn-sm" [routerLink]="['/employee-profile']" [queryParams]="{ id: e.apiId || e.id }" data-tooltip="Full Profile"><span [appIcon]="'user'"></span></a>
                     <a class="btn btn-ghost btn-sm" [routerLink]="['/attendance']" [queryParams]="{ tab: 'muster', employeeId: e.apiId || e.id }" data-tooltip="Monthly Attendance"><span [appIcon]="'calendar'"></span></a>
@@ -177,8 +180,8 @@ interface Employee {
               </tr>
             } @empty {
               <tr>
-                <td colspan="9" style="text-align: center; padding: 36px 20px; color: var(--muted);">
-                  <div style="font-size: 15px; font-weight: 700; margin-bottom: 4px; color: var(--text);">No employees found</div>
+                <td colspan="8" style="text-align: center; padding: 36px 20px; color: var(--muted);">
+                  <div style="font-size: 15px; font-weight: 700; margin-bottom: 4px; color: var(--text);">{{ list.loaded() ? 'No employees found' : 'Loading employees…' }}</div>
                   <div style="font-size: 13px; margin-bottom: 12px;">
                     @if (search() || dept() || status()) {
                       No employees match your current search and filter criteria.
@@ -198,59 +201,7 @@ interface Employee {
         </table>
       </div>
 
-      <!-- Dynamic Pagination Row with < > navigation -->
-      <div
-        class="pagination-row"
-        style="display: flex; align-items: center; justify-content: space-between; padding: 14px 20px; border-top: 1px solid var(--border); flex-wrap: wrap; gap: 12px;"
-      >
-        <div style="display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--muted);">
-          <span>
-            Showing {{ filtered().length === 0 ? 0 : currentStartIndex() + 1 }} - {{ currentEndIndex() }} of {{ filtered().length }}
-          </span>
-        </div>
-
-        <div style="display: flex; gap: 4px; align-items: center;">
-          <!-- Previous Button (<) -->
-          <button
-            type="button"
-            class="pg-btn"
-            [disabled]="currentPage() <= 1"
-            (click)="goToPage(currentPage() - 1)"
-            data-tooltip="Previous"
-            aria-label="Previous page"
-          >
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-              <polyline points="15 18 9 12 15 6" />
-            </svg>
-          </button>
-
-          <!-- Dynamic Page Numbers -->
-          @for (p of pageNumbers(); track p) {
-            <button
-              type="button"
-              class="pg-btn"
-              [class.active]="p === currentPage()"
-              (click)="goToPage(p)"
-            >
-              {{ p }}
-            </button>
-          }
-
-          <!-- Next Button (>) -->
-          <button
-            type="button"
-            class="pg-btn"
-            [disabled]="currentPage() >= totalPages() || totalPages() <= 1"
-            (click)="goToPage(currentPage() + 1)"
-            data-tooltip="Next"
-            aria-label="Next page"
-          >
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-              <polyline points="9 18 15 12 9 6" />
-            </svg>
-          </button>
-        </div>
-      </div>
+      <app-table-pagination [total]="list.total()" [page]="currentPage()" (pageChange)="currentPage.set($event)" />
     </div>
 
     <!-- View Employee Modal -->
@@ -414,7 +365,7 @@ interface Employee {
         </div>
         <div class="modal-footer">
           <button class="btn btn-outline" (click)="ui.close('editEmpModal')">Cancel</button>
-          <button class="btn btn-primary" (click)="saveEdit()">Save Changes</button>
+          <button class="btn btn-primary" [unchanged]="!savedForm.changed(form())" (click)="saveEdit()">Save Changes</button>
         </div>
       </div>
     </div>
@@ -500,6 +451,11 @@ interface Employee {
       thead th {
         white-space: nowrap;
       }
+      /* As wide as its buttons, so no empty strip is left at the end of the table. */
+      .emp-col-actions {
+        width: 1%;
+        white-space: nowrap;
+      }
       tr.hr-manager-row {
         background-color: rgba(37, 99, 235, 0.07) !important;
       }
@@ -522,13 +478,6 @@ interface Employee {
       }
       .form-group {
         margin-bottom: 0;
-      }
-      .pg-btn:disabled {
-        opacity: 0.35;
-        cursor: not-allowed;
-        pointer-events: none;
-        border-color: var(--border);
-        color: var(--muted);
       }
       .filter-bar {
         display: flex;
@@ -610,7 +559,6 @@ export class EmployeesComponent implements OnInit, AfterViewInit {
 
   private departmentIds = new Map<string, string>();
 
-  protected readonly pageSize = signal(8);
   protected readonly currentPage = signal(1);
 
   protected readonly departmentOptions = signal<SelectOption[]>([
@@ -634,8 +582,6 @@ export class EmployeesComponent implements OnInit, AfterViewInit {
   protected readonly designationOptions = signal<SelectOption[]>([]);
   protected readonly payrollGroupOptions = signal<SelectOption[]>([{ v: '', l: 'Default / No Specific Group' }]);
 
-  protected readonly employees = signal<Employee[]>([]);
-
   protected readonly search = signal('');
   protected readonly dept = signal('');
   protected readonly status = signal('');
@@ -644,6 +590,7 @@ export class EmployeesComponent implements OnInit, AfterViewInit {
   protected readonly viewTarget = signal<Employee | null>(null);
   private editId: string | null = null;
   protected readonly form = signal<Employee | null>(null);
+  protected readonly savedForm = new SavedForm();
 
   // Face ID Enrollment State
   @ViewChild('enrollVideo') private enrollVideo?: ElementRef<HTMLVideoElement>;
@@ -655,25 +602,6 @@ export class EmployeesComponent implements OnInit, AfterViewInit {
   protected readonly reEnrolling = signal(false);
   protected uploadedPhotoBase64: string | null = null;
   private cameraStream?: MediaStream;
-
-  private readonly found = serverSearch(
-    this.search,
-    (search) => this.api.employees({ search, page: 1, pageSize: 500 }).pipe(map((page) => page.items.map((item) => this.mapEmployee(item)))),
-    this.employees,
-  );
-
-  protected readonly filtered = computed(() => {
-    const dept = this.dept().toLowerCase();
-    const status = this.status().toLowerCase();
-    return (this.found() ?? this.employees()).filter(
-      (e) => (!dept || e.dept.toLowerCase() === dept) && (!status || e.status.toLowerCase() === status),
-    );
-  });
-
-  protected readonly totalPages = computed(() => {
-    const total = this.filtered().length;
-    return total > 0 ? Math.ceil(total / this.pageSize()) : 1;
-  });
 
   protected readonly sortColumn = signal<'id' | 'name' | 'dept' | 'designation' | 'shiftName' | 'join' | 'status'>('id');
   protected readonly sortDirection = signal<'asc' | 'desc'>('asc');
@@ -688,66 +616,35 @@ export class EmployeesComponent implements OnInit, AfterViewInit {
     this.currentPage.set(1);
   }
 
+  /** Every employee, whatever is searched for or filtered. */
+  protected readonly everyone = signal(0);
+
+  /** The server searches, filters, sorts and pages; only the rows on screen are downloaded. */
+  protected readonly list = serverPage({
+    page: this.currentPage,
+    query: computed(() => ({
+      search: this.search().trim(),
+      departmentId: this.departmentIds.get(this.dept()),
+      status: this.status().replace(' ', ''),
+      sort: this.sortColumn(),
+      desc: this.sortDirection() === 'desc',
+    })),
+    fetch: (query, page, pageSize) =>
+      this.api.employees({ ...query, page, pageSize }).pipe(
+        tap((res) => {
+          if (!query.search && !query.departmentId && !query.status) this.everyone.set(res.total);
+        }),
+        map((res) => ({ items: res.items.map((item) => this.mapEmployee(item)), total: res.total })),
+      ),
+  });
+
   protected sortArrow(col: string): string {
     if (this.sortColumn() !== col) return '';
     return this.sortDirection() === 'asc' ? '▲' : '▼';
   }
 
-  protected readonly paginatedEmployees = computed(() => {
-    const col = this.sortColumn();
-    const dir = this.sortDirection() === 'asc' ? 1 : -1;
-    const list = [...this.filtered()].sort((a, b) => {
-      const av = col === 'join' ? (a.joinDateIso || a.join) : (col === 'designation' ? (a.designation || a.role || '') : (a[col] || ''));
-      const bv = col === 'join' ? (b.joinDateIso || b.join) : (col === 'designation' ? (b.designation || b.role || '') : (b[col] || ''));
-      return String(av).localeCompare(String(bv), undefined, { numeric: true, sensitivity: 'base' }) * dir;
-    });
-    const page = this.currentPage();
-    const size = this.pageSize();
-    const start = (page - 1) * size;
-    return list.slice(start, start + size);
-  });
-
-  protected readonly pageNumbers = computed<number[]>(() => {
-    const total = this.totalPages();
-    const current = this.currentPage();
-    if (total <= 1) return [1];
-
-    const pages: number[] = [];
-    if (total <= 7) {
-      for (let i = 1; i <= total; i++) pages.push(i);
-      return pages;
-    }
-
-    const start = Math.max(1, current - 2);
-    const end = Math.min(total, current + 2);
-    for (let i = start; i <= end; i++) pages.push(i);
-    return pages;
-  });
-
-  protected goToPage(p: number): void {
-    if (p >= 1 && p <= this.totalPages()) {
-      this.currentPage.set(p);
-    }
-  }
-
-  protected currentStartIndex(): number {
-    return (this.currentPage() - 1) * Number(this.pageSize());
-  }
-
-  protected currentEndIndex(): number {
-    const count = this.filtered().length;
-    if (count === 0) return 0;
-    const end = this.currentStartIndex() + Number(this.pageSize());
-    return end > count ? count : end;
-  }
-
-  protected onPageSizeChange(newSize: number): void {
-    this.pageSize.set(Number(newSize));
-    this.currentPage.set(1);
-  }
-
   protected readonly allSelected = computed(() => {
-    const rows = this.paginatedEmployees();
+    const rows = this.list.rows();
     return rows.length > 0 && rows.every((r) => this.selected().has(r.id));
   });
 
@@ -755,7 +652,6 @@ export class EmployeesComponent implements OnInit, AfterViewInit {
     this.loadDepartments();
     this.loadDesignations();
     this.loadPayrollGroups();
-    this.loadEmployees();
   }
 
   ngAfterViewInit(): void {
@@ -799,6 +695,8 @@ export class EmployeesComponent implements OnInit, AfterViewInit {
   }
 
   private loadPayrollGroups(): void {
+    // Pay is not part of what a Team Manager sees.
+    if (this.session.isTeamManager()) return;
     this.api.payrollGroups().subscribe({
       next: (groups) => {
         this.payrollGroupOptions.set([
@@ -810,17 +708,10 @@ export class EmployeesComponent implements OnInit, AfterViewInit {
     });
   }
 
-  /** Loads the directory from the API. */
+  /** Loads the page on screen again, for example after an edit. */
   private loadEmployees(): void {
-    this.api.employees({ page: 1, pageSize: 500 }).subscribe({
-      next: (page) => {
-        this.employees.set((page?.items || []).map((item) => this.mapEmployee(item)));
-        this.selected.set(new Set());
-      },
-      error: () => {
-        this.employees.set([]);
-      },
-    });
+    this.list.reload();
+    this.selected.set(new Set());
   }
 
   private mapEmployee(e: EmployeeListItem): Employee {
@@ -948,7 +839,7 @@ export class EmployeesComponent implements OnInit, AfterViewInit {
   }
 
   protected toggleAll(checked: boolean): void {
-    this.selected.set(checked ? new Set(this.paginatedEmployees().map((e) => e.id)) : new Set());
+    this.selected.set(checked ? new Set(this.list.rows().map((e) => e.id)) : new Set());
   }
 
   protected toggleRow(id: string, checked: boolean): void {
@@ -1010,6 +901,7 @@ export class EmployeesComponent implements OnInit, AfterViewInit {
 
   protected readonly systemRoleOptions: SelectOption[] = [
     { v: 'Employee', l: 'Employee (Self-Service Portal)' },
+    { v: 'TeamManager', l: 'Team Manager (own team only)' },
     { v: 'HrManager', l: 'HR Manager' },
     { v: 'CompanyAdmin', l: 'Company Admin' },
   ];
@@ -1022,17 +914,20 @@ export class EmployeesComponent implements OnInit, AfterViewInit {
   protected edit(e: Employee): void {
     this.editId = e.id;
     this.form.set({ ...e });
+    this.savedForm.set(e);
     this.ui.open('editEmpModal');
 
     if (e.apiId) {
       this.api.employee(e.apiId).subscribe({
         next: (detail) => {
-          this.form.update((f) => (f ? {
-            ...f,
+          if (this.editId !== e.id) return;
+          const loaded = {
             designationId: detail.designationId || '',
             payrollGroupId: detail.payrollGroupId ?? '',
             roleCode: detail.roleCode || (detail.jobTitle?.toLowerCase().includes('hr') ? 'HrManager' : 'Employee')
-          } : f));
+          };
+          this.form.update((f) => (f ? { ...f, ...loaded } : f));
+          this.savedForm.set({ ...e, ...loaded });
         },
         error: () => { },
       });
@@ -1083,15 +978,10 @@ export class EmployeesComponent implements OnInit, AfterViewInit {
       return;
     }
 
-    const original = this.employees().find((e) => e.id === this.editId);
-    if (!original?.apiId) {
-      this.employees.update((list) => list.map((e) => (e.id === this.editId ? { ...f } : e)));
-      this.ui.close('editEmpModal');
-      this.toast.show('Employee updated successfully!');
-      return;
-    }
+    const apiId = f.apiId;
+    if (!apiId) return;
 
-    this.api.employee(original.apiId).subscribe({
+    this.api.employee(apiId).subscribe({
       next: (detail) => {
         const parts = f.name.trim().split(/\s+/);
         const firstName = parts[0];
@@ -1141,7 +1031,7 @@ export class EmployeesComponent implements OnInit, AfterViewInit {
           payrollGroupId: f.payrollGroupId || null,
         };
 
-        this.api.updateEmployee(original.apiId!, body).subscribe({
+        this.api.updateEmployee(apiId, body).subscribe({
           next: () => {
             this.ui.close('editEmpModal');
             this.toast.show('Employee updated successfully!');
@@ -1162,11 +1052,7 @@ export class EmployeesComponent implements OnInit, AfterViewInit {
       tone: 'danger',
     });
     if (!ok) return;
-    if (!e.apiId) {
-      this.employees.update((list) => list.filter((x) => x.id !== e.id));
-      this.toast.show('Employee removed', 'success');
-      return;
-    }
+    if (!e.apiId) return;
 
     this.api.deleteEmployee(e.apiId).subscribe({
       next: () => {
@@ -1178,7 +1064,13 @@ export class EmployeesComponent implements OnInit, AfterViewInit {
   }
 
   protected exportCsv(): void {
-    const rows = this.filtered();
+    this.list.all().subscribe({
+      next: (rows) => this.downloadCsv(rows),
+      error: (error) => this.toast.show(extractApiError(error, 'Could not export the employees.'), 'danger'),
+    });
+  }
+
+  private downloadCsv(rows: Employee[]): void {
     const header = ['ID', 'Name', 'Email', 'Department', 'Role', 'Job Title', 'Join Date', 'Salary', 'Status', 'Face ID Enrolled'];
     const escapeCell = (v: any) => `"${String(v ?? '').replace(/"/g, '""')}"`;
     const csv = [

@@ -24,6 +24,12 @@ public interface ICurrentUser
     /// </summary>
     bool IsLimitedToOwnRecords => false;
 
+    /// <summary>
+    /// The people below a Team Manager, filled in by the permission check. Empty for everyone else, and for a
+    /// Team Manager without permission for the page.
+    /// </summary>
+    IReadOnlyCollection<Guid> TeamEmployeeIds => [];
+
     bool IsInRole(string role);
 }
 
@@ -49,9 +55,31 @@ public static class CurrentUserExtensions
     public static Guid? SelfServiceScope(this ICurrentUser currentUser) =>
         currentUser.IsSelfServiceOnly() ? currentUser.EmployeeId ?? Guid.Empty : null;
 
+    /// <summary>The employees a team page may list: the caller and their team, or null for HR and admins (everyone).</summary>
+    public static IReadOnlyList<Guid>? TeamScope(this ICurrentUser currentUser) =>
+        currentUser.IsSelfServiceOnly() ? [.. currentUser.TeamEmployeeIds, currentUser.EmployeeId ?? Guid.Empty] : null;
+
+    /// <summary>For reading only. Changing someone's record still needs <see cref="EnsureCanAccessEmployee"/>.</summary>
+    public static void EnsureCanViewEmployee(this ICurrentUser currentUser, Guid employeeId)
+    {
+        if (!currentUser.TeamEmployeeIds.Contains(employeeId))
+        {
+            currentUser.EnsureCanAccessEmployee(employeeId);
+        }
+    }
+
+    /// <summary>Approving or rejecting: HR and admins for everyone, a Team Manager only for their team.</summary>
+    public static void EnsureCanDecideFor(this ICurrentUser currentUser, Guid employeeId)
+    {
+        if (currentUser.IsSelfServiceOnly() && !currentUser.TeamEmployeeIds.Contains(employeeId))
+        {
+            throw new Hrms.Application.Common.ForbiddenException("You can only decide on requests from your own team.");
+        }
+    }
+
     public static bool IsHrOrAdmin(this ICurrentUser currentUser)
     {
-        if (currentUser.IsLimitedToOwnRecords)
+        if (currentUser.IsLimitedToOwnRecords || Hrms.Application.Common.RoleGuard.IsTeamManager(currentUser.Role))
         {
             return false;
         }

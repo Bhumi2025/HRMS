@@ -21,16 +21,22 @@ public sealed class ApprovalService : IApprovalService
         _attendance = attendance;
     }
 
+    /// <summary>Whose requests the caller decides on: null for HR and admins, only the team for a Team Manager.</summary>
+    private IReadOnlyCollection<Guid>? DecidesFor => _currentUser.IsSelfServiceOnly() ? _currentUser.TeamEmployeeIds : null;
+
     public async Task<ApprovalSummaryDto> GetSummaryAsync(CancellationToken ct = default)
     {
+        var team = DecidesFor;
+        var everyone = team is null;
+        var ids = team ?? [];
         var nonLeavePending = await _uow.Approvals.ToListAsync(
-            _uow.Approvals.Query().Where(a => a.Status == ApprovalStatus.Pending && a.Type != ApprovalType.Leave),
+            _uow.Approvals.Query().Where(a => a.Status == ApprovalStatus.Pending && a.Type != ApprovalType.Leave && (everyone || ids.Contains(a.EmployeeId))),
             ct);
         var pendingLeaves = await _uow.LeaveRequests.CountQueryAsync(
-            _uow.LeaveRequests.Query().Where(l => l.Status == LeaveStatus.Pending),
+            _uow.LeaveRequests.Query().Where(l => l.Status == LeaveStatus.Pending && (everyone || ids.Contains(l.EmployeeId))),
             ct);
         var regularizations = await _uow.Regularizations.ToListAsync(
-            _uow.Regularizations.Query().Where(r => r.Status == ApprovalStatus.Pending),
+            _uow.Regularizations.Query().Where(r => r.Status == ApprovalStatus.Pending && (everyone || ids.Contains(r.EmployeeId))),
             ct);
 
         return new ApprovalSummaryDto(
@@ -46,6 +52,8 @@ public sealed class ApprovalService : IApprovalService
         CancellationToken ct = default)
     {
         var result = new List<ApprovalDto>();
+        var team = DecidesFor;
+        async Task<IEnumerable<ApprovalDto>> CorrectionsAsync() => (await _uow.Regularizations.SearchAsync(status, 1, int.MaxValue, ct, team)).Items.Select(ToDto);
 
         if (type == ApprovalType.Leave)
         {
@@ -57,27 +65,24 @@ public sealed class ApprovalService : IApprovalService
                 _ => (LeaveStatus?)null
             };
 
-            var (leaves, _) = await _uow.LeaveRequests.SearchAsync(null, leaveStatus, 1, 100, ct);
+            var (leaves, _) = await _uow.LeaveRequests.SearchAsync(null, leaveStatus, 1, int.MaxValue, ct, team);
             return leaves.Select(ToDto).ToList();
         }
 
         if (type == ApprovalType.Regularization)
         {
-            var regQuery = _uow.Regularizations.Query();
-            if (status.HasValue) regQuery = regQuery.Where(r => r.Status == status.Value);
-            var regList = await _uow.Regularizations.ToListAsync(regQuery.OrderByDescending(r => r.SubmittedAtUtc), ct);
-            return regList.Select(ToDto).ToList();
+            return (await CorrectionsAsync()).ToList();
         }
 
         if (type != null)
         {
             var items = await _uow.Approvals.ListWithEmployeeAsync(status, type, ct);
-            return items.Where(a => a.Type != ApprovalType.Leave).Select(ToDto).ToList();
+            return items.Where(a => a.Type != ApprovalType.Leave && (team is null || team.Contains(a.EmployeeId))).Select(ToDto).ToList();
         }
 
         // type is null -> all approvals (combine non-leave Approvals + LeaveRequests + Regularizations)
         var approvalItems = await _uow.Approvals.ListWithEmployeeAsync(status, null, ct);
-        result.AddRange(approvalItems.Where(a => a.Type != ApprovalType.Leave && a.Type != ApprovalType.Regularization).Select(ToDto));
+        result.AddRange(approvalItems.Where(a => a.Type != ApprovalType.Leave && a.Type != ApprovalType.Regularization && (team is null || team.Contains(a.EmployeeId))).Select(ToDto));
 
         var mappedLeaveStatus = status switch
         {
@@ -86,15 +91,55 @@ public sealed class ApprovalService : IApprovalService
             ApprovalStatus.Rejected => LeaveStatus.Rejected,
             _ => (LeaveStatus?)null
         };
-        var (allLeaves, _) = await _uow.LeaveRequests.SearchAsync(null, mappedLeaveStatus, 1, 100, ct);
+        var (allLeaves, _) = await _uow.LeaveRequests.SearchAsync(null, mappedLeaveStatus, 1, int.MaxValue, ct, team);
         result.AddRange(allLeaves.Select(ToDto));
 
-        var allRegQuery = _uow.Regularizations.Query();
-        if (status.HasValue) allRegQuery = allRegQuery.Where(r => r.Status == status.Value);
-        var allRegs = await _uow.Regularizations.ToListAsync(allRegQuery.OrderByDescending(r => r.SubmittedAtUtc), ct);
-        result.AddRange(allRegs.Select(ToDto));
+        result.AddRange(await CorrectionsAsync());
 
         return result.OrderByDescending(x => x.SubmittedAtUtc).ToList();
+    }
+
+    public async Task<PagedResult<ApprovalDto>> SearchAsync(
+        ApprovalStatus? status, ApprovalType? type, int page, int pageSize, CancellationToken ct = default)
+    {
+        var (safePage, safeSize) = Paging.Normalise(page, pageSize);
+        // Leave is sorted pending-first when no status is chosen, so its newest rows cannot be cut off early.
+        var enough = status is null ? int.MaxValue : (int)Math.Min((long)safePage * safeSize, int.MaxValue);
+        var team = DecidesFor;
+        var rows = new List<ApprovalDto>();
+        var total = 0;
+
+        if (type is null or not (ApprovalType.Leave or ApprovalType.Regularization))
+        {
+            var others = (await _uow.Approvals.ListWithEmployeeAsync(status, type, ct))
+                .Where(a => a.Type is not (ApprovalType.Leave or ApprovalType.Regularization) && (team is null || team.Contains(a.EmployeeId)))
+                .Select(ToDto).ToList();
+            rows.AddRange(others);
+            total += others.Count;
+        }
+        if (type is null or ApprovalType.Leave)
+        {
+            LeaveStatus? leaveStatus = status switch
+            {
+                ApprovalStatus.Pending => LeaveStatus.Pending,
+                ApprovalStatus.Approved => LeaveStatus.Approved,
+                ApprovalStatus.Rejected => LeaveStatus.Rejected,
+                _ => null,
+            };
+            var (leaves, count) = await _uow.LeaveRequests.SearchAsync(null, leaveStatus, 1, enough, ct, team);
+            rows.AddRange(leaves.Select(ToDto));
+            total += count;
+        }
+        if (type is null or ApprovalType.Regularization)
+        {
+            var (corrections, count) = await _uow.Regularizations.SearchAsync(status, 1, enough, ct, team);
+            rows.AddRange(corrections.Select(ToDto));
+            total += count;
+        }
+
+        // LINQ keeps the order of equal times, so every page continues exactly where the last one ended.
+        var items = rows.OrderByDescending(r => r.SubmittedAtUtc).Skip((safePage - 1) * safeSize).Take(safeSize).ToList();
+        return new PagedResult<ApprovalDto>(items, total, safePage, safeSize);
     }
 
     public async Task<ApprovalDto> CreateAsync(CreateApprovalRequest request, CancellationToken ct = default)
@@ -163,6 +208,7 @@ public sealed class ApprovalService : IApprovalService
         var leave = await _uow.LeaveRequests.GetWithDetailsAsync(id, ct);
         if (leave != null)
         {
+            _currentUser.EnsureCanDecideFor(leave.EmployeeId);
             if (leave.Status != LeaveStatus.Pending)
             {
                 throw new ConflictException("This leave request has already been decided.");
@@ -212,6 +258,7 @@ public sealed class ApprovalService : IApprovalService
 
         var approval = await _uow.Approvals.GetWithEmployeeAsync(id, ct)
                        ?? throw NotFoundException.For("Approval request", id);
+        _currentUser.EnsureCanDecideFor(approval.EmployeeId);
 
         if (approval.Status != ApprovalStatus.Pending)
         {
@@ -255,7 +302,10 @@ public sealed class ApprovalService : IApprovalService
     public async Task<int> ApproveAllAsync(CancellationToken ct = default)
     {
         var total = 0;
-        foreach (var approval in (await _uow.Approvals.ListPendingAsync(ct)).Where(a => a.Type != ApprovalType.Leave))
+        var team = DecidesFor;
+        var everyone = team is null;
+        var ids = team ?? [];
+        foreach (var approval in (await _uow.Approvals.ListPendingAsync(ct)).Where(a => a.Type != ApprovalType.Leave && (everyone || ids.Contains(a.EmployeeId))))
         {
             // The caller's own requests stay pending for someone else.
             if (await RoleGuard.IsOwnRequestAsync(_uow, _currentUser, approval.EmployeeId, ct)) continue;
@@ -280,10 +330,10 @@ public sealed class ApprovalService : IApprovalService
         }
 
         var pendingLeaves = await _uow.LeaveRequests.ToListAsync(
-            _uow.LeaveRequests.Query().Where(l => l.Status == LeaveStatus.Pending),
+            _uow.LeaveRequests.Query().Where(l => l.Status == LeaveStatus.Pending && (everyone || ids.Contains(l.EmployeeId))),
             ct);
         var pendingRegs = await _uow.Regularizations.ToListAsync(
-            _uow.Regularizations.Query().Where(r => r.Status == ApprovalStatus.Pending),
+            _uow.Regularizations.Query().Where(r => r.Status == ApprovalStatus.Pending && (everyone || ids.Contains(r.EmployeeId))),
             ct);
 
         await _uow.SaveChangesAsync(ct);
@@ -364,7 +414,8 @@ public sealed class ApprovalService : IApprovalService
     private static ApprovalDto ToDto(RegularizationRequest r, string? overrideStatus)
     {
         var name = r.Employee is null ? "—" : $"{r.Employee.FirstName} {r.Employee.LastName}".Trim();
-        var details = $"{r.Date:dd/MM/yyyy} ({r.InTime:hh\\:mm} - {r.OutTime:hh\\:mm}) · {r.Reason}";
+        var hours = r.DayType is "Weekend" or "Absent" ? "" : $" · {r.InTime:HH:mm} – {r.OutTime:HH:mm}";
+        var details = $"{r.Date:MMM d, yyyy}{hours} · {r.Reason}";
         return new ApprovalDto(
             r.Id,
             r.EmployeeId,

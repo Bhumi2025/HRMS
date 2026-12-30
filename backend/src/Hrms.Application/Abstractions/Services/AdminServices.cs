@@ -1,3 +1,4 @@
+using Hrms.Application.Common;
 using Hrms.Application.DTOs;
 using Hrms.Domain.Enums;
 
@@ -34,6 +35,9 @@ public interface IApprovalService
     Task<ApprovalSummaryDto> GetSummaryAsync(CancellationToken ct = default);
 
     Task<IReadOnlyList<ApprovalDto>> ListAsync(ApprovalStatus? status, ApprovalType? type, CancellationToken ct = default);
+
+    Task<PagedResult<ApprovalDto>> SearchAsync(
+        ApprovalStatus? status, ApprovalType? type, int page, int pageSize, CancellationToken ct = default);
 
     Task<ApprovalDto> CreateAsync(CreateApprovalRequest request, CancellationToken ct = default);
 

@@ -1,3 +1,4 @@
+using Hrms.Api.Services;
 using Hrms.Application.Abstractions.Services;
 using Hrms.Application.DTOs;
 using Microsoft.AspNetCore.Authorization;
@@ -19,6 +20,7 @@ public sealed class OffboardingController : ControllerBase
     }
 
     [HttpGet]
+    [Paged]
     [ProducesResponseType(typeof(IReadOnlyList<OffboardingDto>), StatusCodes.Status200OK)]
     public async Task<ActionResult<IReadOnlyList<OffboardingDto>>> List(
         [FromQuery] string? status,

@@ -57,7 +57,10 @@ public sealed class EmployeeRepository : Repository<Employee>, IEmployeeReposito
         EmploymentStatus? status,
         int page,
         int pageSize,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        IReadOnlyCollection<Guid>? onlyEmployeeIds = null,
+        string? sort = null,
+        bool descending = false)
     {
         var query = Set.AsNoTracking()
             .Include(e => e.Department)
@@ -87,6 +90,11 @@ public sealed class EmployeeRepository : Repository<Employee>, IEmployeeReposito
             }
         }
 
+        if (onlyEmployeeIds is not null)
+        {
+            query = query.Where(e => onlyEmployeeIds.Contains(e.Id));
+        }
+
         if (departmentId is { } deptId)
         {
             query = query.Where(e => e.DepartmentId == deptId);
@@ -99,13 +107,33 @@ public sealed class EmployeeRepository : Repository<Employee>, IEmployeeReposito
 
         var total = await query.CountAsync(ct);
 
-        var items = await query
-            .OrderBy(e => e.EmployeeCode)
+        var items = await Sorted(query, sort, descending)
             .Skip((page - 1) * pageSize)
             .Take(pageSize)
             .ToListAsync(ct);
 
         return (items, total);
+    }
+
+    /// <summary>Employee code always breaks ties, so a row can never show on two pages.</summary>
+    private static IQueryable<Employee> Sorted(IQueryable<Employee> query, string? sort, bool descending)
+    {
+        IOrderedQueryable<Employee> By<TKey>(System.Linq.Expressions.Expression<Func<Employee, TKey>> key) =>
+            descending ? query.OrderByDescending(key) : query.OrderBy(key);
+
+        return sort switch
+        {
+            // Shorter codes first, so EMP-999 comes before EMP-1000.
+            "id" when descending => query.OrderByDescending(e => e.EmployeeCode.Length).ThenByDescending(e => e.EmployeeCode),
+            "id" => query.OrderBy(e => e.EmployeeCode.Length).ThenBy(e => e.EmployeeCode),
+            "name" => By(e => e.FirstName + " " + e.LastName).ThenBy(e => e.EmployeeCode),
+            "dept" => By(e => e.Department!.Name).ThenBy(e => e.EmployeeCode),
+            "designation" => By(e => e.Designation != null ? e.Designation.Name : e.JobTitle).ThenBy(e => e.EmployeeCode),
+            "shiftName" => By(e => e.Shift!.Name).ThenBy(e => e.EmployeeCode),
+            "join" => By(e => e.JoinDate).ThenBy(e => e.EmployeeCode),
+            "status" => By(e => e.Status).ThenBy(e => e.EmployeeCode),
+            _ => query.OrderBy(e => e.EmployeeCode),
+        };
     }
 
     public async Task<IReadOnlyList<Employee>> ListWithDepartmentAsync(CancellationToken ct = default) =>
@@ -136,7 +164,9 @@ public sealed class LeaveRequestRepository : Repository<LeaveRequest>, ILeaveReq
         LeaveStatus? status,
         int page,
         int pageSize,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        IReadOnlyCollection<Guid>? onlyEmployeeIds = null,
+        string? leaveType = null)
     {
         var query = Set.AsNoTracking()
             .Include(l => l.Employee)
@@ -157,9 +187,19 @@ public sealed class LeaveRequestRepository : Repository<LeaveRequest>, ILeaveReq
             }
         }
 
+        if (onlyEmployeeIds is not null)
+        {
+            query = query.Where(l => onlyEmployeeIds.Contains(l.EmployeeId));
+        }
+
         if (status is { } leaveStatus)
         {
             query = query.Where(l => l.Status == leaveStatus);
+        }
+
+        if (!string.IsNullOrWhiteSpace(leaveType))
+        {
+            query = query.Where(l => l.LeaveType != null && l.LeaveType.Name == leaveType);
         }
 
         var total = await query.CountAsync(ct);
@@ -167,6 +207,7 @@ public sealed class LeaveRequestRepository : Repository<LeaveRequest>, ILeaveReq
         var items = await query
             .OrderBy(l => l.Status == LeaveStatus.Pending ? 0 : 1)
             .ThenByDescending(l => l.SubmittedAtUtc)
+            .ThenBy(l => l.Id)
             .Skip((page - 1) * pageSize)
             .Take(pageSize)
             .ToListAsync(ct);
@@ -223,11 +264,26 @@ public sealed class RegularizationRepository : Repository<RegularizationRequest>
 {
     public RegularizationRepository(HrmsDbContext db) : base(db) { }
 
-    public async Task<IReadOnlyList<RegularizationRequest>> ListWithEmployeeAsync(CancellationToken ct = default) =>
-        await Set.AsNoTracking()
-            .Include(r => r.Employee)
+    public async Task<(IReadOnlyList<RegularizationRequest> Items, int Total)> SearchAsync(
+        ApprovalStatus? status,
+        int page,
+        int pageSize,
+        CancellationToken ct = default,
+        IReadOnlyCollection<Guid>? onlyEmployeeIds = null)
+    {
+        var query = Set.AsNoTracking().Include(r => r.Employee).AsQueryable();
+        if (status is { } wanted) query = query.Where(r => r.Status == wanted);
+        if (onlyEmployeeIds is not null) query = query.Where(r => onlyEmployeeIds.Contains(r.EmployeeId));
+
+        var total = await query.CountAsync(ct);
+        var items = await query
             .OrderByDescending(r => r.SubmittedAtUtc)
+            .ThenBy(r => r.Id)
+            .Skip((page - 1) * pageSize)
+            .Take(pageSize)
             .ToListAsync(ct);
+        return (items, total);
+    }
 
     public async Task<RegularizationRequest?> GetWithEmployeeAsync(Guid id, CancellationToken ct = default) =>
         await Set.Include(r => r.Employee).FirstOrDefaultAsync(r => r.Id == id, ct);

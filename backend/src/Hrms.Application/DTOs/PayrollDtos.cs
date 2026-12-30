@@ -95,7 +95,11 @@ public sealed record PayrollRunPreviewDto(
     int WorkingDaysInMonth,
     int HolidayCount,
     decimal DefaultReductionPercent,
-    IReadOnlyList<PayrollRunPreviewRowDto> Rows);
+    IReadOnlyList<PayrollRunPreviewRowDto> Rows,
+    int Total = 0,
+    decimal TotalGross = 0,
+    decimal TotalDeductions = 0,
+    decimal TotalNet = 0);
 
 public sealed record PayrollSummaryDto(
     decimal GrossPayroll,

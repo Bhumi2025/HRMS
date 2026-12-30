@@ -2,7 +2,16 @@ import { CommonModule } from '@angular/common';
 import { Component, OnInit, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ApiService } from '../../core/api/api.service';
-import { DailyPunchReportRow, MusterReportRow } from '../../core/api/api.models';
+import {
+  AttendanceReportRow,
+  DailyPunchReportRow,
+  LeaveReportRow,
+  MusterReportRow,
+  OvertimeReportRow,
+} from '../../core/api/api.models';
+import { firstValueFrom, forkJoin, map } from 'rxjs';
+import { serverPage } from '../../core/server-page';
+import { extractApiError } from '../../core/utils/validation.util';
 import { IconDirective } from '../../core/icons/icon.directive';
 import { CurrencyService } from '../../core/services/currency.service';
 import { ToastService } from '../../core/services/toast.service';
@@ -63,16 +72,16 @@ interface OtReport {
         <div class="page-subtitle">Analytics, Muster, Working Hours, Daily Punch &amp; Leave Taken Exports</div>
       </div>
       <div style="display: flex; gap: 8px; flex-wrap: wrap;">
-        <button class="btn btn-outline btn-sm" (click)="exportActiveCsv()" title="Export active report to CSV">
+        <button class="btn btn-outline btn-sm" (click)="run(exportActiveCsv())" title="Export active report to CSV">
           <span [appIcon]="'download'"></span> CSV
         </button>
-        <button class="btn btn-outline btn-sm" (click)="exportActiveTab()" [title]="'Export ' + activeTabLabel() + ' to Excel'">
+        <button class="btn btn-outline btn-sm" (click)="run(exportActiveTab())" [title]="'Export ' + activeTabLabel() + ' to Excel'">
           <span [appIcon]="'download'"></span> Excel
         </button>
-        <button class="btn btn-outline btn-sm" (click)="exportActivePdf()" title="Export active report to PDF">
+        <button class="btn btn-outline btn-sm" (click)="run(exportActivePdf())" title="Export active report to PDF">
           <span [appIcon]="'download'"></span> PDF
         </button>
-        <button class="btn btn-primary btn-sm" (click)="exportAllToExcel()" title="Export all report sheets to an Excel workbook">
+        <button class="btn btn-primary btn-sm" (click)="run(exportAllToExcel())" title="Export all report sheets to an Excel workbook">
           <span [appIcon]="'download'"></span> Export All
         </button>
       </div>
@@ -92,10 +101,10 @@ interface OtReport {
           <div class="card-header" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
             <div class="card-title">Payroll Report (Employee Breakdown)</div>
             <div style="display: flex; gap: 8px; flex-wrap: wrap;">
-              <app-select [options]="monthAllOptions" [value]="payMonth()" (valueChange)="payMonth.set($event); loadPayrollDetailReport()" width="130px" />
-              <app-select [options]="yearOptions()" [value]="year()" (valueChange)="year.set($event); payrollPage.set(1); loadPayrollDetailReport()" width="120px" />
-              <app-select [options]="departmentFilterOptions()" [value]="payDeptId()" (valueChange)="payDeptId.set($event); loadPayrollDetailReport()" width="170px" />
-              <app-select [options]="employeeFilterOptions()" [value]="payEmpId()" (valueChange)="payEmpId.set($event); loadPayrollDetailReport()" width="190px" />
+              <app-select [options]="monthAllOptions" [value]="payMonth()" (valueChange)="payMonth.set($event); payrollPage.set(1)" width="130px" />
+              <app-select [options]="yearOptions()" [value]="year()" (valueChange)="year.set($event); payrollPage.set(1)" width="120px" />
+              <app-select [options]="departmentFilterOptions()" [value]="payDeptId()" (valueChange)="payDeptId.set($event); payrollPage.set(1)" width="170px" />
+              <app-select [options]="employeeFilterOptions()" [value]="payEmpId()" (valueChange)="payEmpId.set($event); payrollPage.set(1)" width="190px" />
             </div>
           </div>
           <div class="mobile-scroll-hint">
@@ -115,7 +124,7 @@ interface OtReport {
                 </tr>
               </thead>
               <tbody>
-                @for (r of paginatedPayrollDetailRows(); track r.employeeId + '_' + r.month + '_' + r.year) {
+                @for (r of payrollDetail.rows(); track r.employeeId + '_' + r.month + '_' + r.year) {
                   <tr>
                     <td style="font-weight: 600;">{{ r.employeeName }} <span style="font-size: 11px; color: var(--muted);">({{ r.employeeCode }})</span></td>
                     <td><span class="badge badge-info">{{ r.department }}</span></td>
@@ -135,7 +144,7 @@ interface OtReport {
               </tbody>
             </table>
           </div>
-          <app-table-pagination [total]="payrollDetailRows().length" [page]="payrollPage()" (pageChange)="payrollPage.set($event)" />
+          <app-table-pagination [total]="payrollDetail.total()" [page]="payrollPage()" (pageChange)="payrollPage.set($event)" />
         </div>
       }
 
@@ -193,9 +202,9 @@ interface OtReport {
           <div class="card-header" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
             <div class="card-title">Working Hours &amp; Attendance Report · {{ reportPeriod() }}</div>
             <div style="display: flex; gap: 8px; flex-wrap: wrap;">
-              <app-select [options]="monthOptions" [value]="attMonth()" (valueChange)="attMonth.set($event); loadAttendanceReport()" width="140px" />
-              <app-select [options]="yearNumOptions()" [value]="attYear()" (valueChange)="attYear.set($event); loadAttendanceReport()" width="110px" />
-              <app-select [options]="employeeFilterOptions()" [value]="attEmployeeId()" (valueChange)="attEmployeeId.set($event); loadAttendanceReport()" width="200px" />
+              <app-select [options]="monthOptions" [value]="attMonth()" (valueChange)="attMonth.set($event); attendPage.set(1)" width="140px" />
+              <app-select [options]="yearNumOptions()" [value]="attYear()" (valueChange)="attYear.set($event); attendPage.set(1)" width="110px" />
+              <app-select [options]="employeeFilterOptions()" [value]="attEmployeeId()" (valueChange)="attEmployeeId.set($event); attendPage.set(1)" width="200px" />
             </div>
           </div>
           <div class="mobile-scroll-hint">
@@ -215,7 +224,7 @@ interface OtReport {
                 </tr>
               </thead>
               <tbody>
-                @for (r of paginatedAttendRows(); track r.n + (r.code || '')) {
+                @for (r of attend.rows(); track r.n + (r.code || '')) {
                   <tr>
                     <td style="font-weight: 600">
                       {{ r.n }}
@@ -240,7 +249,7 @@ interface OtReport {
               </tbody>
             </table>
           </div>
-          <app-table-pagination [total]="attendRows().length" [page]="attendPage()" (pageChange)="attendPage.set($event)" />
+          <app-table-pagination [total]="attend.total()" [page]="attendPage()" (pageChange)="attendPage.set($event)" />
         </div>
       }
 
@@ -249,8 +258,8 @@ interface OtReport {
           <div class="card-header" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
             <div class="card-title">Daily Punch Report · {{ dailyDate() }}</div>
             <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
-              <input class="form-control" type="date" [ngModel]="dailyDate()" (ngModelChange)="dailyDate.set($event); loadDailyPunchReport()" style="width: 155px; font-size: 13px;" />
-              <app-select [options]="employeeFilterOptions()" [value]="dailyEmployeeId()" (valueChange)="dailyEmployeeId.set($event); loadDailyPunchReport()" width="200px" />
+              <input class="form-control" type="date" [ngModel]="dailyDate()" (ngModelChange)="dailyDate.set($event); dailyPunchPage.set(1)" style="width: 155px; font-size: 13px;" />
+              <app-select [options]="employeeFilterOptions()" [value]="dailyEmployeeId()" (valueChange)="dailyEmployeeId.set($event); dailyPunchPage.set(1)" width="200px" />
             </div>
           </div>
           <div class="table-wrap">
@@ -268,7 +277,7 @@ interface OtReport {
                 </tr>
               </thead>
               <tbody>
-                @for (r of paginatedDailyPunchRows(); track r.employeeCode + r.date) {
+                @for (r of dailyPunch.rows(); track r.employeeCode + r.date) {
                   <tr>
                     <td style="font-weight: 600">
                       {{ r.employeeName }}
@@ -292,7 +301,7 @@ interface OtReport {
               </tbody>
             </table>
           </div>
-          <app-table-pagination [total]="dailyPunchRows().length" [page]="dailyPunchPage()" (pageChange)="dailyPunchPage.set($event)" />
+          <app-table-pagination [total]="dailyPunch.total()" [page]="dailyPunchPage()" (pageChange)="dailyPunchPage.set($event)" />
         </div>
       }
 
@@ -301,10 +310,10 @@ interface OtReport {
           <div class="card-header" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
             <div class="card-title">Monthly Muster Report · {{ reportPeriod() }}</div>
             <div style="display: flex; gap: 8px; flex-wrap: wrap;">
-              <app-select [options]="monthOptions" [value]="attMonth()" (valueChange)="attMonth.set($event); loadMusterReport()" width="140px" />
-              <app-select [options]="yearNumOptions()" [value]="attYear()" (valueChange)="attYear.set($event); loadMusterReport()" width="110px" />
-              <app-select [options]="departmentFilterOptions()" [value]="attDepartmentId()" (valueChange)="attDepartmentId.set($event); loadMusterReport()" width="170px" />
-              <app-select [options]="employeeFilterOptions()" [value]="attEmployeeId()" (valueChange)="attEmployeeId.set($event); loadMusterReport()" width="200px" />
+              <app-select [options]="monthOptions" [value]="attMonth()" (valueChange)="attMonth.set($event); musterPage.set(1)" width="140px" />
+              <app-select [options]="yearNumOptions()" [value]="attYear()" (valueChange)="attYear.set($event); musterPage.set(1)" width="110px" />
+              <app-select [options]="departmentFilterOptions()" [value]="attDepartmentId()" (valueChange)="attDepartmentId.set($event); musterPage.set(1)" width="170px" />
+              <app-select [options]="employeeFilterOptions()" [value]="attEmployeeId()" (valueChange)="attEmployeeId.set($event); musterPage.set(1)" width="200px" />
             </div>
           </div>
           <div class="table-wrap">
@@ -325,7 +334,7 @@ interface OtReport {
                 </tr>
               </thead>
               <tbody>
-                @for (r of paginatedMusterRows(); track r.employeeCode) {
+                @for (r of muster.rows(); track r.employeeCode) {
                   <tr>
                     <td style="font-weight: 600">
                       {{ r.employeeName }}
@@ -352,7 +361,7 @@ interface OtReport {
               </tbody>
             </table>
           </div>
-          <app-table-pagination [total]="musterRows().length" [page]="musterPage()" (pageChange)="musterPage.set($event)" />
+          <app-table-pagination [total]="muster.total()" [page]="musterPage()" (pageChange)="musterPage.set($event)" />
         </div>
       }
 
@@ -361,8 +370,8 @@ interface OtReport {
           <div class="card-header" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
             <div class="card-title">Leave Taken Report · {{ leaveYear() }}</div>
             <div style="display: flex; gap: 8px; flex-wrap: wrap;">
-              <app-select [options]="yearNumOptions()" [value]="leaveYear()" (valueChange)="leaveYear.set($event); loadLeaveReport()" width="110px" />
-              <app-select [options]="employeeFilterOptions()" [value]="leaveEmployeeId()" (valueChange)="leaveEmployeeId.set($event); loadLeaveReport()" width="200px" />
+              <app-select [options]="yearNumOptions()" [value]="leaveYear()" (valueChange)="leaveYear.set($event); leavePage.set(1)" width="110px" />
+              <app-select [options]="employeeFilterOptions()" [value]="leaveEmployeeId()" (valueChange)="leaveEmployeeId.set($event); leavePage.set(1)" width="200px" />
             </div>
           </div>
           <div class="mobile-scroll-hint">
@@ -383,7 +392,7 @@ interface OtReport {
                 </tr>
               </thead>
               <tbody>
-                @for (r of paginatedLeaveRows(); track r.n) {
+                @for (r of leave.rows(); track r.n) {
                   <tr>
                     <td style="font-weight: 600">
                       {{ r.n }}
@@ -409,7 +418,7 @@ interface OtReport {
               </tbody>
             </table>
           </div>
-          <app-table-pagination [total]="leaveRows().length" [page]="leavePage()" (pageChange)="leavePage.set($event)" />
+          <app-table-pagination [total]="leave.total()" [page]="leavePage()" (pageChange)="leavePage.set($event)" />
         </div>
       }
 
@@ -433,7 +442,7 @@ interface OtReport {
                 </tr>
               </thead>
               <tbody>
-                @for (r of paginatedOtRows(); track r.n) {
+                @for (r of ot.rows(); track r.n) {
                   <tr>
                     <td style="font-weight: 600">{{ r.n }}</td>
                     <td>{{ r.hours }}</td>
@@ -451,7 +460,7 @@ interface OtReport {
               </tbody>
             </table>
           </div>
-          <app-table-pagination [total]="otRows().length" [page]="otPage()" (pageChange)="otPage.set($event)" />
+          <app-table-pagination [total]="ot.total()" [page]="otPage()" (pageChange)="otPage.set($event)" />
         </div>
       }
     </div>
@@ -606,8 +615,6 @@ export class ReportsComponent implements OnInit {
   protected readonly payDeptId = signal<string>('');
   protected readonly payEmpId = signal<string>('');
   protected readonly attDepartmentId = signal<string>('');
-  protected readonly payrollDetailRows = signal<any[]>([]);
-  protected readonly paginatedPayrollDetailRows = computed(() => paginateSlice(this.payrollDetailRows(), this.payrollPage()));
   protected readonly monthAllOptions: SelectOption[] = [
     { v: '', l: 'All Months' },
     { v: '1', l: 'January' }, { v: '2', l: 'February' }, { v: '3', l: 'March' },
@@ -615,12 +622,6 @@ export class ReportsComponent implements OnInit {
     { v: '7', l: 'July' }, { v: '8', l: 'August' }, { v: '9', l: 'September' },
     { v: '10', l: 'October' }, { v: '11', l: 'November' }, { v: '12', l: 'December' },
   ];
-  protected readonly attendRows = signal<AttendReport[]>([]);
-  protected readonly dailyPunchRows = signal<DailyPunchReportRow[]>([]);
-  protected readonly musterRows = signal<MusterReportRow[]>([]);
-  protected readonly leaveRows = signal<LeaveReport[]>([]);
-  protected readonly otRows = signal<OtReport[]>([]);
-
   protected readonly payrollPage = signal(1);
   protected readonly attendPage = signal(1);
   protected readonly dailyPunchPage = signal(1);
@@ -628,12 +629,105 @@ export class ReportsComponent implements OnInit {
   protected readonly leavePage = signal(1);
   protected readonly otPage = signal(1);
 
+  // Each report is loaded when its tab is opened, one page at a time. Exports ask for every row.
+  protected readonly payrollDetail = serverPage({
+    page: this.payrollPage,
+    active: computed(() => this.tab() === 'payroll'),
+    query: computed(() => ({
+      month: this.payMonth(),
+      year: this.year() === 'all' ? '' : this.year(),
+      departmentId: this.payDeptId(),
+      employeeId: this.payEmpId(),
+    })),
+    fetch: (query, page, pageSize) => this.api.page<any>('/reports/payroll-detail', { ...query, page, pageSize }),
+  });
+
+  protected readonly attend = serverPage({
+    page: this.attendPage,
+    active: computed(() => this.tab() === 'attendance'),
+    query: computed(() => ({ year: this.attYear(), month: this.attMonth(), employeeId: this.attEmployeeId() })),
+    fetch: (query, page, pageSize) =>
+      this.api.page<AttendanceReportRow>('/reports/attendance', { ...query, page, pageSize }).pipe(
+        map((res) => ({
+          items: res.items.map((r): AttendReport => ({
+            n: r.employee,
+            code: r.employeeCode ?? null,
+            dept: r.department,
+            present: r.present,
+            absent: r.absent,
+            late: r.late,
+            totalHours: `${(r.totalHours ?? 0).toFixed(1)}h`,
+            avg: `${r.averageHours.toFixed(1)}h`,
+            rating: r.rating,
+          })),
+          total: res.total,
+        })),
+      ),
+  });
+
+  protected readonly dailyPunch = serverPage({
+    page: this.dailyPunchPage,
+    active: computed(() => this.tab() === 'dailyPunch'),
+    query: computed(() => ({ date: this.dailyDate(), employeeId: this.dailyEmployeeId() })),
+    fetch: (query, page, pageSize) => this.api.page<DailyPunchReportRow>('/reports/daily-punches', { ...query, page, pageSize }),
+  });
+
+  protected readonly muster = serverPage({
+    page: this.musterPage,
+    active: computed(() => this.tab() === 'muster'),
+    query: computed(() => ({
+      year: this.attYear(),
+      month: this.attMonth(),
+      employeeId: this.attEmployeeId(),
+      departmentId: this.attDepartmentId(),
+    })),
+    fetch: (query, page, pageSize) => this.api.page<MusterReportRow>('/reports/muster', { ...query, page, pageSize }),
+  });
+
+  protected readonly leave = serverPage({
+    page: this.leavePage,
+    active: computed(() => this.tab() === 'leave'),
+    query: computed(() => ({ year: this.leaveYear(), employeeId: this.leaveEmployeeId() })),
+    fetch: (query, page, pageSize) =>
+      this.api.page<LeaveReportRow>('/reports/leave', { ...query, page, pageSize }).pipe(
+        map((res) => ({
+          items: res.items.map((r): LeaveReport => ({
+            n: r.employee,
+            dept: r.department ?? null,
+            annual: r.annualUsed,
+            sick: r.sickUsed,
+            emergency: r.emergencyUsed,
+            unpaid: r.unpaidUsed,
+            other: r.otherUsed ?? 0,
+            allocated: r.totalAllocated ?? 0,
+            adjustments: r.adjustments ?? 0,
+            balance: r.balance,
+          })),
+          total: res.total,
+        })),
+      ),
+  });
+
+  protected readonly ot = serverPage({
+    page: this.otPage,
+    active: computed(() => this.tab() === 'overtime'),
+    query: signal({}),
+    fetch: (_query, page, pageSize) =>
+      this.api.page<OvertimeReportRow>('/reports/overtime', { page, pageSize }).pipe(
+        map((res) => ({
+          items: res.items.map((r): OtReport => ({
+            n: r.employee,
+            hours: r.hours,
+            rate: r.rate,
+            amount: this.money(r.amount),
+            status: r.status,
+          })),
+          total: res.total,
+        })),
+      ),
+  });
+
   protected readonly paginatedPayrollRows = computed(() => paginateSlice(this.filteredPayrollRows(), this.payrollPage()));
-  protected readonly paginatedAttendRows = computed(() => paginateSlice(this.attendRows(), this.attendPage()));
-  protected readonly paginatedDailyPunchRows = computed(() => paginateSlice(this.dailyPunchRows(), this.dailyPunchPage()));
-  protected readonly paginatedMusterRows = computed(() => paginateSlice(this.musterRows(), this.musterPage()));
-  protected readonly paginatedLeaveRows = computed(() => paginateSlice(this.leaveRows(), this.leavePage()));
-  protected readonly paginatedOtRows = computed(() => paginateSlice(this.otRows(), this.otPage()));
 
   protected selectTab(id: 'payroll' | 'attendance' | 'dailyPunch' | 'muster' | 'leave' | 'overtime'): void {
     this.tab.set(id);
@@ -689,111 +783,12 @@ export class ReportsComponent implements OnInit {
       error: () => { },
     });
 
-    this.loadPayrollDetailReport();
-    this.loadAttendanceReport();
-    this.loadDailyPunchReport();
-    this.loadMusterReport();
-    this.loadLeaveReport();
-
-    this.api.reportsOvertime().subscribe({
-      next: (rows) =>
-        this.otRows.set(
-          rows.map((r) => ({
-            n: r.employee,
-            hours: r.hours,
-            rate: r.rate,
-            amount: this.money(r.amount),
-            status: r.status,
-          })),
-        ),
-      error: () => { },
-    });
   }
 
-  protected loadAttendanceReport(): void {
-    this.attendPage.set(1);
-    const y = Number(this.attYear()) || undefined;
-    const m = Number(this.attMonth()) || undefined;
-    const empId = this.attEmployeeId() || undefined;
-    this.api.reportsAttendance(y, m, empId).subscribe({
-      next: (rows) =>
-        this.attendRows.set(
-          (rows || []).map((r) => ({
-            n: r.employee,
-            code: r.employeeCode ?? null,
-            dept: r.department,
-            present: r.present,
-            absent: r.absent,
-            late: r.late,
-            totalHours: `${(r.totalHours ?? 0).toFixed(1)}h`,
-            avg: `${r.averageHours.toFixed(1)}h`,
-            rating: r.rating,
-          })),
-        ),
-      error: () => { },
-    });
-  }
-
-  protected loadDailyPunchReport(): void {
-    this.dailyPunchPage.set(1);
-    this.api.reportsDailyPunches(this.dailyDate() || undefined, this.dailyEmployeeId() || undefined).subscribe({
-      next: (rows) => this.dailyPunchRows.set(rows || []),
-      error: () => { },
-    });
-  }
-
-  protected loadPayrollDetailReport(): void {
-    this.payrollPage.set(1);
-    const m = this.payMonth() ? Number(this.payMonth()) : undefined;
-    const y = this.year() && this.year() !== 'all' ? Number(this.year()) : undefined;
-    const d = this.payDeptId() || undefined;
-    const e = this.payEmpId() || undefined;
-    this.api.reportsPayrollDetail(m, y, d, e).subscribe({
-      next: (rows) => this.payrollDetailRows.set(rows || []),
-      error: () => { },
-    });
-  }
-
-  protected loadMusterReport(): void {
-    this.musterPage.set(1);
-    const y = Number(this.attYear()) || undefined;
-    const m = Number(this.attMonth()) || undefined;
-    const empId = this.attEmployeeId() || undefined;
-    const deptId = this.attDepartmentId() || undefined;
-    this.api.reportsMuster(y, m, empId, deptId).subscribe({
-      next: (rows) => this.musterRows.set(rows || []),
-      error: () => { },
-    });
-  }
-
-  protected loadLeaveReport(): void {
-    this.leavePage.set(1);
-    const y = Number(this.leaveYear()) || undefined;
-    const empId = this.leaveEmployeeId() || undefined;
-    this.api.reportsLeave(y, empId).subscribe({
-      next: (rows) =>
-        this.leaveRows.set(
-          (rows || []).map((r) => ({
-            n: r.employee,
-            dept: r.department ?? null,
-            annual: r.annualUsed,
-            sick: r.sickUsed,
-            emergency: r.emergencyUsed,
-            unpaid: r.unpaidUsed,
-            other: r.otherUsed ?? 0,
-            allocated: r.totalAllocated ?? 0,
-            adjustments: r.adjustments ?? 0,
-            balance: r.balance,
-          })),
-        ),
-      error: () => { },
-    });
-  }
-
-  private getActiveExportDataset(): { title: string; headers: string[]; rows: (string | number)[][] } | null {
+  private async getActiveExportDataset(): Promise<{ title: string; headers: string[]; rows: (string | number)[][] } | null> {
     const current = this.tab();
     if (current === 'payroll') {
-      const rows = this.payrollDetailRows();
+      const rows = await firstValueFrom(this.payrollDetail.all());
       if (rows.length === 0) return null;
       return {
         title: 'Payroll Report',
@@ -802,7 +797,7 @@ export class ReportsComponent implements OnInit {
       };
     }
     if (current === 'muster') {
-      const rows = this.musterRows();
+      const rows = await firstValueFrom(this.muster.all());
       if (rows.length === 0) return null;
       return {
         title: 'Muster Report',
@@ -813,11 +808,15 @@ export class ReportsComponent implements OnInit {
     return null;
   }
 
-  protected exportActiveCsv(): void {
-    const ds = this.getActiveExportDataset();
+  /** Exports read every row from the server first, so a failed request must be shown. */
+  protected run(work: Promise<void>): void {
+    work.catch((error) => this.toast.show(extractApiError(error, 'Could not export the report.'), 'danger'));
+  }
+
+  protected async exportActiveCsv(): Promise<void> {
+    const ds = await this.getActiveExportDataset();
     if (!ds) {
-      this.exportActiveTab();
-      return;
+      return this.exportActiveTab();
     }
     const esc = (v: string | number) => `"${String(v ?? '').replace(/"/g, '""')}"`;
     const csv = [ds.headers.map(esc).join(','), ...ds.rows.map((r) => r.map(esc).join(','))].join('\n');
@@ -831,7 +830,7 @@ export class ReportsComponent implements OnInit {
   }
 
   protected async exportActivePdf(): Promise<void> {
-    const ds = this.getActiveExportDataset();
+    const ds = await this.getActiveExportDataset();
     if (!ds) {
       this.toast.show('No records available to export as PDF for this tab.', 'warning');
       return;
@@ -855,7 +854,7 @@ export class ReportsComponent implements OnInit {
     doc.save(`HRMS_${ds.title.replace(/\s+/g, '_')}.pdf`);
   }
 
-  protected exportActiveTab(): void {
+  protected async exportActiveTab(): Promise<void> {
     const current = this.tab();
     const period = this.reportPeriod().replace(/\s+/g, '_');
 
@@ -874,7 +873,7 @@ export class ReportsComponent implements OnInit {
         `HRMS_Payroll_Report_${period}`
       );
     } else if (current === 'attendance') {
-      const rows = this.attendRows();
+      const rows = await firstValueFrom(this.attend.all());
       if (rows.length === 0) {
         this.toast.show('No attendance records to export', 'warning');
         return;
@@ -888,7 +887,7 @@ export class ReportsComponent implements OnInit {
         `HRMS_Working_Hours_Report_${period}`
       );
     } else if (current === 'dailyPunch') {
-      const rows = this.dailyPunchRows();
+      const rows = await firstValueFrom(this.dailyPunch.all());
       if (rows.length === 0) {
         this.toast.show('No daily punch records to export', 'warning');
         return;
@@ -902,7 +901,7 @@ export class ReportsComponent implements OnInit {
         `HRMS_Daily_Punch_${period}`
       );
     } else if (current === 'muster') {
-      const rows = this.musterRows();
+      const rows = await firstValueFrom(this.muster.all());
       if (rows.length === 0) {
         this.toast.show('No muster records to export', 'warning');
         return;
@@ -916,7 +915,7 @@ export class ReportsComponent implements OnInit {
         `HRMS_Muster_Report_${period}`
       );
     } else if (current === 'leave') {
-      const rows = this.leaveRows();
+      const rows = await firstValueFrom(this.leave.all());
       if (rows.length === 0) {
         this.toast.show('No leave records to export', 'warning');
         return;
@@ -930,7 +929,7 @@ export class ReportsComponent implements OnInit {
         `HRMS_Leave_Taken_Report_${period}`
       );
     } else if (current === 'overtime') {
-      const rows = this.otRows();
+      const rows = await firstValueFrom(this.ot.all());
       if (rows.length === 0) {
         this.toast.show('No overtime records to export', 'warning');
         return;
@@ -948,9 +947,12 @@ export class ReportsComponent implements OnInit {
     this.toast.show(`${this.activeTabLabel()} exported to Excel successfully`, 'success');
   }
 
-  protected exportAllToExcel(): void {
+  protected async exportAllToExcel(): Promise<void> {
     const period = this.reportPeriod().replace(/\s+/g, '_');
     const payrollData = this.filteredPayrollRows().length > 0 ? this.filteredPayrollRows() : this.payrollRows();
+    const [attend, daily, muster, leave, overtime] = await firstValueFrom(
+      forkJoin([this.attend.all(), this.dailyPunch.all(), this.muster.all(), this.leave.all(), this.ot.all()]),
+    );
 
     const sheets = [
       {
@@ -961,27 +963,27 @@ export class ReportsComponent implements OnInit {
       {
         name: 'Working Hours',
         headers: ['Employee', 'Code', 'Department', 'Present', 'Absent', 'Late', 'Total Hours', 'Avg / Day'],
-        rows: this.attendRows().map((r) => [r.n, r.code || '', r.dept, r.present, r.absent, r.late, r.totalHours, r.avg]),
+        rows: attend.map((r) => [r.n, r.code || '', r.dept, r.present, r.absent, r.late, r.totalHours, r.avg]),
       },
       {
         name: 'Daily Punch Report',
         headers: ['Date', 'Code', 'Employee', 'Department', 'Check In', 'Check Out', 'Break (min)', 'Work Hours', 'Punches', 'Status'],
-        rows: this.dailyPunchRows().map((r) => [r.date, r.employeeCode, r.employeeName, r.department, r.checkIn || '—', r.checkOut || '—', r.breakMinutes, r.workHours, r.punchCount, r.status]),
+        rows: daily.map((r) => [r.date, r.employeeCode, r.employeeName, r.department, r.checkIn || '—', r.checkOut || '—', r.breakMinutes, r.workHours, r.punchCount, r.status]),
       },
       {
         name: 'Muster Report',
         headers: ['Code', 'Employee', 'Department', 'Present', 'Late', 'Half Day', 'Absent', 'Leave', 'Week Off', 'Holiday', 'Total Hours'],
-        rows: this.musterRows().map((r) => [r.employeeCode, r.employeeName, r.department, r.present, r.late, r.halfDay, r.absent, r.leave, r.weekend, r.holiday, r.totalHours]),
+        rows: muster.map((r) => [r.employeeCode, r.employeeName, r.department, r.present, r.late, r.halfDay, r.absent, r.leave, r.weekend, r.holiday, r.totalHours]),
       },
       {
         name: 'Leave Taken Report',
         headers: ['Employee', 'Department', 'Annual Used', 'Sick Used', 'Emergency Used', 'Unpaid Used', 'Other Used', 'Allocated', 'Balance'],
-        rows: this.leaveRows().map((r) => [r.n, r.dept || '', r.annual, r.sick, r.emergency, r.unpaid, r.other, r.allocated, r.balance]),
+        rows: leave.map((r) => [r.n, r.dept || '', r.annual, r.sick, r.emergency, r.unpaid, r.other, r.allocated, r.balance]),
       },
       {
         name: 'Overtime Report',
         headers: ['Employee', 'OT Hours', 'OT Rate', 'OT Amount', 'Status'],
-        rows: this.otRows().map((r) => [r.n, r.hours, r.rate, r.amount, r.status]),
+        rows: overtime.map((r) => [r.n, r.hours, r.rate, r.amount, r.status]),
       },
     ];
 

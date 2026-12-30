@@ -191,7 +191,7 @@ public sealed class OrganizationService : IOrganizationService
         return await _uow.Branches.ToListAsync(
             _uow.Branches.Query()
                 .OrderBy(b => b.Name)
-                .Select(b => new BranchDto(b.Id, b.Name, b.Location, b.ManagerName, b.EmployeeCount, b.IsActive)),
+                .Select(b => new BranchDto(b.Id, b.Name, b.Location, b.ManagerName, b.EmployeeCount, b.IsActive, b.City, b.State, b.StateCode, b.Country, b.CountryCode)),
             ct);
     }
 
@@ -204,10 +204,11 @@ public sealed class OrganizationService : IOrganizationService
             ManagerName = request.ManagerName.Trim(),
             EmployeeCount = request.EmployeeCount,
         };
+        ApplyLocation(branch, request);
 
         await _uow.Branches.AddAsync(branch, ct);
         await _uow.SaveChangesAsync(ct);
-        return new BranchDto(branch.Id, branch.Name, branch.Location, branch.ManagerName, branch.EmployeeCount, branch.IsActive);
+        return ToBranchDto(branch);
     }
 
     public async Task<BranchDto> UpdateBranchAsync(Guid id, SaveBranchRequest request, CancellationToken ct = default)
@@ -219,11 +220,27 @@ public sealed class OrganizationService : IOrganizationService
         branch.Location = request.Location.Trim();
         branch.ManagerName = request.ManagerName.Trim();
         branch.EmployeeCount = request.EmployeeCount;
+        ApplyLocation(branch, request);
 
         _uow.Branches.Update(branch);
         await _uow.SaveChangesAsync(ct);
-        return new BranchDto(branch.Id, branch.Name, branch.Location, branch.ManagerName, branch.EmployeeCount, branch.IsActive);
+        return ToBranchDto(branch);
     }
+
+    /// <summary>A field that was not sent stays as it is; an empty one is cleared.</summary>
+    private static void ApplyLocation(Branch branch, SaveBranchRequest request)
+    {
+        static string? Name(string? sent, string? saved) => sent is null ? saved : string.IsNullOrWhiteSpace(sent) ? null : sent.Trim();
+
+        branch.CountryCode = LocationCodes.Resolve(request.CountryCode, request.Country ?? branch.Country, branch.Country, branch.CountryCode);
+        branch.StateCode = LocationCodes.Resolve(request.StateCode, request.State ?? branch.State, branch.State, branch.StateCode);
+        branch.City = Name(request.City, branch.City);
+        branch.State = Name(request.State, branch.State);
+        branch.Country = Name(request.Country, branch.Country);
+    }
+
+    private static BranchDto ToBranchDto(Branch b) =>
+        new(b.Id, b.Name, b.Location, b.ManagerName, b.EmployeeCount, b.IsActive, b.City, b.State, b.StateCode, b.Country, b.CountryCode);
 
     public async Task DeleteBranchAsync(Guid id, CancellationToken ct = default)
     {

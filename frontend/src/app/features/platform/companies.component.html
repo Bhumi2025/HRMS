@@ -294,7 +294,7 @@
       </div>
       <div class="modal-footer">
         <button class="btn btn-outline" (click)="closeEdit()">Cancel</button>
-        <button class="btn btn-primary" (click)="saveEdit()" [disabled]="saving()">
+        <button class="btn btn-primary" (click)="saveEdit()" [disabled]="saving()" [unchanged]="!savedEdit.changed(editForm)">
           {{ saving() ? 'Saving…' : 'Save Changes' }}
         </button>
       </div>
