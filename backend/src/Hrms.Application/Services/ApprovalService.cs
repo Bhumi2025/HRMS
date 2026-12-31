@@ -214,9 +214,9 @@ public sealed class ApprovalService : IApprovalService
                 throw new ConflictException("This leave request has already been decided.");
             }
 
+            await RoleGuard.EnsureNotOwnRequestAsync(_uow, _currentUser, leave.EmployeeId, ct);
             if (approved)
             {
-                await RoleGuard.EnsureNotOwnRequestAsync(_uow, _currentUser, leave.EmployeeId, ct);
                 await LeaveService.EnsureCanApproveAsync(_uow, leave, ct);
             }
 
@@ -265,10 +265,7 @@ public sealed class ApprovalService : IApprovalService
             throw new ConflictException("This approval has already been decided.");
         }
 
-        if (approved)
-        {
-            await RoleGuard.EnsureNotOwnRequestAsync(_uow, _currentUser, approval.EmployeeId, ct);
-        }
+        await RoleGuard.EnsureNotOwnRequestAsync(_uow, _currentUser, approval.EmployeeId, ct);
 
         approval.Status = approved ? ApprovalStatus.Approved : ApprovalStatus.Rejected;
         approval.DecidedAtUtc = DateTime.UtcNow;

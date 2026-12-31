@@ -8,7 +8,7 @@
       <span>All</span>
     </button>
     <button type="button" class="m-tab-btn" [class.active]="activeMobileSection() === 'approvals'" (click)="setMobileSection('approvals')">
-      <span>Approvals ({{ pendingApprovals().length }})</span>
+      <span>Approvals ({{ pendingTotal() }})</span>
     </button>
     @if (!isCompanyAdmin()) {
       <button type="button" class="m-tab-btn" [class.active]="activeMobileSection() === 'clock'" (click)="setMobileSection('clock')">
@@ -95,7 +95,7 @@
         </div>
         <span class="kpi-label">Pending Approvals</span>
       </div>
-      <div class="kpi-card-val">{{ pendingApprovals().length }}</div>
+      <div class="kpi-card-val">{{ pendingTotal() }}</div>
       <div class="kpi-card-meta alert">
         <span class="meta-pill alert">Action Required</span>
       </div>
@@ -122,7 +122,7 @@
             <div class="header-left">
               <span class="widget-indicator teal"></span>
               <h3>Pending Approvals</h3>
-              <span class="count-pill teal">{{ pendingApprovals().length }}</span>
+              <span class="count-pill teal">{{ pendingTotal() }}</span>
             </div>
             <a routerLink="/approvals" class="view-link">View All ›</a>
           </div>

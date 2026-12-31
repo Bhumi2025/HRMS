@@ -17,6 +17,8 @@ export interface ServerPageOptions<Q extends object, T> {
   fetch: (query: Q, page: number, pageSize: number) => Observable<PageOf<T>>;
   /** While this is false nothing is loaded, for example a table on a tab that is not open. */
   active?: Signal<boolean>;
+  /** For small lists that do not follow the rows-per-page choice. */
+  pageSize?: number;
 }
 
 export interface ServerPage<T> {
@@ -31,7 +33,7 @@ export interface ServerPage<T> {
   all(): Observable<T[]>;
 }
 
-const EXPORT_PAGE_SIZE = 500;
+const EXPORT_PAGE_SIZE = 100;
 
 /**
  * A table whose paging, search, filters and sorting are done by the server: only the rows on screen are downloaded.
@@ -50,7 +52,7 @@ export function serverPage<Q extends object, T>(options: ServerPageOptions<Q, T>
     active: options.active?.() ?? true,
     query: options.query(),
     page: options.page(),
-    pageSize: tablePageSize(),
+    pageSize: options.pageSize ?? tablePageSize(),
     reload: again(),
   }));
 

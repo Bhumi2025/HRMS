@@ -312,7 +312,9 @@ public sealed class PermissionAuthorizationFilter : IAsyncActionFilter
         var method = isTeamDecision ? "PUT" : http.Request.Method;
         // Whoever may apply for leave may correct that request; the service checks whose it is.
         bool isLeaveEdit = !isTeamDecision && path.StartsWith("/api/leave/requests/", StringComparison.OrdinalIgnoreCase);
-        bool isCompanyProfileEdit = path.StartsWith("/api/organization/company", StringComparison.OrdinalIgnoreCase);
+        // These save something that exists already, so they need Edit and not Create.
+        bool isSaveOfExisting = path.StartsWith("/api/organization/company", StringComparison.OrdinalIgnoreCase) ||
+                                    path.Equals("/api/navigation/role", StringComparison.OrdinalIgnoreCase);
         bool IsPermAllowed(Domain.Entities.RoleNavigation? p)
         {
             if (p == null) return false;
@@ -320,7 +322,7 @@ public sealed class PermissionAuthorizationFilter : IAsyncActionFilter
             return method switch
             {
                 "GET" => p.IsView,
-                "POST" => isCompanyProfileEdit ? p.IsEdit : p.IsCreate,
+                "POST" => isSaveOfExisting ? p.IsEdit : p.IsCreate,
                 "PUT" or "PATCH" => p.IsEdit || (isLeaveEdit && p.IsCreate),
                 "DELETE" => p.IsDelete,
                 _ => true

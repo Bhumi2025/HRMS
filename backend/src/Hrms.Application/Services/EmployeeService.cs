@@ -51,8 +51,20 @@ public sealed class EmployeeService : IEmployeeService
     public async Task<PagedResult<EmployeeListItemDto>> SearchAsync(EmployeeQuery query, CancellationToken ct = default)
     {
         var (page, pageSize) = Paging.Normalise(query.Page, query.PageSize);
+        IReadOnlyCollection<Guid>? only = RoleGuard.IsTeamManager(_currentUser.Role) ? _currentUser.TeamScope() : null;
+        if (query.Id is { } one) only = only is null || only.Contains(one) ? [one] : [];
+
+        var hiddenProfiles = await HiddenProfileIdsAsync(ct);
+        IReadOnlyCollection<Guid>? except = query.For switch
+        {
+            ForProfile => hiddenProfiles,
+            ForAttendance when _currentUser.EmployeeId is { } own && !RoleGuard.IsAdmin(_currentUser.Role) => [own],
+            ForWorking => await _uow.Employees.ToListAsync(_uow.Employees.Query()
+                .Where(e => e.Status == EmploymentStatus.Terminated || e.Status == EmploymentStatus.Resigned).Select(e => e.Id), ct),
+            _ => null,
+        };
         var (items, total) = await _uow.Employees.SearchAsync(query.Search, query.DepartmentId, query.Status, page, pageSize, ct,
-            RoleGuard.IsTeamManager(_currentUser.Role) ? _currentUser.TeamScope() : null, query.Sort, query.Descending);
+            only, query.Sort, query.Descending, except);
 
         var empIds = items.Select(e => e.Id).ToList();
         var empEmails = items.Select(e => e.Email.Trim().ToUpperInvariant()).Distinct().ToList();
@@ -106,11 +118,37 @@ public sealed class EmployeeService : IEmployeeService
                 roleName = isHrTitle ? "HR Manager" : "Employee";
             }
 
-            var item = ToListDto(e, roleCode, roleName);
+            var item = ToListDto(e, roleCode, roleName) with { CanOpenProfile = !hiddenProfiles.Contains(e.Id) };
             return HidesPrivateDetails(e.Id) ? item with { Salary = 0, PayrollGroupId = null, PayrollGroupName = null } : item;
         }).ToList();
 
         return new PagedResult<EmployeeListItemDto>(dtos, total, page, pageSize);
+    }
+
+    /// <summary>Only people whose profile the caller may open.</summary>
+    public const string ForProfile = "profile";
+
+    /// <summary>Only people whose attendance the caller may change: HR does not change their own.</summary>
+    public const string ForAttendance = "attendance";
+
+    /// <summary>Only people who have not left, for example to put them in a payroll group.</summary>
+    public const string ForWorking = "working";
+
+    private async Task<IReadOnlyCollection<Guid>> HiddenProfileIdsAsync(CancellationToken ct)
+    {
+        var roleIds = (await _uow.Roles.ListAsync(ct)).Where(r => RoleGuard.HidesProfileFrom(_currentUser, r.Code)).Select(r => r.Id).ToList();
+        if (roleIds.Count == 0) return [];
+
+        var users = await _uow.Users.ToListAsync(
+            _uow.Users.Query().Where(u => roleIds.Contains(u.RoleId)).Select(u => new { u.EmployeeId, u.Email }), ct);
+        var ids = users.Where(u => u.EmployeeId != null).Select(u => u.EmployeeId!.Value).ToHashSet();
+        var emails = users.Where(u => u.EmployeeId == null).Select(u => u.Email).ToList();
+        if (emails.Count > 0)
+        {
+            ids.UnionWith(await _uow.Employees.ToListAsync(_uow.Employees.Query().Where(e => emails.Contains(e.Email)).Select(e => e.Id), ct));
+        }
+        if (_currentUser.EmployeeId is { } own) ids.Remove(own);
+        return ids;
     }
 
     public async Task<bool> IsEmailAvailableAsync(string email, Guid? excludeEmployeeId = null, CancellationToken ct = default) =>
@@ -184,6 +222,16 @@ public sealed class EmployeeService : IEmployeeService
 
         var employee = await _uow.Employees.GetWithDetailsAsync(id, ct)
                        ?? throw NotFoundException.For("Employee", id);
+        if (_currentUser.EmployeeId != id && RoleGuard.HidesProfileFrom(_currentUser, await RoleGuard.RoleOfAsync(_uow, employee, ct)))
+        {
+            throw new ForbiddenException("Only an administrator can open the profile of an HR person or an administrator.");
+        }
+        return await LoadDetailAsync(employee, ct);
+    }
+
+    private async Task<EmployeeDetailDto> LoadDetailAsync(Employee employee, CancellationToken ct)
+    {
+        var id = employee.Id;
 
         var normEmpEmail = employee.Email.Trim().ToUpperInvariant();
         var linkedUser = await _uow.Users.FirstOrDefaultAsync(
@@ -202,7 +250,7 @@ public sealed class EmployeeService : IEmployeeService
 
         var hasPassword = !string.IsNullOrWhiteSpace(linkedUser?.PasswordHash);
 
-        var detail = ToDetailDto(employee, roleCode, roleName, hasPassword);
+        var detail = ToDetailDto(employee, roleCode, roleName, hasPassword) with { HasSignedIn = linkedUser?.LastLoginAtUtc != null };
         return HidesPrivateDetails(id) ? WithoutPrivateDetails(detail) : detail;
     }
 
@@ -417,7 +465,7 @@ public sealed class EmployeeService : IEmployeeService
             emailStatus = await SendOnboardingWelcomeEmailAsync(employee, linkedUserId, role.Name, ct);
         }
 
-        var detail = await GetAsync(employee.Id, ct);
+        var detail = await LoadDetailAsync(await _uow.Employees.GetWithDetailsAsync(employee.Id, ct) ?? employee, ct);
         return detail with
         {
             WelcomeEmailSent = emailStatus.Sent,

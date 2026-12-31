@@ -91,9 +91,13 @@ public static class RoleGuard
     {
         if (await IsOwnRequestAsync(uow, caller, employeeId, ct))
         {
-            throw new ForbiddenException("You cannot approve your own request. Ask another HR person or an administrator.");
+            throw new ForbiddenException("You cannot approve or reject your own request. Ask another HR person or an administrator.");
         }
     }
+
+    /// <summary>An HR person does not open the record of another HR person or of an administrator.</summary>
+    public static bool HidesProfileFrom(ICurrentUser caller, string? targetRole) =>
+        Normalize(caller.Role) == HrManager && Normalize(targetRole) is (HrManager or CompanyAdmin or SuperAdmin);
 
     public static async Task EnsureNotOwnLeaveBalanceAsync(IUnitOfWork uow, ICurrentUser caller, Guid employeeId, CancellationToken ct = default)
     {

@@ -275,10 +275,15 @@ public sealed class AttendanceService : IAttendanceService
                         if (calcBreak > 0) breakMins = calcBreak;
                     }
 
-                    // Step 4: Status Determination (Present, Late, HalfDay)
+                    // The saved record decides, so this page, the daily log and the employee's own page always agree.
+                    // Only punches without a record are worked out here.
                     var isLate = inTime.HasValue && inTime.Value > shiftStart.AddMinutes(lateGraceMinutes);
 
-                    if (outTime.HasValue)
+                    if (record != null)
+                    {
+                        status = record.Status.ToString();
+                    }
+                    else if (outTime.HasValue)
                     {
                         if (workHours >= targetDailyHours * 0.9m || workHours >= 7.5m)
                         {
@@ -336,7 +341,8 @@ public sealed class AttendanceService : IAttendanceService
                     dayPunches,
                     weekend || isWeekendRecord,
                     isWeekendRecord ? null : employeeShiftName,
-                    employeeLocationName));
+                    employeeLocationName,
+                    LeftEarly(emp?.Shift, status, outTime)));
             }
             else if (holidayByDate.TryGetValue(date, out var hol))
             {
@@ -433,7 +439,7 @@ public sealed class AttendanceService : IAttendanceService
     }
 
     public async Task<DailyAttendancePageDto> GetDailyPageAsync(
-        DateOnly? date, string? search, string? status, int page, int pageSize, CancellationToken ct = default)
+        DateOnly? date, string? search, string? status, int page, int pageSize, CancellationToken ct = default, bool everyone = false)
     {
         var day = await GetTodayOverviewAsync(date, search, ct);
         static string Key(string? text) => (text ?? "").Replace(" ", "").ToLowerInvariant();
@@ -442,10 +448,18 @@ public sealed class AttendanceService : IAttendanceService
         IReadOnlyList<AttendancePersonDto> rows = day.Present.Concat(day.OnLeave).Concat(day.Absent)
             .Where(p => wanted.Length == 0 || Key(p.Status) == wanted)
             .ToList();
+        // The list beside the monthly muster also shows people who are off that day or have left.
+        if (everyone) rows = rows.Concat(day.Off ?? []).OrderBy(p => p.EmployeeCode, StringComparer.OrdinalIgnoreCase).ToList();
         var shown = rows.ToPage(safePage, safeSize);
         return new DailyAttendancePageDto(
-            day.PresentCount, day.AbsentCount, day.OnLeaveCount, day.LateCount, shown.Items, shown.Total, safePage, safeSize);
+            day.PresentCount, day.AbsentCount, day.OnLeaveCount, day.LateCount, shown.Items, shown.Total, safePage, safeSize,
+            day.OnTimeCount, day.EarlyOutCount);
     }
+
+    /// <summary>Left before the end of their own shift. A half day ends earlier by nature.</summary>
+    private static bool LeftEarly(Shift? shift, string status, TimeOnly? outTime) =>
+        outTime is { } left && status != nameof(AttendanceStatus.HalfDay) && !GetShiftParameters(shift).IsOvernight
+        && left < (shift?.EndTime ?? new TimeOnly(18, 0));
 
     private static string? NormalizeDayType(string? raw)
     {
@@ -512,6 +526,7 @@ public sealed class AttendanceService : IAttendanceService
             SubmittedAtUtc = DateTime.UtcNow,
             DecidedAtUtc = isHrDirect ? DateTime.UtcNow : null,
             DecidedByUserId = isHrDirect ? _currentUser.UserId : null,
+            SetByHr = isHrDirect,
         };
 
         await _uow.Regularizations.AddAsync(entity, ct);
@@ -925,9 +940,9 @@ public sealed class AttendanceService : IAttendanceService
             throw new ConflictException("This regularization request has already been decided.");
         }
 
+        await RoleGuard.EnsureNotOwnRequestAsync(_uow, _currentUser, entity.EmployeeId, ct);
         if (approved)
         {
-            await RoleGuard.EnsureNotOwnRequestAsync(_uow, _currentUser, entity.EmployeeId, ct);
             await EnsurePayrollMonthNotLockedAsync(entity.Date, ct);
         }
 
@@ -1196,8 +1211,6 @@ public sealed class AttendanceService : IAttendanceService
         int breakMinutes = 0;
         decimal workHours = 0m;
 
-        var (_, _, lateGraceMinutes, shiftStart, _) = GetShiftParameters(employee.Shift);
-
         if (status != AttendanceStatus.Absent && status != AttendanceStatus.Weekend)
         {
             if (!request.CheckIn.HasValue || !request.CheckOut.HasValue)
@@ -1212,11 +1225,6 @@ public sealed class AttendanceService : IAttendanceService
             var totalHours = (decimal)Math.Max(0, span.TotalHours);
             breakMinutes = request.BreakMinutes ?? (totalHours >= 5.0m ? 60 : 0);
             workHours = Math.Max(0, Math.Round(totalHours - (breakMinutes / 60m), 2));
-
-            if (status == AttendanceStatus.Present && checkIn.Value > shiftStart.AddMinutes(lateGraceMinutes))
-            {
-                status = AttendanceStatus.Late;
-            }
         }
 
         var actor = _currentUser.Email ?? _currentUser.Role ?? "HR";
@@ -1330,6 +1338,11 @@ public sealed class AttendanceService : IAttendanceService
         }
 
         var employeeId = await ResolveSelfOrExplicitEmployeeIdAsync(request.EmployeeId, ct);
+        var isOwnPunch = await RoleGuard.IsOwnRequestAsync(_uow, _currentUser, employeeId, ct);
+        if (isHrOrAdmin && isOwnPunch && (request.PunchDate.HasValue || request.PunchTime.HasValue))
+        {
+            throw new ForbiddenException("You cannot change your own attendance. Send a correction request so someone else can approve it.");
+        }
         var employee = await _uow.Employees.GetWithDetailsAsync(employeeId, ct)
                        ?? await _uow.Employees.GetByIdAsync(employeeId, ct)
                        ?? throw NotFoundException.For("Employee", employeeId);
@@ -1349,6 +1362,10 @@ public sealed class AttendanceService : IAttendanceService
         if (hasCustomTimestamp)
         {
             await EnsurePayrollMonthNotLockedAsync(targetLocalDate, ct);
+            if (targetLocalDate > localToday)
+            {
+                throw new ValidationException("A punch cannot be recorded for a future date.");
+            }
         }
         var targetLocalTime = hasCustomTimestamp ? (request.PunchTime ?? TimeOnly.FromDateTime(localNow)) : TimeOnly.FromDateTime(localNow);
         var effectiveLocalDt = hasCustomTimestamp ? targetLocalDate.ToDateTime(targetLocalTime) : localNow;
@@ -1364,7 +1381,8 @@ public sealed class AttendanceService : IAttendanceService
                 ct);
 
         var shiftDayStartUtc = TimeZoneInfo.ConvertTimeToUtc(targetLocalDate.ToDateTime(TimeOnly.MinValue), tz);
-        var shiftDayEndUtc = shiftDayStartUtc.AddHours(maxAllowedHours + 4);
+        // The whole day, or an evening clock-out would be left out when HR adds a punch before it.
+        var shiftDayEndUtc = shiftDayStartUtc.AddHours(isOvernight ? 36 : 24);
 
         EmployeePunch? staleOpenForClockOut = null;
         if (!isHistoricalDate)
@@ -1433,7 +1451,7 @@ public sealed class AttendanceService : IAttendanceService
                 : "Face Verified (office location not set)";
         }
 
-        if (!isHrConsole)
+        if (!isHrConsole || isOwnPunch)
         {
             if (lastPunch == null || lastPunch.PunchType == PunchType.ClockOut)
             {
@@ -1494,7 +1512,6 @@ public sealed class AttendanceService : IAttendanceService
             Longitude = request.Longitude,
             DistanceMeters = punchDistance,
             VerificationStatus = punchVerification,
-            IsOpen = (!isHistoricalDate && punchType != PunchType.ClockOut)
         };
 
         await _uow.Punches.AddAsync(punch, ct);
@@ -1502,6 +1519,12 @@ public sealed class AttendanceService : IAttendanceService
         var allPunches = todayPunches.Concat(new[] { punch }).OrderBy(p => p.PunchTime).ToList();
         var latestChronPunch = allPunches.Last();
         var effectivePunchType = latestChronPunch.PunchType;
+        // A break added before the clock-out of a finished day does not open the day again.
+        if (!isHistoricalDate && effectivePunchType != PunchType.ClockOut)
+        {
+            latestChronPunch.IsOpen = true;
+            if (latestChronPunch != punch) _uow.Punches.Update(latestChronPunch);
+        }
 
         var firstClockIn = allPunches.FirstOrDefault(p => p.PunchType == PunchType.ClockIn);
         var attendanceDate = firstClockIn != null
@@ -1718,7 +1741,11 @@ public sealed class AttendanceService : IAttendanceService
 
         var punchLabel = punchType == PunchType.ClockIn ? "Clock In" : (punchType == PunchType.ClockOut ? "Clock Out" : "Break");
         var notifTitle = hasCustomNote ? $"HR Note: {punchLabel}" : $"{punchLabel} Activity";
-        var notifMessage = hasCustomNote ? request.Note!.Trim() : $"{employee.FirstName} {employee.LastName} ({employee.EmployeeCode}) recorded {punchType} at {localNow:hh:mm tt}.";
+        var punchWhen = isHistoricalDate ? $"{effectiveLocalDt:MMM d, yyyy, hh:mm tt}" : $"{effectiveLocalDt:hh:mm tt}";
+        var punchName = punchType switch { PunchType.ClockIn => "Clock In", PunchType.ClockOut => "Clock Out", PunchType.BreakIn => "Break Start", _ => "Break End" };
+        var notifMessage = hasCustomNote ? request.Note!.Trim()
+            : hasCustomTimestamp ? $"HR recorded {punchName} for {employee.FirstName} {employee.LastName} ({employee.EmployeeCode}) at {punchWhen}."
+            : $"{employee.FirstName} {employee.LastName} ({employee.EmployeeCode}) recorded {punchName} at {punchWhen}.";
         if (notifMessage.Length > 490) notifMessage = notifMessage.Substring(0, 490);
 
         await _uow.Notifications.AddAsync(new Notification
@@ -2050,6 +2077,7 @@ public sealed class AttendanceService : IAttendanceService
         var absentList = new List<AttendancePersonDto>();
         var onLeaveList = new List<AttendancePersonDto>();
         var lateList = new List<AttendancePersonDto>();
+        var offList = new List<AttendancePersonDto>();
 
         var servingNotice = await EmployeeAccess.ServingNoticeIdsAsync(_uow, target, ct);
         bool IsTracked(Employee e) => e.Status is EmploymentStatus.Active or EmploymentStatus.OnLeave
@@ -2077,7 +2105,8 @@ public sealed class AttendanceService : IAttendanceService
                     null,
                     rec.CheckOut?.ToString("hh:mm tt"),
                     rec.WorkHours,
-                    rec.Status.ToString());
+                    rec.Status.ToString(),
+                    LeftEarly(emp.Shift, rec.Status.ToString(), rec.CheckOut));
                 presentList.Add(person);
                 if (rec.Status == AttendanceStatus.Late)
                 {
@@ -2105,7 +2134,8 @@ public sealed class AttendanceService : IAttendanceService
                     null,
                     outTime?.ToString("hh:mm tt"),
                     0m,
-                    statusStr);
+                    statusStr,
+                    LeftEarly(emp.Shift, statusStr, outTime));
                 presentList.Add(person);
                 if (isLate)
                 {
@@ -2145,6 +2175,7 @@ public sealed class AttendanceService : IAttendanceService
                      || IsEmployeeWeekOff(emp, target, workingDaysPerWeek))
             {
                 // Not joined yet, public holiday or weekly off: do not mark absent
+                offList.Add(new AttendancePersonDto(emp.Id, name, emp.EmployeeCode, dept, desig, null, null, Status: "Off"));
             }
             else
             {
@@ -2161,6 +2192,9 @@ public sealed class AttendanceService : IAttendanceService
                     "Absent"));
             }
         }
+
+        offList.AddRange(employees.Where(e => !IsTracked(e)).Select(e => new AttendancePersonDto(
+            e.Id, $"{e.FirstName} {e.LastName}".Trim(), e.EmployeeCode, e.Department?.Name ?? "General", e.Designation?.Name ?? e.JobTitle, null, null, Status: "Off")));
 
         var totalActiveTracked = employees.Count(e => IsTracked(e) && e.JoinDate <= target);
         var totalPresentCount = presentList.Count;
@@ -2182,7 +2216,10 @@ public sealed class AttendanceService : IAttendanceService
             Found(presentList),
             Found(absentList),
             Found(onLeaveList),
-            Found(lateList));
+            Found(lateList),
+            presentList.Count(p => p.Status == nameof(AttendanceStatus.Present)),
+            presentList.Count(p => p.IsEarlyOut),
+            Found(offList));
     }
 
     /// <summary>Today's records, or the most recent day that has any records.</summary>
@@ -3133,7 +3170,8 @@ public sealed class AttendanceService : IAttendanceService
 
         var (maxAllowedHours, targetDailyHours, lateGraceMinutes, shiftStart, isOvernight) = GetShiftParameters(employee.Shift, maxPunchDurationHours);
         var shiftDayStartUtc = TimeZoneInfo.ConvertTimeToUtc(localToday.ToDateTime(TimeOnly.MinValue), tz);
-        var shiftDayEndUtc = shiftDayStartUtc.AddHours(maxAllowedHours + 4);
+        // The whole day, or an evening clock-out would be left out when HR adds a punch before it.
+        var shiftDayEndUtc = shiftDayStartUtc.AddHours(isOvernight ? 36 : 24);
 
         var todayPunches = await _uow.Punches.ToListAsync(
             _uow.Punches.Query()

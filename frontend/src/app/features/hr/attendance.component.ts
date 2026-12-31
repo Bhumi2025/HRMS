@@ -4,7 +4,7 @@ import { AfterViewInit, Component, ElementRef, OnDestroy, OnInit, ViewChild, com
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterModule } from '@angular/router';
 import { ApiService } from '../../core/api/api.service';
-import { AttendancePerson, AttendanceRecord, EmployeeListItem, EmployeePunch, MonthlyMusterDay, ShiftTemplateDto, TodayAttendanceOverview } from '../../core/api/api.models';
+import { AttendancePerson, AttendanceRecord, DailyAttendancePage, EmployeeListItem, EmployeePunch, MonthlyMusterDay, ShiftTemplateDto } from '../../core/api/api.models';
 import { IconDirective } from '../../core/icons/icon.directive';
 import { PermissionService } from '../../core/services/permission.service';
 import { SessionService } from '../../core/services/session.service';
@@ -19,6 +19,8 @@ import { Time12hPickerComponent, normalizeTime24h } from '../../shared/time-12h-
 import { serverPage } from '../../core/server-page';
 import { serverSearch } from '../../core/server-search';
 import { SavedForm } from '../../core/utils/form-changes.util';
+import { downloadCsv } from '../../core/utils/csv.util';
+import { EmployeeSelectComponent } from '../../shared/employee-select.component';
 import { map, tap } from 'rxjs';
 
 interface Regularization {
@@ -99,9 +101,11 @@ interface MusterDay {
   punches?: EmployeePunch[];
 }
 
+const ROSTER_SIZE = 10;
+
 @Component({
   selector: 'app-attendance',
-  imports: [CommonModule, FormsModule, IconDirective, RouterModule, TablePaginationComponent, NoAutofillDirective, SelectComponent, Time12hPickerComponent, BulkAttendanceComponent, UnchangedDirective],
+  imports: [CommonModule, FormsModule, IconDirective, RouterModule, TablePaginationComponent, NoAutofillDirective, SelectComponent, Time12hPickerComponent, BulkAttendanceComponent, UnchangedDirective, EmployeeSelectComponent],
   template: `
     <!-- Top Action Header -->
     @if (tab() !== 'muster') {
@@ -112,10 +116,10 @@ interface MusterDay {
           </button>
           @if (canRecord()) {
             <button class="btn btn-outline btn-sm" style="display: flex; align-items: center; gap: 6px;" (click)="openManualAttendanceModal()">
-              <span [appIcon]="'plus'"></span> + Manual Attendance
+              <span [appIcon]="'plus'"></span> Manual Attendance
             </button>
             <button class="btn btn-primary btn-sm" style="display: flex; align-items: center; gap: 6px;" (click)="openQuickPunchModal()">
-              <span [appIcon]="'clock'"></span> + Record Punch
+              <span [appIcon]="'clock'"></span> Record Punch
             </button>
             <a class="btn btn-outline btn-sm" routerLink="/kiosk" target="_blank" style="display: flex; align-items: center; gap: 6px; border-color: #38bdf8; color: #0284c7; font-weight: 700;">
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 3c1.66 0 3 1.34 3 3s-1.34 3-3 3-3-1.34-3-3 1.34-3 3-3zm0 14.2c-2.5 0-4.71-1.28-6-3.22.03-1.99 4-3.08 6-3.08 1.99 0 5.97 1.09 6 3.08-1.29 1.94-3.5 3.22-6 3.22z"/></svg>
@@ -173,9 +177,11 @@ interface MusterDay {
           [style.color]="tab() === 'reg' ? 'var(--p)' : 'var(--muted)'"
         >
           Regularization Requests
-          <span style="background: var(--p); color: #fff; font-size: 11px; font-weight: 700; padding: 2px 7px; border-radius: 20px; margin-left: 6px;">
-            {{ pendingCount() }}
-          </span>
+          @if (pendingCount() > 0) {
+            <span style="background: var(--p); color: #fff; font-size: 11px; font-weight: 700; padding: 2px 7px; border-radius: 20px; margin-left: 6px;">
+              {{ pendingCount() }}
+            </span>
+          }
         </button>
       }
     </div>
@@ -383,15 +389,15 @@ interface MusterDay {
             <div class="summary-grid-three">
               <div class="sum-col">
                 <div class="sum-lbl">On time</div>
-                <div class="sum-val">{{ onTimeCount() }}</div>
+                <div class="sum-val">{{ dayCounts().onTime }}</div>
               </div>
               <div class="sum-col">
                 <div class="sum-lbl">Late clock-in</div>
-                <div class="sum-val" [class.text-warning]="lateInCount() > 0">{{ lateInCount() }}</div>
+                <div class="sum-val" [class.text-warning]="dayCounts().late > 0">{{ dayCounts().late }}</div>
               </div>
               <div class="sum-col">
                 <div class="sum-lbl">Early clock-out</div>
-                <div class="sum-val" [class.text-danger]="earlyOutCount() > 0">{{ earlyOutCount() }}</div>
+                <div class="sum-val" [class.text-danger]="dayCounts().earlyOut > 0">{{ dayCounts().earlyOut }}</div>
               </div>
             </div>
           </div>
@@ -405,7 +411,7 @@ interface MusterDay {
               class="sidebar-search-field" 
               placeholder="Search employee..." 
               [ngModel]="sidebarSearch()" 
-              (ngModelChange)="sidebarSearch.set($event)"
+              (ngModelChange)="sidebarSearch.set($event); rosterPage.set(1)"
             />
           </div>
 
@@ -417,7 +423,7 @@ interface MusterDay {
 
           <!-- Employee List -->
           <div class="roster-scroll-container">
-            @for (emp of filteredSidebarEmployees(); track emp.id) {
+            @for (emp of roster.rows(); track emp.id) {
               <div 
                 class="roster-item-card" 
                 [class.active]="emp.id === selectedMusterEmpId()"
@@ -426,28 +432,37 @@ interface MusterDay {
               >
                 <div class="roster-user-left">
                   <div class="roster-avatar-circle" [style.background]="emp.id === selectedMusterEmpId() ? 'var(--p)' : 'var(--p-soft)'" [style.color]="emp.id === selectedMusterEmpId() ? '#fff' : 'var(--p)'">
-                    {{ emp.fullName.charAt(0) }}
+                    {{ emp.employeeName.charAt(0) }}
                   </div>
                   <div class="roster-names">
-                    <div class="roster-name-title">{{ emp.fullName }}</div>
+                    <div class="roster-name-title">{{ emp.employeeName }}</div>
                     <div class="roster-code-sub">{{ emp.employeeCode }}</div>
                   </div>
                 </div>
 
                 <div class="roster-clock-right">
-                  <span class="roster-time-tag">{{ getEmpTodayCheckIn(emp.id) }}</span>
+                  <span class="roster-time-tag">{{ emp.checkIn }}</span>
                   <span 
                     class="status-indicator-dot" 
-                    [class.dot-active]="isEmpActive(emp.id)"
-                    [class.dot-on-time]="!isEmpActive(emp.id) && isEmpOnTime(emp.id)" 
-                    [class.dot-late]="!isEmpActive(emp.id) && isEmpLate(emp.id)" 
-                    [class.dot-absent]="!isEmpPresent(emp.id)"
-                    [title]="getEmpStatusTooltip(emp.id)"
+                    [class.dot-active]="isWorkingNow(emp)"
+                    [class.dot-on-time]="!isWorkingNow(emp) && emp.status === 'Present'" 
+                    [class.dot-late]="!isWorkingNow(emp) && emp.status === 'Late'" 
+                    [class.dot-absent]="emp.checkIn === '—'"
+                    [title]="rosterTooltip(emp)"
                   ></span>
                 </div>
               </div>
+            } @empty {
+              <div style="padding: 16px; text-align: center; font-size: 12.5px; color: var(--muted);">{{ roster.loaded() ? 'No employee found.' : 'Loading…' }}</div>
             }
           </div>
+          @if (rosterPages() > 1) {
+            <div style="display: flex; align-items: center; justify-content: space-between; padding: 6px 4px 0; font-size: 12px; color: var(--muted);">
+              <button type="button" class="btn btn-ghost btn-sm" [disabled]="rosterPage() <= 1" (click)="rosterPage.set(rosterPage() - 1)">Previous</button>
+              <span>{{ rosterPage() }} of {{ rosterPages() }}</span>
+              <button type="button" class="btn btn-ghost btn-sm" [disabled]="rosterPage() >= rosterPages()" (click)="rosterPage.set(rosterPage() + 1)">Next</button>
+            </div>
+          }
         </div>
 
         <!-- ── RIGHT PANE: EMPLOYEE TIME MANAGEMENT & TIMELINE ── -->
@@ -488,6 +503,7 @@ interface MusterDay {
               <button 
                 type="button"
                 class="btn btn-outline btn-sm" 
+                [hidden]="selectedEmployee()?.canOpenProfile === false"
                 (click)="viewEmployeeProfile()" 
                 style="display: inline-flex; align-items: center; gap: 5px; cursor: pointer; font-weight: 600;"
                 title="View full profile for {{ selectedEmployee()?.fullName }}"
@@ -794,7 +810,6 @@ interface MusterDay {
 
     @if (showBulk()) {
       <app-bulk-attendance
-        [employees]="employees()"
         [startMonth]="selectedMusterMonth()"
         [startEmployeeId]="selectedMusterEmpId()"
         (closed)="showBulk.set(false)"
@@ -807,7 +822,10 @@ interface MusterDay {
       <div class="card">
         <div class="card-header" style="display: flex; justify-content: space-between; align-items: center;">
           <div class="card-title">Regularization Requests</div>
-          @if (canReg()) { <button class="btn btn-primary btn-sm" (click)="openRegModal()">+ New Request</button> }
+          <div style="display: flex; gap: 8px; align-items: center;">
+            <app-select width="140px" [options]="regStatusOptions" [value]="regStatus()" (valueChange)="regStatus.set($event); regPage.set(1)" />
+            @if (canRequestOwn()) { <button class="btn btn-primary btn-sm" (click)="openRegModal()" title="Ask someone else to correct your own attendance">+ New Request</button> }
+          </div>
         </div>
         <div class="table-wrap" style="max-height: 460px; overflow-y: auto; overflow-x: auto;">
           <table>
@@ -847,10 +865,10 @@ interface MusterDay {
                       <div class="flex gap-1">
                         @if (!session.isOwnRequest(r.employeeId)) {
                           <button class="btn btn-outline btn-xs" style="color: var(--success); border-color: var(--success);" (click)="regAction(r, 'Approved')">Approve</button>
+                          <button class="btn btn-outline btn-xs" style="color: var(--danger); border-color: var(--danger);" (click)="regAction(r, 'Rejected')">Reject</button>
                         } @else {
-                          <span class="own-request" style="font-size: 12px; color: var(--muted)">Someone else must approve this</span>
+                          <span class="own-request" style="font-size: 12px; color: var(--muted)">Your own request. Someone else decides it.</span>
                         }
-                        <button class="btn btn-outline btn-xs" style="color: var(--danger); border-color: var(--danger);" (click)="regAction(r, 'Rejected')">Reject</button>
                       </div>
                     } @else {
                       <span style="font-size: 12px; color: var(--muted);">—</span>
@@ -859,7 +877,7 @@ interface MusterDay {
                 </tr>
               } @empty {
                 <tr>
-                  <td colspan="7" style="text-align: center; padding: 24px; color: var(--muted);">No regularization requests found.</td>
+                  <td colspan="7" style="text-align: center; padding: 24px; color: var(--muted);">{{ regStatus() ? 'No ' + regStatus().toLowerCase() + ' requests.' : 'No regularization requests found.' }}</td>
                 </tr>
               }
             </tbody>
@@ -933,19 +951,13 @@ interface MusterDay {
       <div class="modal-overlay open" (click)="showRegModal.set(false)">
         <div class="modal" style="max-width: 480px;" (click)="$event.stopPropagation()">
           <div class="modal-header">
-            <div style="font-size: 1.1rem; font-weight: 700;">{{ canReg() ? 'Update Attendance Timing' : 'Request Attendance Regularization' }}</div>
+            <div style="font-size: 1.1rem; font-weight: 700;">{{ regIsDirect() ? 'Update Attendance Timing' : 'Request Attendance Regularization' }}</div>
             <button class="btn btn-ghost btn-sm" (click)="showRegModal.set(false)"><span [appIcon]="'x'"></span></button>
           </div>
           <div class="modal-body">
             <div class="form-group">
-              <label class="form-label">Employee <span style="color: var(--danger)">*</span></label>
-              <app-select
-                width="100%"
-                placeholder="Select Employee"
-                [options]="employeeDeptOptions()"
-                [(ngModel)]="newReg.employeeId"
-                (ngModelChange)="onRegEmpChange($event)"
-              />
+              <label class="form-label">Employee</label>
+              <div style="font-weight: 700; font-size: 13.5px;">{{ newReg.employeeName }}</div>
             </div>
             <div class="grid-2" style="gap: 12px;">
               <div class="form-group">
@@ -992,7 +1004,7 @@ interface MusterDay {
           </div>
           <div class="modal-footer">
             <button class="btn btn-outline" (click)="showRegModal.set(false)">Cancel</button>
-            <button class="btn btn-primary" [unchanged]="regUnchanged()" (click)="submitNewReg()">{{ canReg() ? 'Apply Update' : 'Submit Request' }}</button>
+            <button class="btn btn-primary" [unchanged]="regUnchanged()" (click)="submitNewReg()">{{ regIsDirect() ? 'Apply Update' : 'Submit Request' }}</button>
           </div>
         </div>
       </div>
@@ -1012,12 +1024,7 @@ interface MusterDay {
           <div class="modal-body" style="padding: 18px 24px;">
             <div class="form-group" style="margin-bottom: 14px;">
               <label class="form-label" style="font-size: 13px; font-weight: 600;">Employee <span style="color: var(--danger)">*</span></label>
-              <app-select
-                width="100%"
-                placeholder="Select Employee"
-                [options]="employeeDeptOptions()"
-                [(ngModel)]="manualForm.employeeId"
-              />
+              <app-employee-select purpose="attendance" [(ngModel)]="manualForm.employeeId" />
             </div>
 
             <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 14px;">
@@ -1082,10 +1089,8 @@ interface MusterDay {
           <div class="modal-body" style="padding: 18px 24px;">
             <div class="form-group" style="margin-bottom: 14px;">
               <label class="form-label" style="font-size: 13px; font-weight: 600;">Employee <span style="color: var(--danger)">*</span></label>
-              <app-select
-                width="100%"
-                placeholder="Select Employee"
-                [options]="employeeDeptOptions()"
+              <app-employee-select
+                purpose="attendance"
                 [(ngModel)]="punchForm.employeeId"
                 (ngModelChange)="updateDefaultPunchTypeForSelected()"
               />
@@ -2626,7 +2631,6 @@ export class AttendanceComponent implements OnInit, AfterViewInit, OnDestroy {
   protected timelineStatusFilter = signal('');
   protected approvedOvertimes = signal<Set<string>>(new Set());
 
-  protected readonly employees = signal<EmployeeListItem[]>([]);
   protected readonly shiftTemplates = signal<ShiftTemplateDto[]>([]);
   protected readonly regShiftModeOptions: SelectOption[] = [
     { v: 'FullDay', l: 'Full Day (Shift Timing)' },
@@ -2635,9 +2639,6 @@ export class AttendanceComponent implements OnInit, AfterViewInit, OnDestroy {
     { v: 'Absent', l: 'Absent' },
     { v: 'Weekend', l: 'Weekend (Day Off)' },
   ];
-  protected readonly employeeDeptOptions = computed<SelectOption[]>(() =>
-    this.employees().map((e) => ({ v: e.id, l: `${e.fullName} (${e.department})` })),
-  );
   protected readonly dailyStatusOptions: SelectOption[] = [
     { v: '', l: 'All Statuses' },
     { v: 'Present', l: 'Present' },
@@ -2654,7 +2655,6 @@ export class AttendanceComponent implements OnInit, AfterViewInit, OnDestroy {
     { v: 'overtime', l: 'Overtime' },
     { v: 'absent', l: 'Absent' },
   ];
-  protected readonly dailyRows = signal<DynamicAttendanceRow[]>([]);
   protected readonly musterDays = signal<MusterDay[]>([]);
   protected readonly showRegModal = signal(false);
   protected readonly showBulk = signal(false);
@@ -2734,17 +2734,25 @@ export class AttendanceComponent implements OnInit, AfterViewInit, OnDestroy {
   protected readonly regPage = signal(1);
   protected readonly pendingCount = signal(0);
 
-  // Selected Employee object computed
-  protected readonly selectedEmployee = computed(() => {
+  /** The person whose month is open, read by id: they may be on any page of the side list. */
+  protected readonly selectedEmployee = signal<EmployeeListItem | null>(null);
+  private readonly loadSelectedEmployee = effect(() => {
     const id = this.selectedMusterEmpId();
-    return this.employees().find((e) => e.id === id) || this.employees()[0] || null;
-  });
-
-  protected readonly currentEmployeeIndex = computed(() => {
-    const empList = this.employees();
-    const id = this.selectedMusterEmpId();
-    const idx = empList.findIndex((e) => e.id === id);
-    return idx >= 0 ? idx : 0;
+    if (!id) return;
+    // Links from other pages may carry the employee code in place of the id.
+    const isId = /^[0-9a-f-]{36}$/i.test(id);
+    this.api.employees({ ...(isId ? { id } : { search: id }), page: 1, pageSize: 10 }).subscribe({
+      next: (res) => {
+        const person = res.items.find((e) => e.id === id || e.employeeCode === id);
+        if (!person || this.selectedMusterEmpId() !== id) return;
+        this.selectedEmployee.set(person);
+        if (person.id !== id) {
+          this.selectedMusterEmpId.set(person.id);
+          this.generateMuster();
+        }
+      },
+      error: () => {},
+    });
   });
 
   protected viewEmployeeProfile(): void {
@@ -2756,31 +2764,38 @@ export class AttendanceComponent implements OnInit, AfterViewInit, OnDestroy {
     }
   }
 
-  // Filtered sidebar roster items
-  private readonly foundSidebarEmployees = serverSearch(
-    this.sidebarSearch,
-    (search) => this.api.employees({ search, page: 1, pageSize: 500 }).pipe(map((res) => res.items)),
-  );
-  protected readonly filteredSidebarEmployees = computed(() => this.foundSidebarEmployees() ?? this.employees());
-
-  // Sidebar Present Summary counts
-  protected readonly onTimeCount = computed(() => {
-    return this.dailyRows().filter(
-      (r) => r.status === 'Present' && r.checkIn && r.checkIn !== '—' && !this.isLateCheckIn(r.checkIn)
-    ).length;
+  /** The side list with the clock-in of the chosen day: ten people at a time, searched on the server. */
+  protected readonly rosterPage = signal(1);
+  protected readonly roster = serverPage({
+    page: this.rosterPage,
+    pageSize: ROSTER_SIZE,
+    active: computed(() => this.tab() !== 'daily'),
+    query: computed(() => ({ date: this.filterDate(), search: this.sidebarSearch().trim(), everyone: true })),
+    fetch: (query, page, pageSize) =>
+      this.api.attendanceDaily({ ...query, page, pageSize }).pipe(
+        tap((res) => this.showDayCounts(res)),
+        map((res) => ({ items: res.items.map((p) => this.toDailyRow(p, query.date)), total: res.total })),
+      ),
   });
+  protected readonly rosterPages = computed(() => Math.ceil(this.roster.total() / ROSTER_SIZE));
 
-  protected readonly lateInCount = computed(() => {
-    return this.dailyRows().filter(
-      (r) => r.status === 'Late' || (r.checkIn && this.isLateCheckIn(r.checkIn))
-    ).length;
+  /** Nobody is chosen yet, or the arrow beside the name moved to another page of the list. */
+  private stepTo: 'first' | 'last' | null = 'first';
+  private readonly pickFromRoster = effect(() => {
+    const rows = this.roster.rows();
+    if (rows.length === 0) return;
+    untracked(() => {
+      const step = this.stepTo;
+      this.stepTo = null;
+      if (!step || (this.selectedMusterEmpId() && !this.stepping)) return;
+      this.stepping = false;
+      this.selectEmployeeFromSidebar(rows[step === 'first' ? 0 : rows.length - 1].id);
+    });
   });
+  private stepping = false;
 
-  protected readonly earlyOutCount = computed(() => {
-    return this.dailyRows().filter(
-      (r) => r.checkOut && r.checkOut !== '—' && this.isEarlyCheckOut(r.checkOut)
-    ).length;
-  });
+  /** Counted by the server for the whole day, whatever is searched. */
+  protected readonly dayCounts = signal({ onTime: 0, late: 0, earlyOut: 0 });
 
   protected readonly filterDateFormatted = computed(() => {
     const cur = this.filterDate();
@@ -2883,22 +2898,23 @@ export class AttendanceComponent implements OnInit, AfterViewInit, OnDestroy {
 
   protected readonly paginatedMusterDays = computed(() => paginateSlice(this.filteredMusterDays(), this.musterPage()));
 
+  protected readonly regStatus = signal('Pending');
+  protected readonly regStatusOptions: SelectOption[] = [
+    { v: 'Pending', l: 'Pending' },
+    { v: 'Approved', l: 'Approved' },
+    { v: 'Rejected', l: 'Rejected' },
+    { v: '', l: 'All Statuses' },
+  ];
+
   /** Correction requests, newest first. Loaded only while that tab is open. */
   protected readonly corrections = serverPage({
     page: this.regPage,
     active: computed(() => this.tab() === 'reg'),
-    query: signal({}),
-    fetch: (_query, page, pageSize) =>
-      this.api.page<Regularization>('/attendance/regularizations', { page, pageSize }).pipe(
+    query: computed(() => ({ status: this.regStatus() })),
+    fetch: (query, page, pageSize) =>
+      this.api.page<Regularization>('/attendance/regularizations', { ...query, page, pageSize }).pipe(
         map((res) => ({ items: res.items.map((r) => ({ ...r, employeeName: r.employeeName || '—' })), total: res.total })),
       ),
-  });
-
-  /** The other tabs need today's status of everyone in the side list, so they load the whole day. */
-  private readonly loadDayForSideList = effect(() => {
-    if (this.tab() === 'daily') return;
-    this.filterDate();
-    untracked(() => this.loadDayOverview());
   });
 
   protected onFilterStatusChange(st: string): void {
@@ -2930,7 +2946,6 @@ export class AttendanceComponent implements OnInit, AfterViewInit, OnDestroy {
       }
     });
 
-    this.loadEmployees();
     this.loadShiftTemplates();
     this.loadPendingCount();
     this.startLivePolling();
@@ -2960,7 +2975,8 @@ export class AttendanceComponent implements OnInit, AfterViewInit, OnDestroy {
       if (this.tab() === 'daily' && this.filterDate() === todayStr) {
         this.loadDailyAttendance(true);
       }
-      if (this.selectedMusterEmpId() && this.musterDays().length > 0) {
+      if (this.tab() === 'muster' && this.selectedMusterEmpId()) {
+        this.roster.reload(true);
         this.generateMuster();
       }
     }, 10000);
@@ -3005,61 +3021,19 @@ export class AttendanceComponent implements OnInit, AfterViewInit, OnDestroy {
     this.toast.show('Attendance records refreshed');
   }
 
-  private loadEmployees(): void {
-    this.api.employees({ page: 1, pageSize: 500 }).subscribe({
-      next: (res) => {
-        this.employees.set(res.items);
-        const requestedId = this.selectedMusterEmpId();
-        if (requestedId) {
-          const matched = res.items.find((e) => e.id === requestedId || e.employeeCode === requestedId);
-          if (matched && matched.id !== requestedId) {
-            this.selectedMusterEmpId.set(matched.id);
-          }
-          this.generateMuster();
-        } else if (res.items.length > 0) {
-          this.selectedMusterEmpId.set(res.items[0].id);
-          this.newReg.employeeId = res.items[0].id;
-          this.newReg.employeeName = res.items[0].fullName;
-          this.punchForm.employeeId = res.items[0].id;
-          this.generateMuster();
-        }
-      },
-      error: () => {},
-    });
-  }
-
   protected loadDailyAttendance(silent: boolean = false): void {
     if (this.tab() === 'daily') this.daily.reload(silent);
-    else this.loadDayOverview(silent);
+    else this.roster.reload(silent);
   }
 
-  private showDayCounts(day: { presentCount: number; absentCount: number; lateCount: number; onLeaveCount: number }): void {
+  private showDayCounts(day: DailyAttendancePage): void {
+    this.dayCounts.set({ onTime: day.onTimeCount ?? 0, late: day.lateCount, earlyOut: day.earlyOutCount ?? 0 });
     this.kpis.set([
       { l: 'Present Today', v: `${day.presentCount}`, c: 'var(--success)' },
       { l: 'Absent', v: `${day.absentCount}`, c: 'var(--danger)' },
       { l: 'Late Arrivals', v: `${day.lateCount}`, c: 'var(--warning)' },
       { l: 'On Leave', v: `${day.onLeaveCount}`, c: 'var(--p)' },
     ]);
-  }
-
-  private loadDayOverview(silent: boolean = false): void {
-    const curDate = this.filterDate();
-    this.api.todayAttendanceOverview(curDate).subscribe({
-      next: (res: TodayAttendanceOverview) => {
-        if (res) {
-          this.showDayCounts(res);
-          const rows = [...(res.present || []), ...(res.onLeave || []), ...(res.absent || [])].map((p) => this.toDailyRow(p, curDate));
-          this.dailyRows.set(rows);
-        } else {
-          this.dailyRows.set([]);
-        }
-      },
-      error: () => {
-        if (!silent) {
-          this.dailyRows.set([]);
-        }
-      },
-    });
   }
 
   protected onFilterDateChange(newDate?: string): void {
@@ -3072,9 +3046,6 @@ export class AttendanceComponent implements OnInit, AfterViewInit, OnDestroy {
   protected openMusterTab(): void {
     this.tab.set('muster');
     this.musterPage.set(1);
-    if (!this.selectedMusterEmpId() && this.employees().length > 0) {
-      this.selectedMusterEmpId.set(this.employees()[0].id);
-    }
     this.generateMuster();
   }
 
@@ -3088,12 +3059,7 @@ export class AttendanceComponent implements OnInit, AfterViewInit, OnDestroy {
   protected selectEmployeeFromSidebar(id: string): void {
     this.selectedMusterEmpId.set(id);
     this.musterPage.set(1);
-    const emp = this.selectedEmployee();
-    if (emp) {
-      this.newReg.employeeId = emp.id;
-      this.newReg.employeeName = emp.fullName;
-      this.punchForm.employeeId = emp.id;
-    }
+    this.punchForm.employeeId = id;
     this.generateMuster();
     setTimeout(() => {
       const rosterEl = document.getElementById('roster-emp-' + id);
@@ -3104,19 +3070,25 @@ export class AttendanceComponent implements OnInit, AfterViewInit, OnDestroy {
   }
 
   protected prevEmployee(): void {
-    const list = this.employees();
-    if (list.length === 0) return;
-    let idx = this.currentEmployeeIndex() - 1;
-    if (idx < 0) idx = list.length - 1;
-    this.selectEmployeeFromSidebar(list[idx].id);
+    this.stepEmployee(-1);
   }
 
   protected nextEmployee(): void {
-    const list = this.employees();
-    if (list.length === 0) return;
-    let idx = this.currentEmployeeIndex() + 1;
-    if (idx >= list.length) idx = 0;
-    this.selectEmployeeFromSidebar(list[idx].id);
+    this.stepEmployee(1);
+  }
+
+  private stepEmployee(by: 1 | -1): void {
+    const rows = this.roster.rows();
+    const next = rows.findIndex((r) => r.id === this.selectedMusterEmpId()) + by;
+    if (rows[next]) {
+      this.selectEmployeeFromSidebar(rows[next].id);
+      return;
+    }
+    const page = this.rosterPage() + by;
+    if (page < 1 || page > this.rosterPages()) return;
+    this.stepTo = by > 0 ? 'first' : 'last';
+    this.stepping = true;
+    this.rosterPage.set(page);
   }
 
   protected prevDay(): void {
@@ -3194,42 +3166,18 @@ export class AttendanceComponent implements OnInit, AfterViewInit, OnDestroy {
     list.scrollBy({ top: own.top - box.top - (box.height - own.height) / 2, behavior });
   }
 
-  protected getEmpTodayCheckIn(employeeId: string): string {
-    const row = this.dailyRows().find((r) => r.id === employeeId);
-    return row?.checkIn && row.checkIn !== '—' ? row.checkIn : '—';
+  protected isWorkingNow(row: DynamicAttendanceRow): boolean {
+    return row.checkIn !== '—' && row.checkOut === '—' && row.date === this.todayIso();
   }
 
-  protected isEmpOnTime(employeeId: string): boolean {
-    const row = this.dailyRows().find((r) => r.id === employeeId);
-    return !!(row && row.status === 'Present' && row.checkIn && row.checkIn !== '—' && !this.isLateCheckIn(row.checkIn));
+  protected rosterTooltip(row: DynamicAttendanceRow): string {
+    if (row.checkIn === '—') return row.status === 'Off' ? 'Day off' : row.status;
+    if (row.checkOut === '—') return `Clocked in at ${row.checkIn}${row.status === 'Late' ? ' (late)' : ''}`;
+    return `Clocked out at ${row.checkOut}`;
   }
 
-  protected isEmpLate(employeeId: string): boolean {
-    const row = this.dailyRows().find((r) => r.id === employeeId);
-    return !!(row && (row.status === 'Late' || (row.checkIn && this.isLateCheckIn(row.checkIn))));
-  }
-
-  protected isEmpPresent(employeeId: string): boolean {
-    const row = this.dailyRows().find((r) => r.id === employeeId);
-    return !!(row && (row.status === 'Present' || row.status === 'Late'));
-  }
-
-  protected isEmpActive(employeeId: string): boolean {
-    const row = this.dailyRows().find((r) => r.id === employeeId);
-    if (!row) return false;
-    const hasIn = !!(row.checkIn && row.checkIn !== '—');
-    const hasOut = !!(row.checkOut && row.checkOut !== '—');
-    return hasIn && !hasOut;
-  }
-
-  protected getEmpStatusTooltip(employeeId: string): string {
-    const row = this.dailyRows().find((r) => r.id === employeeId);
-    if (!row || !row.checkIn || row.checkIn === '—') return 'Offline / Not Checked In';
-    if (!row.checkOut || row.checkOut === '—') {
-      const lateStr = this.isLateCheckIn(row.checkIn) ? ' (Late Arrival)' : '';
-      return `Active • Clocked In at ${row.checkIn}${lateStr}`;
-    }
-    return `Clocked Out at ${row.checkOut}`;
+  private todayIso(): string {
+    return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
   }
 
   protected isOvertimeApproved(dateStr: string): boolean {
@@ -3266,8 +3214,11 @@ export class AttendanceComponent implements OnInit, AfterViewInit, OnDestroy {
     const emp = this.selectedEmployee();
     const todayStr = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
 
+    const asked = `${empId}|${this.selectedMusterMonth()}`;
     this.api.muster(empId, year, month).subscribe({
       next: (data: MonthlyMusterDay[]) => {
+        // A slow answer for a person or month that is no longer chosen is ignored.
+        if (asked !== `${this.selectedMusterEmpId()}|${this.selectedMusterMonth()}`) return;
         const mapped: MusterDay[] = (data || []).map((d) => {
           const dateObj = new Date(d.date + 'T00:00:00');
           const dayNum = dateObj.getDate();
@@ -3291,10 +3242,9 @@ export class AttendanceComponent implements OnInit, AfterViewInit, OnDestroy {
           const outTime12 = this.formatTime12(d.checkOut);
 
           const workHours = d.workHours || 0;
-          // A half day starts later or ends earlier by nature, so it is neither late nor an early exit.
-          const isHalfDay = d.status === 'HalfDay';
-          const isLateIn = !isHalfDay && !!(d.checkIn && this.isLateCheckIn(d.checkIn));
-          const isEarlyOut = !isHalfDay && !!(d.checkOut && this.isEarlyCheckOut(d.checkOut));
+          // The server decides from the employee's own shift, so every page shows the same.
+          const isLateIn = d.status === 'Late';
+          const isEarlyOut = !!d.isEarlyOut;
 
           let dayStatusBadge: 'FD' | 'HD' | 'WK' | 'AB' | 'LV' | 'HL' | 'OD' | '—' = 'FD';
           let dayStatusColor = 'var(--success-text)';
@@ -3316,6 +3266,9 @@ export class AttendanceComponent implements OnInit, AfterViewInit, OnDestroy {
             dayStatusBadge = 'AB';
             dayStatusColor = 'var(--danger-text)';
             dayStatusBg = 'var(--danger-soft)';
+          } else if (d.status === 'Late') {
+            dayStatusColor = 'var(--warning-text)';
+            dayStatusBg = 'var(--warning-soft)';
           } else if (d.status === 'HalfDay') {
             dayStatusBadge = 'HD';
             dayStatusColor = 'var(--warning-text)';
@@ -3329,47 +3282,34 @@ export class AttendanceComponent implements OnInit, AfterViewInit, OnDestroy {
           // Attendance Status Icon
           let attendanceIcon: 'P' | 'A' | 'L' | '⚠️' | '—' = '—';
           let attendanceIconClass = 'status-box-gray';
-          if ((d.status === 'Present' || hasWorkActivity) && (!d.checkOut || d.checkOut === '—')) {
+          const working = ['Present', 'Late', 'HalfDay'].includes(d.status);
+          const stillIn = isToday && working && !!d.checkIn && !d.checkOut;
+          if (working && !d.checkOut) {
             attendanceIcon = '⚠️';
             attendanceIconClass = 'status-box-warn';
-          } else if (d.status === 'Present' || hasWorkActivity) {
-            attendanceIcon = isLateIn ? 'L' : 'P';
-            attendanceIconClass = isLateIn ? 'status-box-warn' : 'status-box-success';
-          } else if (d.status === 'Absent') {
-            attendanceIcon = 'A';
-            attendanceIconClass = 'status-box-danger';
           } else if (d.status === 'Late') {
             attendanceIcon = 'L';
             attendanceIconClass = 'status-box-warn';
+          } else if (working) {
+            attendanceIcon = 'P';
+            attendanceIconClass = 'status-box-success';
+          } else if (d.status === 'Absent') {
+            attendanceIcon = 'A';
+            attendanceIconClass = 'status-box-danger';
           }
 
-          // Action Status
-          let actionStatus = 'Present (P)';
-          if ((d.status === 'Present' || hasWorkActivity) && (!d.checkOut || d.checkOut === '—')) {
-            actionStatus = 'On Going';
-          } else if (d.status === 'Present' || (hasWorkActivity && d.status !== 'HalfDay')) {
-            actionStatus = d.status === 'Late' || isLateIn ? 'Late' : 'Present (P)';
-          } else if (d.status === 'Weekend' && !hasWorkActivity) {
-            actionStatus = 'Week Off';
-          } else if (d.status === 'Holiday') {
-            actionStatus = 'Holiday';
-          } else if (d.status === 'Late') {
-            actionStatus = 'Late';
-          } else if (d.status === 'Absent') {
-            actionStatus = 'Absent (A)';
-          } else if (d.status === 'HalfDay') {
-            actionStatus = 'Half Day';
-          } else if (d.status === 'OnLeave') {
-            actionStatus = 'On Leave';
-          } else {
-            // Nothing was recorded, so it must not look like a present day. The server sends past days without
-            // a record as Absent, except the ones before the employee joined.
-            actionStatus = isFuture ? 'Scheduled' : isToday ? 'No Punch Yet' : 'Before Joining';
-          }
+          // The status in words, always the one the server saved. Nothing recorded must not look like a present day:
+          // the server sends past days without a record as Absent, except the ones before the employee joined.
+          const statusWords: Record<string, string> = {
+            Present: 'Present (P)', Late: 'Late', HalfDay: 'Half Day', Absent: 'Absent (A)', OnLeave: 'On Leave', Weekend: 'Week Off', Holiday: 'Holiday',
+          };
+          const actionStatus = stillIn
+            ? 'On Going'
+            : (statusWords[d.status] ?? (isFuture ? 'Scheduled' : isToday ? 'No Punch Yet' : 'Before Joining'));
 
           // Durations (calculated dynamically from real punches & break minutes)
           const breakMins = d.breakMinutes ?? 0;
-          const breakHoursStr = breakMins > 0 ? this.formatMinutesToHM(breakMins) : (workHours >= 5 ? '01 H : 00 M' : '00 H : 00 M');
+          const breakHoursStr = breakMins > 0 ? this.formatMinutesToHM(breakMins) : '00 H : 00 M';
           const effectiveWorkHours = workHours > 0 ? workHours : 0;
           const productiveHoursStr = effectiveWorkHours > 0 ? this.formatDuration(effectiveWorkHours) : '—';
           const totalShiftHours = effectiveWorkHours + (breakMins / 60.0);
@@ -4024,27 +3964,6 @@ export class AttendanceComponent implements OnInit, AfterViewInit, OnDestroy {
     return `${String(h).padStart(2, '0')} H : ${String(m).padStart(2, '0')} M`;
   }
 
-  private isLateCheckIn(timeStr: string): boolean {
-    if (!timeStr) return false;
-    const parts = timeStr.split(':');
-    if (parts.length >= 2) {
-      const h = parseInt(parts[0], 10);
-      const m = parseInt(parts[1], 10);
-      return h > 9 || (h === 9 && m > 30);
-    }
-    return false;
-  }
-
-  private isEarlyCheckOut(timeStr: string): boolean {
-    if (!timeStr) return false;
-    const parts = timeStr.split(':');
-    if (parts.length >= 2) {
-      const h = parseInt(parts[0], 10);
-      return h < 17;
-    }
-    return false;
-  }
-
   private isLateCheckOut(timeStr: string): boolean {
     if (!timeStr) return false;
     const parts = timeStr.split(':');
@@ -4066,7 +3985,7 @@ export class AttendanceComponent implements OnInit, AfterViewInit, OnDestroy {
 
   /** Only a day that already has both times can be saved as it is. */
   protected regUnchanged(): boolean {
-    return this.canReg() && this.regLoaded && !this.savedReg.changed(this.newReg);
+    return this.regIsDirect() && this.regLoaded && !this.savedReg.changed(this.newReg);
   }
 
   protected openRegularizeForDay(day: MusterDay): void {
@@ -4111,9 +4030,8 @@ export class AttendanceComponent implements OnInit, AfterViewInit, OnDestroy {
   protected openQuickPunchModal(): void {
     if (this.tab() === 'muster' && this.selectedMusterEmpId()) {
       this.punchForm.employeeId = this.selectedMusterEmpId();
-    } else if (this.employees().length > 0 && !this.punchForm.employeeId) {
-      this.punchForm.employeeId = this.employees()[0].id;
     }
+    if (this.session.isOwnRequest(this.punchForm.employeeId)) this.punchForm.employeeId = '';
     this.setPunchNow();
     if (this.tab() === 'daily' && this.filterDate()) {
       this.punchForm.punchDate = this.filterDate();
@@ -4215,23 +4133,7 @@ export class AttendanceComponent implements OnInit, AfterViewInit, OnDestroy {
         }
       },
       error: () => {
-        const match = this.dailyRows().find((r) => r.id === targetId);
-        const isWorking = match && match.checkIn && match.checkIn !== '—' && (!match.checkOut || match.checkOut === '—');
-        this.currentEmpTracking.set({
-          badgeText: isWorking ? 'Clocked In' : 'Not Clocked In',
-          badgeColor: isWorking ? '#10b981' : '#64748b',
-          shiftName: 'General Shift',
-          shiftTiming: '09:00 AM – 06:00 PM',
-          firstCheckIn: match?.checkIn && match.checkIn !== '—' ? match.checkIn : '—',
-          workedHours: match?.workHours ? `${match.workHours}h` : '00h 00m',
-          breakTime: match?.breakMinutes ? `${match.breakMinutes}m` : '00m',
-          lastPunch: match?.checkIn && match.checkIn !== '—' ? `${match.checkIn} (Clock In)` : '—',
-          punchesCount: isWorking ? 1 : 0,
-          canClockIn: true,
-          canClockOut: true,
-          loading: false,
-        });
-        this.punchForm.punchType = isWorking ? 'ClockOut' : 'ClockIn';
+        this.currentEmpTracking.update((prev) => ({ ...prev, loading: false }));
       },
     });
   }
@@ -4241,9 +4143,8 @@ export class AttendanceComponent implements OnInit, AfterViewInit, OnDestroy {
     this.manualForm.date = this.filterDate() || today;
     if (this.tab() === 'muster' && this.selectedMusterEmpId()) {
       this.manualForm.employeeId = this.selectedMusterEmpId();
-    } else if (this.employees().length > 0 && !this.manualForm.employeeId) {
-      this.manualForm.employeeId = this.employees()[0].id;
     }
+    if (this.session.isOwnRequest(this.manualForm.employeeId)) this.manualForm.employeeId = '';
     this.manualForm.status = 'Present';
     this.manualForm.checkIn = '09:00';
     this.manualForm.checkOut = '18:00';
@@ -4388,7 +4289,7 @@ export class AttendanceComponent implements OnInit, AfterViewInit, OnDestroy {
       workHours: p.workHours ?? 0,
       status: p.status || 'Present',
       device: 'Face Terminal / Web',
-      dayStatusBadge: isLate ? 'HD' : 'FD',
+      dayStatusBadge: 'FD',
       dayStatusColor: isLate ? 'var(--warning-text)' : 'var(--success-text)',
       dayStatusBg: isLate ? 'var(--warning-soft)' : 'var(--success-soft)',
     };
@@ -4431,27 +4332,10 @@ export class AttendanceComponent implements OnInit, AfterViewInit, OnDestroy {
     if (this.tab() === 'muster') {
       const emp = this.selectedEmployee();
       const headers = ['Date', 'Day', 'Status', 'In Time', 'Out Time', 'Worked', 'Break', 'Extra Time', 'Shift'];
-      const rows = this.musterDays().map((d) =>
-        [
-          `"${d.dateFormatted}"`,
-          d.dayOfWeek,
-          d.actionStatus,
-          d.inTime,
-          d.outTime,
-          `"${d.productiveHoursStr}"`,
-          `"${d.breakHoursStr}"`,
-          `"${d.extraTimeStr}"`,
-          `"${d.shiftName}"`,
-        ].join(',')
-      );
-      const csv = [headers.join(','), ...rows].join('\n');
-      const blob = new Blob([csv], { type: 'text/csv' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `Muster_${emp?.employeeCode || 'EMP'}_${this.selectedMusterMonth()}.csv`;
-      a.click();
-      URL.revokeObjectURL(url);
+      const rows = this.musterDays().map((d) => [
+        d.dateFormatted, d.dayOfWeek, d.actionStatus, d.inTime, d.outTime, d.productiveHoursStr, d.breakHoursStr, d.extraTimeStr, d.shiftName,
+      ]);
+      downloadCsv(`Muster_${emp?.employeeCode || 'EMP'}_${this.selectedMusterMonth()}.csv`, headers, rows);
       this.toast.show(`Monthly muster for ${emp?.fullName || 'employee'} exported to CSV`);
       return;
     }
@@ -4464,27 +4348,23 @@ export class AttendanceComponent implements OnInit, AfterViewInit, OnDestroy {
 
   private downloadDailyCsv(records: DynamicAttendanceRow[]): void {
     const headers = ['Employee Code', 'Employee Name', 'Department', 'Date', 'Check In', 'Check Out', 'Hours', 'Status'];
-    const rows = records.map((r) =>
-      [r.employeeCode, `"${r.employeeName}"`, `"${r.department}"`, r.date, r.checkIn, r.checkOut, r.workHours, r.status].join(',')
-    );
-    const csv = [headers.join(','), ...rows].join('\n');
-    const blob = new Blob([csv], { type: 'text/csv' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `Attendance_${this.filterDate()}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
+    const rows = records.map((r) => [r.employeeCode, r.employeeName, r.department, r.date, r.checkIn, r.checkOut, r.workHours, r.status]);
+    downloadCsv(`Attendance_${this.filterDate()}.csv`, headers, rows);
     this.toast.show('Attendance exported to CSV');
   }
 
-  protected onRegEmpChange(empId: string): void {
-    const e = this.employees().find((x) => x.id === empId);
-    if (e) {
-      this.newReg.employeeName = e.fullName;
-    }
-    this.applyRegShiftModeTimings(this.newReg.shiftMode);
+  /** HR corrects others with Manual Attendance. A request is only for their own day, which someone else approves. */
+  protected canRequestOwn(): boolean {
+    return this.canReg() && this.session.isOwnRequest(this.session.user()?.employeeId);
   }
+
+  /** True when saving changes the attendance at once, false when it goes to someone else for approval. */
+  protected regIsDirect(): boolean {
+    return this.canReg() && !this.session.isOwnRequest(this.newReg.employeeId);
+  }
+
+  /** The user's own row, for the times of their shift. */
+  private readonly regPerson = signal<EmployeeListItem | null>(null);
 
   private loadShiftTemplates(): void {
     if (this.session.isTeamManager()) return;
@@ -4512,9 +4392,10 @@ export class AttendanceComponent implements OnInit, AfterViewInit, OnDestroy {
     fullDayHours: number;
     halfDayHours: number;
   } {
-    const emp = this.employees().find((e) => e.id === empId);
+    const emp = [this.selectedEmployee(), this.regPerson()].find((e) => e?.id === empId);
     const templates = this.shiftTemplates();
     const match =
+      (emp?.shiftId && templates.find((t) => t.id === emp.shiftId)) ||
       (emp?.department && templates.find((t) => (t.departmentName || '').toLowerCase() === emp.department.toLowerCase())) ||
       templates.find((t) => t.isDefault) ||
       templates[0];
@@ -4588,10 +4469,18 @@ export class AttendanceComponent implements OnInit, AfterViewInit, OnDestroy {
 
   protected openRegModal(): void {
     this.regLoaded = false;
-    if (this.employees().length > 0 && !this.newReg.employeeId) {
-      this.newReg.employeeId = this.selectedMusterEmpId() || this.employees()[0].id;
-      this.newReg.employeeName = this.selectedEmployee()?.fullName || this.employees()[0].fullName;
-    }
+    const id = this.session.user()?.employeeId;
+    if (!id) return;
+    this.newReg.employeeId = id;
+    this.newReg.employeeName = this.session.user()?.name ?? '';
+    this.newReg.date = this.todayIso();
+    this.api.employees({ id, page: 1, pageSize: 1 }).subscribe({
+      next: (res) => {
+        this.regPerson.set(res.items[0] ?? null);
+        this.applyRegShiftModeTimings(this.newReg.shiftMode);
+      },
+      error: () => {},
+    });
     if (!this.newReg.reason) {
       this.newReg.reason = 'Attendance Regularization';
     }
@@ -4638,7 +4527,7 @@ export class AttendanceComponent implements OnInit, AfterViewInit, OnDestroy {
           }
         },
         error: (err) => {
-          this.toast.show(err?.error?.message || 'Failed to submit regularization request', 'danger');
+          this.toast.show(extractApiError(err, 'Failed to submit regularization request'), 'danger');
         },
       });
   }

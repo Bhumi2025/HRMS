@@ -1,6 +1,7 @@
 import { CommonModule } from '@angular/common';
 import { Component, OnInit, computed, inject, signal } from '@angular/core';
 import { DomSanitizer, SafeResourceUrl } from '@angular/platform-browser';
+import { DocumentDto } from '../../core/api/api.models';
 import { ApiService } from '../../core/api/api.service';
 import { IconDirective } from '../../core/icons/icon.directive';
 import { ToastService } from '../../core/services/toast.service';
@@ -8,7 +9,10 @@ import { ConfirmDialogService } from '../../core/services/confirm-dialog.service
 import { UiService } from '../../core/services/ui.service';
 import { ACCEPT_DOC_TYPES, validateDocumentFile } from '../../core/utils/file-validator';
 import { SelectComponent, SelectOption } from '../../shared/select.component';
-import { TablePaginationComponent, paginateSlice } from '../../shared/table-pagination.component';
+import { EmployeeSelectComponent } from '../../shared/employee-select.component';
+import { serverPage } from '../../core/server-page';
+import { map } from 'rxjs';
+import { TablePaginationComponent } from '../../shared/table-pagination.component';
 import { NoAutofillDirective } from '../../shared/no-autofill.directive';
 
 interface DocumentRow {
@@ -27,7 +31,7 @@ interface DocumentRow {
 /** Document Management — ported from pages/documents.html. */
 @Component({
   selector: 'app-documents',
-  imports: [CommonModule, IconDirective, SelectComponent, TablePaginationComponent, NoAutofillDirective],
+  imports: [CommonModule, IconDirective, SelectComponent, EmployeeSelectComponent, TablePaginationComponent, NoAutofillDirective],
   template: `
     <div class="page-header-row">
       <div>
@@ -71,7 +75,7 @@ interface DocumentRow {
             </tr>
           </thead>
           <tbody>
-            @for (r of paginatedDocs(); track r.n + r.doc) {
+            @for (r of rows.rows(); track r.id) {
               <tr>
                 <td>
                   <div class="table-avatar">
@@ -103,7 +107,7 @@ interface DocumentRow {
           </tbody>
         </table>
       </div>
-      <app-table-pagination [total]="filtered().length" [page]="page()" (pageChange)="page.set($event)" />
+      <app-table-pagination [total]="rows.total()" [page]="page()" (pageChange)="page.set($event)" />
     </div>
 
     <!-- Doc View Modal -->
@@ -191,7 +195,7 @@ interface DocumentRow {
         <div class="modal-body">
           <div class="form-group">
             <label class="form-label">Employee</label>
-            <app-select [options]="employeeOptions()" [value]="uploadEmployee()" (valueChange)="uploadEmployee.set($event)" width="100%" />
+            <app-employee-select [value]="uploadEmployee()" (valueChange)="uploadEmployee.set($event)" [pinned]="companyOption" />
           </div>
           <div class="form-group">
             <label class="form-label">Document Type</label>
@@ -379,7 +383,7 @@ export class DocumentsComponent implements OnInit {
     { v: 'Expired', l: 'Expired' },
   ];
 
-  protected readonly employeeOptions = signal<SelectOption[]>([]);
+  protected readonly companyOption: SelectOption[] = [{ v: 'company', l: 'Company document (for everyone)' }];
 
   protected readonly uploadTypeOptions: SelectOption[] = [
     { v: 'Passport', l: 'Passport' },
@@ -400,20 +404,15 @@ export class DocumentsComponent implements OnInit {
   protected readonly uploading = signal(false);
   protected readonly viewTarget = signal<DocumentRow | null>(null);
 
-  private employeeMap = new Map<string, string>();
-
-  protected readonly rows = signal<DocumentRow[]>([]);
-
-  protected readonly filtered = computed(() => {
-    const q = this.search().toLowerCase();
-    const t = this.type();
-    const s = this.status();
-    return this.rows().filter(
-      (r) => (!q || r.n.toLowerCase().includes(q) || r.doc.toLowerCase().includes(q)) && (!t || r.t === t) && (!s || r.s === s),
-    );
-  });
   protected readonly page = signal(1);
-  protected readonly paginatedDocs = computed(() => paginateSlice(this.filtered(), this.page()));
+  protected readonly rows = serverPage({
+    page: this.page,
+    query: computed(() => ({ search: this.search().trim(), type: this.type(), status: this.status() })),
+    fetch: (query, page, pageSize) =>
+      this.api.page<DocumentDto>('/documents', { ...query, page, pageSize }).pipe(
+        map((res) => ({ total: res.total, items: res.items.map((d) => this.toRow(d)) })),
+      ),
+  });
 
   protected readonly acceptDocTypes = ACCEPT_DOC_TYPES;
 
@@ -461,8 +460,11 @@ export class DocumentsComponent implements OnInit {
   protected submitUpload(): void {
     const file = this.selectedFile();
     const type = this.uploadType();
-    const empName = this.uploadEmployee();
-    const empId = this.employeeMap.get(empName);
+    if (!this.uploadEmployee()) {
+      this.toast.show('Choose an employee, or Company document.', 'danger');
+      return;
+    }
+    const empId = this.uploadEmployee() === 'company' ? null : this.uploadEmployee();
 
     const documentType = type === 'Visa' || type === 'Work Permit'
       ? 'Legal'
@@ -497,7 +499,7 @@ export class DocumentsComponent implements OnInit {
                 this.uploading.set(false);
                 this.closeUploadModal();
                 this.toast.show('Document uploaded and saved successfully!', 'success');
-                this.loadDocuments();
+                this.rows.reload();
                 this.loadSummary();
               },
               error: (err) => {
@@ -529,7 +531,7 @@ export class DocumentsComponent implements OnInit {
             this.uploading.set(false);
             this.closeUploadModal();
             this.toast.show('Document record created!', 'success');
-            this.loadDocuments();
+            this.rows.reload();
             this.loadSummary();
           },
           error: (err) => {
@@ -542,25 +544,6 @@ export class DocumentsComponent implements OnInit {
 
   ngOnInit(): void {
     this.loadSummary();
-    this.loadDocuments();
-    this.loadEmployees();
-  }
-
-  private loadEmployees(): void {
-    this.api.employees({ pageSize: 100 }).subscribe({
-      next: (res) => {
-        this.employeeMap = new Map((res.items || []).map((e) => [e.fullName, e.id]));
-        const list = (res.items || []).map((e) => ({
-          v: e.fullName,
-          l: e.fullName,
-        }));
-        this.employeeOptions.set(list);
-        if (list.length > 0 && !this.uploadEmployee()) {
-          this.uploadEmployee.set(list[0].v);
-        }
-      },
-      error: () => { },
-    });
   }
 
   private loadSummary(): void {
@@ -576,27 +559,19 @@ export class DocumentsComponent implements OnInit {
     });
   }
 
-  private loadDocuments(): void {
-    this.api.documents().subscribe({
-      next: (documents) =>
-        this.rows.set(
-          (documents || []).map((d) => ({
-            id: d.id,
-            n: d.employeeName ?? 'Company',
-            doc: d.name,
-            t: d.type,
-            iss: d.issueDate ? this.formatDate(d.issueDate) : ' · ',
-            exp: d.expiryDate ? this.formatDate(d.expiryDate) : ' · ',
-            days: d.daysLeft ?? 0,
-            s: d.status as DocumentRow['s'],
-            fileUrl: d.fileUrl,
-            fileSize: d.fileSize,
-          })),
-        ),
-      error: () => {
-        this.rows.set([]);
-      },
-    });
+  private toRow(d: DocumentDto): DocumentRow {
+    return {
+      id: d.id,
+      n: d.employeeName ?? 'Company',
+      doc: d.name,
+      t: d.type,
+      iss: d.issueDate ? this.formatDate(d.issueDate) : ' · ',
+      exp: d.expiryDate ? this.formatDate(d.expiryDate) : ' · ',
+      days: d.daysLeft ?? 0,
+      s: d.status as DocumentRow['s'],
+      fileUrl: d.fileUrl,
+      fileSize: d.fileSize,
+    };
   }
 
   private formatDate(value: string): string {
@@ -733,7 +708,7 @@ export class DocumentsComponent implements OnInit {
           this.toast.show(`Document "${docName}" removed successfully.`, 'success');
           this.ui.close('docViewModal');
           this.viewTarget.set(null);
-          this.loadDocuments();
+          this.rows.reload();
           this.loadSummary();
         },
         error: (err) => {
@@ -741,7 +716,6 @@ export class DocumentsComponent implements OnInit {
         },
       });
     } else {
-      this.rows.update((list) => list.filter((x) => x !== r));
       this.ui.close('docViewModal');
       this.viewTarget.set(null);
       this.toast.show(`Document "${docName}" removed.`, 'success');

@@ -1,3 +1,4 @@
+import { downloadCsv } from '../../core/utils/csv.util';
 import { CommonModule } from '@angular/common';
 import { Component, OnInit, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
@@ -16,6 +17,7 @@ import { IconDirective } from '../../core/icons/icon.directive';
 import { CurrencyService } from '../../core/services/currency.service';
 import { ToastService } from '../../core/services/toast.service';
 import { SelectComponent, SelectOption } from '../../shared/select.component';
+import { EmployeeSelectComponent } from '../../shared/employee-select.component';
 import { TablePaginationComponent, paginateSlice } from '../../shared/table-pagination.component';
 
 interface PayrollReport {
@@ -64,7 +66,7 @@ interface OtReport {
 /** Reports — Analytics, Daily Punch, Muster, Working Hours, Leave Taken, and Payroll Exports. */
 @Component({
   selector: 'app-reports',
-  imports: [CommonModule, FormsModule, IconDirective, SelectComponent, TablePaginationComponent],
+  imports: [CommonModule, FormsModule, IconDirective, SelectComponent, EmployeeSelectComponent, TablePaginationComponent],
   template: `
     <div class="flex justify-between items-center" style="margin-bottom: 15px; flex-wrap: wrap; gap: 10px;">
       <div>
@@ -104,7 +106,7 @@ interface OtReport {
               <app-select [options]="monthAllOptions" [value]="payMonth()" (valueChange)="payMonth.set($event); payrollPage.set(1)" width="130px" />
               <app-select [options]="yearOptions()" [value]="year()" (valueChange)="year.set($event); payrollPage.set(1)" width="120px" />
               <app-select [options]="departmentFilterOptions()" [value]="payDeptId()" (valueChange)="payDeptId.set($event); payrollPage.set(1)" width="170px" />
-              <app-select [options]="employeeFilterOptions()" [value]="payEmpId()" (valueChange)="payEmpId.set($event); payrollPage.set(1)" width="190px" />
+              <app-employee-select [pinned]="everyone" [value]="payEmpId()" (valueChange)="payEmpId.set($event); payrollPage.set(1)" width="190px" />
             </div>
           </div>
           <div class="mobile-scroll-hint">
@@ -204,7 +206,7 @@ interface OtReport {
             <div style="display: flex; gap: 8px; flex-wrap: wrap;">
               <app-select [options]="monthOptions" [value]="attMonth()" (valueChange)="attMonth.set($event); attendPage.set(1)" width="140px" />
               <app-select [options]="yearNumOptions()" [value]="attYear()" (valueChange)="attYear.set($event); attendPage.set(1)" width="110px" />
-              <app-select [options]="employeeFilterOptions()" [value]="attEmployeeId()" (valueChange)="attEmployeeId.set($event); attendPage.set(1)" width="200px" />
+              <app-employee-select [pinned]="everyone" [value]="attEmployeeId()" (valueChange)="attEmployeeId.set($event); attendPage.set(1)" width="200px" />
             </div>
           </div>
           <div class="mobile-scroll-hint">
@@ -259,7 +261,7 @@ interface OtReport {
             <div class="card-title">Daily Punch Report · {{ dailyDate() }}</div>
             <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
               <input class="form-control" type="date" [ngModel]="dailyDate()" (ngModelChange)="dailyDate.set($event); dailyPunchPage.set(1)" style="width: 155px; font-size: 13px;" />
-              <app-select [options]="employeeFilterOptions()" [value]="dailyEmployeeId()" (valueChange)="dailyEmployeeId.set($event); dailyPunchPage.set(1)" width="200px" />
+              <app-employee-select [pinned]="everyone" [value]="dailyEmployeeId()" (valueChange)="dailyEmployeeId.set($event); dailyPunchPage.set(1)" width="200px" />
             </div>
           </div>
           <div class="table-wrap">
@@ -313,7 +315,7 @@ interface OtReport {
               <app-select [options]="monthOptions" [value]="attMonth()" (valueChange)="attMonth.set($event); musterPage.set(1)" width="140px" />
               <app-select [options]="yearNumOptions()" [value]="attYear()" (valueChange)="attYear.set($event); musterPage.set(1)" width="110px" />
               <app-select [options]="departmentFilterOptions()" [value]="attDepartmentId()" (valueChange)="attDepartmentId.set($event); musterPage.set(1)" width="170px" />
-              <app-select [options]="employeeFilterOptions()" [value]="attEmployeeId()" (valueChange)="attEmployeeId.set($event); musterPage.set(1)" width="200px" />
+              <app-employee-select [pinned]="everyone" [value]="attEmployeeId()" (valueChange)="attEmployeeId.set($event); musterPage.set(1)" width="200px" />
             </div>
           </div>
           <div class="table-wrap">
@@ -371,7 +373,7 @@ interface OtReport {
             <div class="card-title">Leave Taken Report · {{ leaveYear() }}</div>
             <div style="display: flex; gap: 8px; flex-wrap: wrap;">
               <app-select [options]="yearNumOptions()" [value]="leaveYear()" (valueChange)="leaveYear.set($event); leavePage.set(1)" width="110px" />
-              <app-select [options]="employeeFilterOptions()" [value]="leaveEmployeeId()" (valueChange)="leaveEmployeeId.set($event); leavePage.set(1)" width="200px" />
+              <app-employee-select [pinned]="everyone" [value]="leaveEmployeeId()" (valueChange)="leaveEmployeeId.set($event); leavePage.set(1)" width="200px" />
             </div>
           </div>
           <div class="mobile-scroll-hint">
@@ -544,7 +546,7 @@ export class ReportsComponent implements OnInit {
   protected readonly leaveYear = signal(String(new Date().getFullYear()));
   protected readonly leaveEmployeeId = signal('');
 
-  protected readonly employeeFilterOptions = signal<SelectOption[]>([{ v: '', l: 'All Employees' }]);
+  protected readonly everyone: SelectOption[] = [{ v: '', l: 'All Employees' }];
 
   protected readonly monthOptions: SelectOption[] = [
     { v: '1', l: 'January' },
@@ -740,16 +742,6 @@ export class ReportsComponent implements OnInit {
   }
 
   ngOnInit(): void {
-    this.api.employees({ page: 1, pageSize: 500 }).subscribe({
-      next: (res) => {
-        this.employeeFilterOptions.set([
-          { v: '', l: 'All Employees' },
-          ...(res?.items || []).map((e) => ({ v: e.id, l: `${e.fullName} (${e.employeeCode})` })),
-        ]);
-      },
-      error: () => { },
-    });
-
     this.api.reportsPayroll().subscribe({
       next: (rows) => {
         this.payrollRows.set(
@@ -818,15 +810,7 @@ export class ReportsComponent implements OnInit {
     if (!ds) {
       return this.exportActiveTab();
     }
-    const esc = (v: string | number) => `"${String(v ?? '').replace(/"/g, '""')}"`;
-    const csv = [ds.headers.map(esc).join(','), ...ds.rows.map((r) => r.map(esc).join(','))].join('\n');
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `HRMS_${ds.title.replace(/\s+/g, '_')}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
+    downloadCsv(`HRMS_${ds.title.replace(/\s+/g, '_')}.csv`, ds.headers, ds.rows);
   }
 
   protected async exportActivePdf(): Promise<void> {
@@ -836,21 +820,84 @@ export class ReportsComponent implements OnInit {
       return;
     }
     const { jsPDF } = await import('jspdf');
-    const doc = new jsPDF({ orientation: 'landscape' });
-    doc.setFontSize(14);
-    doc.text(`HRMS - ${ds.title}`, 14, 16);
-    doc.setFontSize(9);
-    let y = 26;
-    doc.text(ds.headers.join(' | '), 14, y);
-    y += 6;
-    for (const row of ds.rows.slice(0, 35)) {
-      doc.text(row.join(' | ').slice(0, 140), 14, y);
-      y += 6;
-      if (y > 190) {
-        doc.addPage();
-        y = 16;
+    const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+    const pageWidth = doc.internal.pageSize.getWidth();
+    const pageHeight = doc.internal.pageSize.getHeight();
+    const margin = 12;
+    const tableWidth = pageWidth - margin * 2;
+    const colCount = ds.headers.length;
+
+    // Give text-heavy columns slightly more width than numeric/short columns
+    const weights = ds.headers.map((h) => {
+      const lower = h.toLowerCase();
+      if (lower.includes('employee') || lower.includes('department')) return 1.8;
+      if (lower.includes('code') || lower.includes('status') || lower.includes('month')) return 1.0;
+      return 0.9;
+    });
+    const totalWeight = weights.reduce((a, b) => a + b, 0);
+    const colWidths = weights.map((w) => (w / totalWeight) * tableWidth);
+
+    const drawHeader = (startY: number): number => {
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(13);
+      doc.setTextColor(15, 23, 42);
+      doc.text(`HRMS - ${ds.title}`, margin, startY);
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(8.5);
+      doc.setTextColor(100, 116, 139);
+      doc.text(`Period: ${this.reportPeriod()}   |   Total Records: ${ds.rows.length}`, margin, startY + 5);
+
+      const headerY = startY + 9;
+      const headerH = 8;
+      doc.setFillColor(30, 41, 59);
+      doc.rect(margin, headerY, tableWidth, headerH, 'F');
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(8);
+      doc.setTextColor(255, 255, 255);
+
+      let x = margin;
+      for (let i = 0; i < colCount; i++) {
+        const w = colWidths[i];
+        doc.text(String(ds.headers[i]), x + 2, headerY + 5.3, { maxWidth: w - 4 });
+        x += w;
       }
+      return headerY + headerH;
+    };
+
+    let y = drawHeader(12);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8);
+
+    for (let rIdx = 0; rIdx < ds.rows.length; rIdx++) {
+      const row = ds.rows[rIdx];
+      const cellLines = row.map((cell, i) => doc.splitTextToSize(String(cell ?? ''), colWidths[i] - 4) as string[]);
+      const maxLines = Math.max(1, ...cellLines.map((l) => l.length));
+      const rowH = maxLines * 4.2 + 3.2;
+
+      if (y + rowH > pageHeight - 12) {
+        doc.addPage();
+        y = drawHeader(12);
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(8);
+      }
+
+      if (rIdx % 2 === 1) {
+        doc.setFillColor(248, 250, 252);
+        doc.rect(margin, y, tableWidth, rowH, 'F');
+      }
+
+      doc.setDrawColor(226, 232, 240);
+      doc.setTextColor(30, 41, 59);
+      let x = margin;
+      for (let i = 0; i < colCount; i++) {
+        const w = colWidths[i];
+        doc.rect(x, y, w, rowH, 'S');
+        doc.text(cellLines[i], x + 2, y + 4.8);
+        x += w;
+      }
+      y += rowH;
     }
+
     doc.save(`HRMS_${ds.title.replace(/\s+/g, '_')}.pdf`);
   }
 

@@ -36,47 +36,13 @@
 <div class="payslip-controls-bar">
   <!-- Employee Selector -->
   <div class="payslip-control-wrap">
-    <button
-      (click)="empDropdownOpen.update((v) => !v); monthOpen.set(false); $event.stopPropagation()"
-      style="display: flex; align-items: center; gap: 10px; padding: 9px 16px; background: var(--surface); border: 1.5px solid var(--border); border-radius: 10px; font-size: 13px; font-weight: 600; color: var(--text); cursor: pointer; box-shadow: var(--shadow); min-width: 240px; justify-content: space-between"
-    >
-      <div style="display: flex; align-items: center; gap: 8px">
-        <span [appIcon]="'user'"></span>
-        <span>{{ selectedEmployeeName() }}</span>
-      </div>
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" [style.transform]="empDropdownOpen() ? 'rotate(180deg)' : ''" style="transition: 0.2s; flex-shrink: 0">
-        <polyline points="6 9 12 15 18 9" />
-      </svg>
-    </button>
-    @if (empDropdownOpen()) {
-      <div
-        style="position: absolute; top: calc(100% + 6px); left: 0; background: var(--surface); border: 1.5px solid var(--border); border-radius: 12px; box-shadow: 0 8px 32px rgba(0,0,0,.15); z-index: 1000; min-width: 270px; max-height: 280px; overflow-y: auto; padding: 6px"
-      >
-        @for (emp of employeeList(); track emp.id) {
-          <div
-            (click)="selectEmployee(emp.id); $event.stopPropagation()"
-            style="padding: 9px 12px; border-radius: 8px; font-size: 13px; cursor: pointer; transition: 0.15s; display: flex; align-items: center; justify-content: space-between; gap: 8px"
-            [style.font-weight]="emp.id === selectedEmpId() ? '700' : '500'"
-            [style.color]="emp.id === selectedEmpId() ? 'var(--p)' : 'var(--text)'"
-            [style.background]="emp.id === selectedEmpId() ? 'var(--p-soft)' : 'transparent'"
-          >
-            <div>
-              <div style="font-weight: 600">{{ emp.fullName }}</div>
-              <div style="font-size: 11px; color: var(--muted)">{{ emp.employeeCode }} · {{ emp.department }}</div>
-            </div>
-            @if (emp.id === selectedEmpId()) {
-              <span [appIcon]="'check'" style="color: var(--p)"></span>
-            }
-          </div>
-        }
-      </div>
-    }
+    <app-employee-select width="280px" [value]="selectedEmpId()" (valueChange)="selectEmployee($event)" />
   </div>
 
   <!-- Month selector -->
   <div class="payslip-control-wrap">
     <button
-      (click)="monthOpen.update((v) => !v); empDropdownOpen.set(false); $event.stopPropagation()"
+      (click)="monthOpen.update((v) => !v); $event.stopPropagation()"
       style="display: flex; align-items: center; gap: 10px; padding: 9px 16px; background: var(--surface); border: 1.5px solid var(--border); border-radius: 10px; font-size: 13px; font-weight: 600; color: var(--text); cursor: pointer; box-shadow: var(--shadow); min-width: 160px; justify-content: space-between"
     >
       <span>{{ selectedMonth() || 'Select month' }}</span>
@@ -286,36 +252,8 @@
         <textarea class="form-control" rows="2" [(ngModel)]="customEmailMessage" placeholder="Please find attached your payslip for the month. For queries, contact HR."></textarea>
       </div>
 
-      <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px">
-        <label style="font-size: 13px; font-weight: 700; color: var(--text); display: flex; align-items: center; gap: 8px; cursor: pointer">
-          <input type="checkbox" class="cb" [checked]="allSelected()" (change)="toggleAll($any($event.target).checked)" />
-          Select All Employees
-        </label>
-        <span style="font-size: 12px; color: var(--muted)">{{ selected().size }} selected</span>
-      </div>
-
-      <div style="border: 1px solid var(--border); border-radius: 10px; overflow: hidden; max-height: 220px; overflow-y: auto">
-        @for (recipient of recipients(); track recipient.id) {
-          <label style="display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-bottom: 1px solid var(--border); cursor: pointer">
-            <input
-              type="checkbox"
-              class="cb emp-cb"
-              [checked]="selected().has(recipient.id)"
-              (change)="toggleRecipient(recipient.id, $any($event.target).checked)"
-            />
-            <div class="avatar-placeholder avatar-sm" style="background: var(--p-soft); color: var(--p); flex-shrink: 0">
-              {{ initials(recipient.name) }}
-            </div>
-            <div style="flex: 1; min-width: 0">
-              <div style="font-size: 13px; font-weight: 600; color: var(--text)">{{ recipient.name }}</div>
-              <div style="font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap">
-                {{ recipient.email }}
-              </div>
-            </div>
-            <span style="font-size: 11px; color: var(--muted); flex-shrink: 0">{{ recipient.dept }}</span>
-          </label>
-        }
-      </div>
+      <label class="form-label">Send to ({{ selected().size }} selected)</label>
+      <app-employee-checklist [selected]="selected()" (selectedChange)="selected.set($event)" />
     </div>
     <div class="modal-footer">
       <button class="btn btn-outline" [disabled]="sendingMails()" (click)="ui.close('mailModal')">Cancel</button>

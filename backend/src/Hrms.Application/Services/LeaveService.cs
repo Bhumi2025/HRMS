@@ -143,6 +143,29 @@ public sealed class LeaveService : ILeaveService
     }
 
     /// <summary>Every rule a leave must pass, shared by a new request and an edited one. Returns the days it uses.</summary>
+    public async Task<LeaveDaysDto> CountDaysAsync(Guid? employeeId, DateOnly from, DateOnly to, CancellationToken ct = default)
+    {
+        var id = await ResolveEmployeeIdAsync(employeeId, ct);
+        var employee = await _uow.Employees.GetWithDetailsAsync(id, ct) ?? throw NotFoundException.For("Employee", id);
+        if (to < from || to.DayNumber - from.DayNumber > 366) return new LeaveDaysDto(0, 0, 0, 0, false, []);
+
+        var settings = await _uow.CompanySettings.FirstOrDefaultAsync(_uow.CompanySettings.Query().OrderBy(c => c.CreatedAtUtc), ct);
+        var holidays = await HolidaysOfAsync(employee, from, to, ct);
+        var total = to.DayNumber - from.DayNumber + 1;
+        var weekOffs = Enumerable.Range(0, total).Select(from.AddDays)
+            .Count(d => !holidays.ContainsKey(d) && AttendanceService.IsEmployeeWeekOff(employee, d, settings?.WorkingDaysPerWeek ?? 5.0m));
+        return new LeaveDaysDto(total, holidays.Count, weekOffs, total - holidays.Count - weekOffs, holidays.Count == total, HolidayLabels(holidays));
+    }
+
+    private async Task<Dictionary<DateOnly, Holiday>> HolidaysOfAsync(Employee employee, DateOnly from, DateOnly to, CancellationToken ct) =>
+        OrganizationService.ExpandHolidayMap(
+            (await _uow.Holidays.ToListAsync(_uow.Holidays.Query().Where(h => h.Date <= to && (h.EndDate ?? h.Date) >= from), ct))
+                .Where(h => OrganizationService.HolidayAppliesToEmployee(h, employee)).ToList(), from, to);
+
+    private static List<string> HolidayLabels(Dictionary<DateOnly, Holiday> holidays) =>
+        holidays.Values.GroupBy(h => h.Id).Select(g => g.First()).Select(h =>
+            h.EndDate is { } end && end > h.Date ? $"{h.Name} ({h.Date:MMM d, yyyy} – {end:MMM d, yyyy})" : $"{h.Name} ({h.Date:MMM d, yyyy})").ToList();
+
     private async Task<(LeaveType Type, decimal Days, string? Session)> CheckAsync(
         Employee targetEmp, UpdateLeaveRequest request, Guid? ignoreId, CancellationToken ct)
     {
@@ -183,12 +206,9 @@ public sealed class LeaveService : ILeaveService
         }
         if (!_currentUser.IsHrOrAdmin() && request.FromDate < localToday)
         {
-            throw new ValidationException("Leave cannot be applied for a past date. Please ask HR to record it.");
+            throw new ValidationException("Leave cannot be applied for a past date. Please ask an administrator to record it.");
         }
-        var overlappingHolidays = (await _uow.Holidays.ToListAsync(
-            _uow.Holidays.Query().Where(h => h.Date <= request.ToDate && (h.EndDate ?? h.Date) >= request.FromDate),
-            ct)).Where(h => OrganizationService.HolidayAppliesToEmployee(h, targetEmp)).ToList();
-        var holidayMap = OrganizationService.ExpandHolidayMap(overlappingHolidays, request.FromDate, request.ToDate);
+        var holidayMap = await HolidaysOfAsync(targetEmp, request.FromDate, request.ToDate, ct);
 
         var workingDaysPerWeek = settings?.WorkingDaysPerWeek ?? 5.0m;
         decimal CountLeaveDays(DateOnly from, DateOnly to)
@@ -208,17 +228,7 @@ public sealed class LeaveService : ILeaveService
         }
         if (requestedDays == 0)
         {
-            var holidayLabels = string.Join(", ",
-                holidayMap.Values
-                    .GroupBy(h => h.Id)
-                    .Select(g =>
-                    {
-                        var h = g.First();
-                        var range = h.EndDate is { } e && e > h.Date
-                            ? $"{h.Date:MMM d, yyyy} – {e:MMM d, yyyy}"
-                            : $"{h.Date:MMM d, yyyy}";
-                        return $"{h.Name} ({range})";
-                    }));
+            var holidayLabels = string.Join(", ", HolidayLabels(holidayMap));
             throw new ValidationException(
                 $"Cannot apply for leave on company holiday period: {holidayLabels}. Leave cannot be submitted for dates that are already company holidays.");
         }
@@ -266,7 +276,12 @@ public sealed class LeaveService : ILeaveService
             new UpdateLeaveRequest(request.LeaveTypeId, request.FromDate, request.ToDate, request.Reason, request.IsHalfDay, request.HalfDaySession),
             null, ct);
 
+        // HR applies only for themselves and approves the rest. An administrator can still record leave for anyone.
         var isHrDirect = _currentUser.IsHrOrAdmin() && !await RoleGuard.IsOwnRequestAsync(_uow, _currentUser, employeeId, ct);
+        if (isHrDirect && !RoleGuard.IsAdmin(_currentUser.Role))
+        {
+            throw new ForbiddenException("You can apply for your own leave only. The employee applies for theirs, and you approve it.");
+        }
         var leave = new LeaveRequest
         {
             EmployeeId = employeeId,
@@ -323,29 +338,20 @@ public sealed class LeaveService : ILeaveService
         return await LoadDtoAsync(leave.Id, ct);
     }
 
-    /// <summary>
-    /// Changes a leave. An approved one goes back to Pending, which returns its days to the balance until it is
-    /// approved again.
-    /// </summary>
+    /// <summary>Changes a leave that still waits for a decision. A decided one is final.</summary>
     public async Task<LeaveRequestDto> UpdateAsync(Guid id, UpdateLeaveRequest request, CancellationToken ct = default)
     {
         var leave = await _uow.LeaveRequests.GetWithDetailsAsync(id, ct)
                     ?? throw NotFoundException.For("Leave request", id);
         _currentUser.EnsureCanAccessEmployee(leave.EmployeeId);
 
-        if (leave.Status is not (LeaveStatus.Pending or LeaveStatus.Approved))
+        if (leave.Status == LeaveStatus.Approved)
+        {
+            throw new ConflictException("An approved leave cannot be edited.");
+        }
+        if (leave.Status != LeaveStatus.Pending)
         {
             throw new ConflictException("A rejected or cancelled leave cannot be edited. Please apply again.");
-        }
-
-        var wasApproved = leave.Status == LeaveStatus.Approved;
-        if (wasApproved && !_currentUser.IsHrOrAdmin() && leave.FromDate < await CompanyTodayAsync(ct))
-        {
-            throw new ValidationException("This leave has already started. Please ask HR to change it.");
-        }
-        if (wasApproved)
-        {
-            await EnsurePayrollOpenAsync(leave.FromDate, leave.ToDate, ct);
         }
 
         var employee = await _uow.Employees.GetWithDetailsAsync(leave.EmployeeId, ct) ?? leave.Employee
@@ -355,17 +361,7 @@ public sealed class LeaveService : ILeaveService
         var before = Describe(leave.LeaveType?.Name, leave.FromDate, leave.ToDate, leave.Days, leave.HalfDaySession);
         var after = Describe(type.Name, request.FromDate, request.ToDate, days, session);
         var actor = _currentUser.Email ?? _currentUser.Role ?? "User";
-        var line = $"{DateTime.UtcNow:yyyy-MM-dd HH:mm} UTC, {actor}: {before} -> {after}{(wasApproved ? " (was approved, needs approval again)" : string.Empty)}";
-
-        if (wasApproved)
-        {
-            // Days the closeout already filled in from this leave are cleared; real punches are kept.
-            var filled = await _uow.Attendance.ToListAsync(
-                _uow.Attendance.Query().Where(a =>
-                    a.EmployeeId == leave.EmployeeId && a.Date >= leave.FromDate && a.Date <= leave.ToDate && a.CheckIn == null &&
-                    (a.Notes == "[Approved Leave]" || a.Notes == "[Approved Half-Day Leave]")), ct);
-            if (filled.Count > 0) _uow.Attendance.RemoveRange(filled);
-        }
+        var line = $"{DateTime.UtcNow:yyyy-MM-dd HH:mm} UTC, {actor}: {before} -> {after}";
 
         leave.LeaveTypeId = type.Id;
         leave.LeaveType = type;
@@ -376,16 +372,12 @@ public sealed class LeaveService : ILeaveService
         leave.HalfDaySession = session;
         leave.Reason = request.Reason.Trim();
         leave.ChangeLog = string.IsNullOrEmpty(leave.ChangeLog) ? line : $"{leave.ChangeLog}\n{line}";
-        leave.Status = LeaveStatus.Pending;
-        leave.DecidedAtUtc = null;
-        leave.DecidedByUserId = null;
-        leave.DecisionNote = null;
         _uow.LeaveRequests.Update(leave);
 
         await _uow.Notifications.AddAsync(new Notification
         {
             IconKey = "check",
-            Title = wasApproved ? "Approved Leave Changed" : "Leave Request Changed",
+            Title = "Leave Request Changed",
             Message = $"{employee.FullName}: {before} was changed to {after}. It needs approval.",
             TimeLabel = "Just now",
         }, ct);
@@ -403,12 +395,6 @@ public sealed class LeaveService : ILeaveService
         SecondHalf => " (second half)",
         _ => string.Empty,
     };
-
-    private async Task<DateOnly> CompanyTodayAsync(CancellationToken ct)
-    {
-        var settings = await _uow.CompanySettings.FirstOrDefaultAsync(_uow.CompanySettings.Query().OrderBy(c => c.CreatedAtUtc), ct);
-        return DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, Formatting.ResolveTimeZone(settings?.TimeZone)));
-    }
 
     /// <summary>Last checks before a request becomes an approved leave, from whichever screen it is approved.</summary>
     internal static async Task EnsureCanApproveAsync(IUnitOfWork uow, LeaveRequest leave, CancellationToken ct)
@@ -433,9 +419,9 @@ public sealed class LeaveService : ILeaveService
             throw new ValidationException("Rejection reason is mandatory when rejecting a leave request.");
         }
 
+        await RoleGuard.EnsureNotOwnRequestAsync(_uow, _currentUser, leave.EmployeeId, ct);
         if (approved)
         {
-            await RoleGuard.EnsureNotOwnRequestAsync(_uow, _currentUser, leave.EmployeeId, ct);
             await EnsureCanApproveAsync(_uow, leave, ct);
         }
 
@@ -498,6 +484,7 @@ public sealed class LeaveService : ILeaveService
         var targetYear = year ?? DateTime.UtcNow.Year;
         var jan1 = new DateOnly(targetYear, 1, 1);
         var dec31 = new DateOnly(targetYear, 12, 31);
+        var nextDec31 = dec31.AddYears(1);
 
         var types = await _uow.LeaveTypes.ToListAsync(
             _uow.LeaveTypes.Query().Where(t => t.IsActive).OrderBy(t => t.Name),
@@ -519,7 +506,7 @@ public sealed class LeaveService : ILeaveService
         var requests = await _uow.LeaveRequests.ToListAsync(
             _uow.LeaveRequests.Query().Where(r =>
                 r.Status == LeaveStatus.Approved &&
-                r.FromDate <= dec31 &&
+                r.FromDate <= nextDec31 &&
                 r.ToDate >= historyFrom),
             ct);
 
@@ -602,10 +589,11 @@ public sealed class LeaveService : ILeaveService
         return types.Select(type =>
         {
             var p = LeaveCredit.For(type, joinDate, year, asOf, approved, adjustments);
+            var nextYear = LeaveCredit.UsedIn(year + 1, type, approved);
             return IsUnlimitedLeaveType(type)
-                ? new LeaveBalanceDto(type.Name, 0, 0, p.Used, type.Color, 0, (int)p.Adjusted, type.Id, false, true)
+                ? new LeaveBalanceDto(type.Name, 0, 0, p.Used, type.Color, 0, (int)p.Adjusted, type.Id, false, true, Year: year, UsedNextYear: nextYear)
                 : new LeaveBalanceDto(type.Name, p.Balance, p.Total, p.Used, type.Color, type.MaxDaysPerYear, (int)p.Adjusted, type.Id, true, false,
-                    p.CarriedForward, p.Credited);
+                    p.CarriedForward, p.Credited, year, nextYear);
         }).ToList();
     }
 

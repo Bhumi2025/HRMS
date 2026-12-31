@@ -26,7 +26,7 @@ public sealed class ServerSearchTests
         Assert.Equal(expected, People.Matching(search, p => p.Name, p => p.Dept).Count);
 
     [Fact]
-    public async Task EmployeeSearch_FindsByNameDepartmentTitleStatusAndRole()
+    public async Task EmployeeSearch_FindsByNameIdAndEmail_NotByDepartmentTitleStatusOrRole()
     {
         await using var db = new HrmsDbContext(new DbContextOptionsBuilder<HrmsDbContext>()
             .UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
@@ -46,11 +46,10 @@ public sealed class ServerSearchTests
 
         Assert.Equal("E-1,E-2", await Find("rao"));
         Assert.Equal("E-1", await Find("asha rao"));
-        Assert.Equal("E-1", await Find("finance"));
-        Assert.Equal("E-1", await Find("accountant"));
-        Assert.Equal("E-1", await Find("hr manager"));
-        Assert.Equal("E-2", await Find("on leave"));
-        Assert.Equal("E-2", await Find("100%"));
+        Assert.Equal("E-2", await Find("e-2"));
+        Assert.Equal("E-1", await Find(asha.Email));
+        // Department and status have their own filters, so the search box does not repeat them.
+        foreach (var other in new[] { "finance", "accountant", "hr manager", "on leave", "100%" }) Assert.Equal("", await Find(other));
         Assert.Equal("", await Find("nobody"));
     }
 

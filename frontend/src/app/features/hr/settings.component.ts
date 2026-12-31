@@ -1,3 +1,4 @@
+import { PermissionService } from '../../core/services/permission.service';
 import { UnchangedDirective } from '../../shared/unchanged.directive';
 import { CommonModule } from '@angular/common';
 import { Component, OnInit, computed, inject, signal } from '@angular/core';
@@ -243,7 +244,7 @@ export interface FlatNavigationItem {
                 <button class="btn btn-outline btn-sm" [class.btn-primary]="showFilterRow()" (click)="toggleFilter()" data-tooltip="Filter">
                   <span [appIcon]="'filter'"></span>
                 </button>
-                <button class="btn btn-primary btn-sm" (click)="openAddKeyGroup()">
+                <button class="btn btn-primary btn-sm" [disabled]="!perms.canCreate('Settings')" (click)="openAddKeyGroup()">
                   <span [appIcon]="'plus'"></span> Add Key Group
                 </button>
               </div>
@@ -299,11 +300,11 @@ export interface FlatNavigationItem {
                       </td>
                       <td style="text-align: right;">
                         <div style="display: inline-flex; gap: 6px;">
-                          <button class="tbl-btn" (click)="editKeyGroup(kg.raw)" data-tooltip="Edit">
+                          <button class="tbl-btn" [disabled]="!perms.canEdit('Settings')" (click)="editKeyGroup(kg.raw)" data-tooltip="Edit">
                             <span [appIcon]="'edit'"></span>
                           </button>
                           @if (!kg.raw.isEnumLocked) {
-                            <button class="tbl-btn danger" (click)="deleteKeyGroup(kg.raw)" data-tooltip="Delete">
+                            <button class="tbl-btn danger" [disabled]="!perms.canDelete('Settings')" (click)="deleteKeyGroup(kg.raw)" data-tooltip="Delete">
                               <span [appIcon]="'trash'"></span>
                             </button>
                           } @else {
@@ -341,7 +342,7 @@ export interface FlatNavigationItem {
               <button class="btn btn-outline btn-sm" [class.btn-primary]="showFilterRow()" (click)="toggleFilter()" data-tooltip="Filter">
                 <span [appIcon]="'filter'"></span>
               </button>
-              <button class="btn btn-primary btn-sm" (click)="openAddNav()">
+              <button class="btn btn-primary btn-sm" [disabled]="!perms.canCreate('Settings')" (click)="openAddNav()">
                 <span [appIcon]="'plus'"></span> Add Navigation
               </button>
             </div>
@@ -439,13 +440,13 @@ export interface FlatNavigationItem {
                     </td>
                     <td style="text-align: right;">
                       <div style="display: inline-flex; gap: 6px;">
-                        <button class="tbl-btn" (click)="editNav(item)" data-tooltip="Edit">
+                        <button class="tbl-btn" [disabled]="!perms.canEdit('Settings')" (click)="editNav(item)" data-tooltip="Edit">
                           <span [appIcon]="'edit'"></span>
                         </button>
                         <button 
                           class="tbl-btn danger" 
                           (click)="deleteNav(item.id, item.code)" 
-                          [disabled]="isBuiltIn(item.code)"
+                          [disabled]="isBuiltIn(item.code) || !perms.canDelete('Settings')"
                           [attr.data-tooltip]="isBuiltIn(item.code) ? 'Built-in page: make it inactive to hide it' : 'Delete'"
                         >
                           <span [appIcon]="'trash'"></span>
@@ -486,14 +487,18 @@ export interface FlatNavigationItem {
                   <option [value]="r.id">{{ r.name }} ({{ r.code }})</option>
                 }
               </select>
-              <button
-                type="button"
-                class="btn btn-primary btn-sm"
-                [disabled]="savingPerms() || !selectedPermRoleId()" [unchanged]="!savedPerms.changed(permissionRows())"
-                (click)="savePermissions()"
-              >
-                {{ savingPerms() ? 'Saving…' : 'Save Permissions' }}
-              </button>
+              @if (perms.canEdit('Settings')) {
+                <button
+                  type="button"
+                  class="btn btn-primary btn-sm"
+                  [disabled]="savingPerms() || !selectedPermRoleId()" [unchanged]="!savedPerms.changed(permissionRows())"
+                  (click)="savePermissions()"
+                >
+                  {{ savingPerms() ? 'Saving…' : 'Save Permissions' }}
+                </button>
+              } @else {
+                <span style="font-size: 12.5px; color: var(--muted);">You can view permissions but not change them.</span>
+              }
             </div>
           </div>
 
@@ -526,19 +531,19 @@ export interface FlatNavigationItem {
                       </td>
                       <td style="font-size: 12px; font-family: monospace; color: var(--muted);">{{ row.navigationRoute }}</td>
                       <td style="text-align: center;">
-                        <input type="checkbox" [disabled]="!!row.limit" [checked]="row.isFull" (change)="togglePermFull(row, $any($event.target).checked)" />
+                        <input type="checkbox" [disabled]="!!row.limit || !perms.canEdit('Settings')" [checked]="row.isFull" (change)="togglePermFull(row, $any($event.target).checked)" />
                       </td>
                       <td style="text-align: center;">
-                        <input type="checkbox" [disabled]="row.limit === 'none'" [checked]="row.isView" (change)="togglePermFlag(row, 'isView', $any($event.target).checked)" />
+                        <input type="checkbox" [disabled]="row.limit === 'none' || !perms.canEdit('Settings')" [checked]="row.isView" (change)="togglePermFlag(row, 'isView', $any($event.target).checked)" />
                       </td>
                       <td style="text-align: center;">
-                        <input type="checkbox" [disabled]="!!row.limit" [checked]="row.isCreate" (change)="togglePermFlag(row, 'isCreate', $any($event.target).checked)" />
+                        <input type="checkbox" [disabled]="!!row.limit || !perms.canEdit('Settings')" [checked]="row.isCreate" (change)="togglePermFlag(row, 'isCreate', $any($event.target).checked)" />
                       </td>
                       <td style="text-align: center;">
-                        <input type="checkbox" [disabled]="!!row.limit" [checked]="row.isEdit" (change)="togglePermFlag(row, 'isEdit', $any($event.target).checked)" />
+                        <input type="checkbox" [disabled]="!!row.limit || !perms.canEdit('Settings')" [checked]="row.isEdit" (change)="togglePermFlag(row, 'isEdit', $any($event.target).checked)" />
                       </td>
                       <td style="text-align: center;">
-                        <input type="checkbox" [disabled]="!!row.limit" [checked]="row.isDelete" (change)="togglePermFlag(row, 'isDelete', $any($event.target).checked)" />
+                        <input type="checkbox" [disabled]="!!row.limit || !perms.canEdit('Settings')" [checked]="row.isDelete" (change)="togglePermFlag(row, 'isDelete', $any($event.target).checked)" />
                       </td>
                     </tr>
                   } @empty {
@@ -565,7 +570,7 @@ export interface FlatNavigationItem {
               <button class="btn btn-outline btn-sm" [class.btn-primary]="showFilterRow()" (click)="toggleFilter()" data-tooltip="Filter">
                 <span [appIcon]="'filter'"></span>
               </button>
-              <button class="btn btn-primary btn-sm" (click)="openAddRole()">
+              <button class="btn btn-primary btn-sm" [disabled]="!perms.canCreate('Settings')" (click)="openAddRole()">
                 <span [appIcon]="'plus'"></span> Add Role
               </button>
             </div>
@@ -625,7 +630,7 @@ export interface FlatNavigationItem {
                     </td>
                     <td style="text-align: right;">
                       <div style="display: inline-flex; gap: 6px;">
-                        <button class="tbl-btn" (click)="editRole(role)" data-tooltip="Edit">
+                        <button class="tbl-btn" [disabled]="!perms.canEdit('Settings')" (click)="editRole(role)" data-tooltip="Edit">
                           <span [appIcon]="'edit'"></span>
                         </button>
                       </div>
@@ -911,6 +916,7 @@ export class SettingsComponent implements OnInit {
   private readonly router = inject(Router);
   private readonly ui = inject(UiService);
   private readonly session = inject(SessionService);
+  protected readonly perms = inject(PermissionService);
   protected readonly currentRole = computed(() => this.session.activeRole());
 
   protected readonly tabs = computed<{ id: 'keygroup' | 'navigation' | 'role' | 'permissions'; label: string }[]>(() => {
@@ -1009,10 +1015,7 @@ export class SettingsComponent implements OnInit {
   protected keyGroupEditForm = { id: '', code: '', name: '', description: '' };
   protected readonly keyStoreRows = signal<Array<{ id?: string; key: string; value: string; subValue?: string; isActive: boolean }>>([]);
   private originalEditingKg: KeyGroup | null = null;
-  protected readonly isEnumLocked = computed(() => {
-    const code = (this.keyGroupEditForm.code || '').toUpperCase().trim();
-    return !!(this.originalEditingKg?.isEnumLocked || ['GENDER', 'MARITAL_STATUS', 'EMPLOYMENT_TYPE'].includes(code));
-  });
+  protected isEnumLocked(): boolean { const code = (this.keyGroupEditForm.code || '').toUpperCase().trim(); return !!(this.originalEditingKg?.isEnumLocked || ['GENDER', 'MARITAL_STATUS', 'EMPLOYMENT_TYPE'].includes(code)); }
 
   // Navigations State (from backend tree)
   protected readonly rawNavigations = signal<NavigationItem[]>([]);

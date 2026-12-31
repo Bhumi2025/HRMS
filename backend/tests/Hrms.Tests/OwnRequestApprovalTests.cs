@@ -74,8 +74,9 @@ public sealed class OwnRequestApprovalTests
         await Assert.ThrowsAsync<ForbiddenException>(() => Leave(Hr).DecideAsync(own.Id, true, null));
         await Assert.ThrowsAsync<ForbiddenException>(() => Approvals(Hr).DecideAsync(own.Id, true, null));
         Assert.Equal("Approved", (await Leave(OtherHr).DecideAsync(own.Id, true, null)).Status);
-        // HR still records other people's leave directly.
-        Assert.Equal("Approved", (await Leave(Hr).CreateAsync(LeaveFor(_staff))).Status);
+        // HR does not apply for other people. An administrator can still record leave for them.
+        await Assert.ThrowsAsync<ForbiddenException>(() => Leave(Hr).CreateAsync(LeaveFor(_staff)));
+        Assert.Equal("Approved", (await Leave(Admin).CreateAsync(LeaveFor(_staff))).Status);
     }
 
     [Fact]
@@ -149,11 +150,13 @@ public sealed class OwnRequestApprovalTests
     }
 
     [Fact]
-    public async Task ACustomRoleIsLimitedToo_ButOwnRequestsCanBeRejected_AndAdministratorsAreNotLimited()
+    public async Task ACustomRoleIsLimitedToo_OwnRequestsCannotBeRejectedEither_AndAdministratorsAreNotLimited()
     {
         var own = await Leave(Hr).CreateAsync(LeaveFor(_hr));
         await Assert.ThrowsAsync<ForbiddenException>(() => Leave(new Caller("Team Lead", _hr.Id)).DecideAsync(own.Id, true, null));
-        Assert.Equal("Rejected", (await Leave(Hr).DecideAsync(own.Id, false, new LeaveDecisionRequest("Not needed"))).Status);
+        await Assert.ThrowsAsync<ForbiddenException>(() => Leave(Hr).DecideAsync(own.Id, false, new LeaveDecisionRequest("Not needed")));
+        await Assert.ThrowsAsync<ForbiddenException>(() => Approvals(Hr).DecideAsync(own.Id, false, null));
+        Assert.Equal("Rejected", (await Leave(OtherHr).DecideAsync(own.Id, false, new LeaveDecisionRequest("Not needed"))).Status);
         Assert.Equal("Approved", (await Leave(Admin).CreateAsync(LeaveFor(_hr))).Status);
     }
 }

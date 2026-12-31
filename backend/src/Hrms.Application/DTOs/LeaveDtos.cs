@@ -76,7 +76,13 @@ public sealed record LeaveBalanceDto(
     bool IsPaid = true,
     bool IsUnlimited = false,
     decimal CarriedForward = 0,
-    decimal Credited = 0);
+    decimal Credited = 0,
+    int Year = 0,
+    decimal UsedNextYear = 0);
+
+/// <summary>How many days a leave really takes: holidays and the employee's own week offs are not counted.</summary>
+public sealed record LeaveDaysDto(
+    int TotalDays, int HolidayDays, int WeekOffDays, int LeaveDays, bool AllHolidays, IReadOnlyList<string> OverlappingHolidayLabels);
 
 public sealed record AdjustLeaveBalanceRequest(
     [Required] Guid EmployeeId,

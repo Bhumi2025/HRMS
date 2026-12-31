@@ -3,6 +3,7 @@ import { CommonModule } from '@angular/common';
 import { Component, HostListener, OnInit, OnDestroy, computed, inject, signal, ViewChild, ElementRef } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router } from '@angular/router';
+import { firstValueFrom } from 'rxjs';
 import { ApiService } from '../../core/api/api.service';
 import { BranchDto,
   CompanyDetail,
@@ -415,45 +416,22 @@ function emptyTenantForm(): CreateCompanyRequest {
                 </div>
               } @else {
                 <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
-                  @if (false) {
-                    <div style="position: relative; display: flex; align-items: center;">
-                      <span style="position: absolute; left: 10px; color: var(--muted); display: inline-flex; pointer-events: none;">
-                        <span [appIcon]="'search'" style="font-size: 13px;"></span>
-                      </span>
-                      <input
-                        #holidayToolbarSearch
-                        type="search"
-                        appNoAutofill
-                        class="form-control"
-                        placeholder="Search holidays..."
-                        [value]="holidayFilterName()"
-                        (input)="holidayFilterName.set($any($event.target).value); currentPage.set(1)"
-                        (keydown.escape)="clearHolidayFilter(holidayToolbarSearch)"
-                        style="width: 230px; font-size: 12.5px; padding: 6px 28px 6px 30px;"
-                      />
-                      @if (holidayFilterName()) {
-                        <button
-                          type="button"
-                          (click)="clearHolidayFilter(holidayToolbarSearch)"
-                          title="Clear search"
-                          style="position: absolute; right: 6px; background: none; border: none; color: var(--muted); cursor: pointer; font-size: 12px; padding: 2px 4px;"
-                        >
-                          &#x2715;
-                        </button>
-                      }
-                    </div>
-                  } @else {
-                    <button 
-                      type="button"
-                      class="btn btn-outline btn-sm action-icon-btn" 
-                      [class.btn-primary]="showFilterRow()" 
-                      (click)="toggleFilterRow()" 
-                      [attr.data-tooltip]="showFilterRow() ? 'Hide Filters' : 'Filter'"
-                      style="width: 34px; height: 34px; padding: 0; display: inline-flex; align-items: center; justify-content: center; border-radius: 6px;"
-                    >
-                      <span [appIcon]="'filter'"></span>
-                    </button>
-                  }
+                  <div style="position: relative; display: flex; align-items: center;">
+                    <span style="position: absolute; left: 10px; color: var(--muted); display: inline-flex; pointer-events: none;">
+                      <span [appIcon]="'search'" style="font-size: 13px;"></span>
+                    </span>
+                    <input
+                      type="search"
+                      appNoAutofill
+                      class="form-control company-tab-search"
+                      [placeholder]="tabSearch().placeholder"
+                      [attr.aria-label]="tabSearch().placeholder"
+                      [value]="tabSearch().text()"
+                      (input)="searchTab($any($event.target).value)"
+                      (keydown.escape)="searchTab('')"
+                      style="width: 250px; max-width: 100%; font-size: 12.5px; padding: 6px 10px 6px 30px;"
+                    />
+                  </div>
                   @if (activeTab() === 'branches' ? canManageBranches() : perms.canCreate('Company')) {
                     <button 
                       type="button"
@@ -663,44 +641,6 @@ function emptyTenantForm(): CreateCompanyRequest {
                   <th style="width: 180px; padding: 12px 16px; text-align: left; font-size: 12px; font-weight: 700; color: var(--muted); text-transform: uppercase;">Employee Count</th>
                   <th style="width: 100px; padding: 12px 16px; text-align: right; font-size: 12px; font-weight: 700; color: var(--muted); text-transform: uppercase;">Action</th>
                 </tr>
-                @if (showFilterRow()) {
-                  <tr style="background: var(--surface-2); border-bottom: 1px solid var(--border);">
-                    <th style="padding: 6px 16px;"></th>
-                    <th style="padding: 6px 16px;">
-                      <div style="position: relative; display: flex; align-items: center; width: 100%;">
-                        <input 
-                          #deptFilterInput
-                          type="text" 
-                          appNoAutofill
-                          class="form-control" 
-                          placeholder="Search Department Name..." 
-                          [value]="deptFilterName()"
-                          (input)="deptFilterName.set($any($event.target).value); currentPage.set(1)"
-                          (change)="deptFilterName.set($any($event.target).value); currentPage.set(1)"
-                          (keydown.escape)="closeAndClearFilter()"
-                          style="width: 100%; font-size: 12px; padding: 6px 28px 6px 8px;"
-                        />
-                        @if (deptFilterName()) {
-                          <button 
-                            type="button" 
-                            (click)="clearDeptFilter(deptFilterInput)" 
-                            style="position: absolute; right: 6px; background: transparent; border: none; cursor: pointer; color: var(--muted); display: inline-flex; align-items: center; justify-content: center; padding: 2px;"
-                            data-tooltip="Clear input"
-                            title="Clear search text"
-                          >
-                            <span [appIcon]="'x'" style="font-size: 12px;"></span>
-                          </button>
-                        }
-                      </div>
-                    </th>
-                    <th style="padding: 6px 16px;"></th>
-                    <th style="padding: 6px 16px; text-align: right;">
-                      <button type="button" class="btn btn-ghost btn-sm" (click)="closeAndClearFilter()" data-tooltip="Cancel / Close Filter" title="Cancel / Close Filter">
-                        <span [appIcon]="'x'"></span>
-                      </button>
-                    </th>
-                  </tr>
-                }
               </thead>
               <tbody>
                 @for (d of departmentPage.rows(); track d.id) {
@@ -737,7 +677,7 @@ function emptyTenantForm(): CreateCompanyRequest {
                     <td colspan="4" style="text-align: center; padding: 32px; color: var(--muted);">
                       @if (deptFilterName()) {
                         No departments match "{{ deptFilterName() }}".
-                        <button type="button" class="btn btn-outline btn-sm" style="margin-left: 8px;" (click)="clearDeptFilter()">Clear Filter</button>
+                        <button type="button" class="btn btn-outline btn-sm" style="margin-left: 8px;" (click)="searchTab('')">Clear Filter</button>
                       } @else {
                         No departments found.
                       }
@@ -760,44 +700,6 @@ function emptyTenantForm(): CreateCompanyRequest {
                   <th style="width: 180px; padding: 12px 16px; text-align: left; font-size: 12px; font-weight: 700; color: var(--muted); text-transform: uppercase;">Employee Count</th>
                   <th style="width: 100px; padding: 12px 16px; text-align: right; font-size: 12px; font-weight: 700; color: var(--muted); text-transform: uppercase;">Action</th>
                 </tr>
-                @if (showFilterRow()) {
-                  <tr style="background: var(--surface-2); border-bottom: 1px solid var(--border);">
-                    <th style="padding: 6px 16px;"></th>
-                    <th style="padding: 6px 16px;">
-                      <div style="position: relative; display: flex; align-items: center; width: 100%;">
-                        <input 
-                          #desigFilterInput
-                          type="text" 
-                          appNoAutofill
-                          class="form-control" 
-                          placeholder="Search Designation Name..." 
-                          [value]="desigFilterName()"
-                          (input)="desigFilterName.set($any($event.target).value); currentPage.set(1)"
-                          (change)="desigFilterName.set($any($event.target).value); currentPage.set(1)"
-                          (keydown.escape)="closeAndClearFilter()"
-                          style="width: 100%; font-size: 12px; padding: 6px 28px 6px 8px;"
-                        />
-                        @if (desigFilterName()) {
-                          <button 
-                            type="button" 
-                            (click)="clearDesigFilter(desigFilterInput)" 
-                            style="position: absolute; right: 6px; background: transparent; border: none; cursor: pointer; color: var(--muted); display: inline-flex; align-items: center; justify-content: center; padding: 2px;"
-                            data-tooltip="Clear input"
-                            title="Clear search text"
-                          >
-                            <span [appIcon]="'x'" style="font-size: 12px;"></span>
-                          </button>
-                        }
-                      </div>
-                    </th>
-                    <th style="padding: 6px 16px;"></th>
-                    <th style="padding: 6px 16px; text-align: right;">
-                      <button type="button" class="btn btn-ghost btn-sm" (click)="closeAndClearFilter()" data-tooltip="Cancel / Close Filter" title="Cancel / Close Filter">
-                        <span [appIcon]="'x'"></span>
-                      </button>
-                    </th>
-                  </tr>
-                }
               </thead>
               <tbody>
                 @for (ds of designationPage.rows(); track ds.id) {
@@ -834,7 +736,7 @@ function emptyTenantForm(): CreateCompanyRequest {
                     <td colspan="4" style="text-align: center; padding: 32px; color: var(--muted);">
                       @if (desigFilterName()) {
                         No designations match "{{ desigFilterName() }}".
-                        <button type="button" class="btn btn-outline btn-sm" style="margin-left: 8px;" (click)="clearDesigFilter()">Clear Filter</button>
+                        <button type="button" class="btn btn-outline btn-sm" style="margin-left: 8px;" (click)="searchTab('')">Clear Filter</button>
                       } @else {
                         No designations found.
                       }
@@ -856,44 +758,6 @@ function emptyTenantForm(): CreateCompanyRequest {
                   <th style="width: 180px; padding: 12px 16px; text-align: left; font-size: 12px; font-weight: 700; color: var(--muted); text-transform: uppercase;">Manager</th>
                   <th style="width: 100px; padding: 12px 16px; text-align: right; font-size: 12px; font-weight: 700; color: var(--muted); text-transform: uppercase;">Action</th>
                 </tr>
-                @if (showFilterRow()) {
-                  <tr style="background: var(--surface-2); border-bottom: 1px solid var(--border);">
-                    <th style="padding: 6px 16px;"></th>
-                    <th style="padding: 6px 16px;">
-                      <div style="position: relative; display: flex; align-items: center; width: 100%;">
-                        <input 
-                          #branchFilterInput
-                          type="text" 
-                          appNoAutofill
-                          class="form-control" 
-                          placeholder="Search branch, city or manager..." 
-                          [value]="branchFilterName()"
-                          (input)="branchFilterName.set($any($event.target).value); currentPage.set(1)"
-                          (change)="branchFilterName.set($any($event.target).value); currentPage.set(1)"
-                          (keydown.escape)="closeAndClearFilter()"
-                          style="width: 100%; font-size: 12px; padding: 6px 28px 6px 8px;"
-                        />
-                        @if (branchFilterName()) {
-                          <button 
-                            type="button" 
-                            (click)="clearBranchFilter(branchFilterInput)" 
-                            style="position: absolute; right: 6px; background: transparent; border: none; cursor: pointer; color: var(--muted); display: inline-flex; align-items: center; justify-content: center; padding: 2px;"
-                            data-tooltip="Clear input"
-                            title="Clear search text"
-                          >
-                            <span [appIcon]="'x'" style="font-size: 12px;"></span>
-                          </button>
-                        }
-                      </div>
-                    </th>
-                    <th style="padding: 6px 16px;"></th>
-                    <th style="padding: 6px 16px; text-align: right;">
-                      <button type="button" class="btn btn-ghost btn-sm" (click)="closeAndClearFilter()" data-tooltip="Cancel / Close Filter" title="Cancel / Close Filter">
-                        <span [appIcon]="'x'"></span>
-                      </button>
-                    </th>
-                  </tr>
-                }
               </thead>
               <tbody>
                 @for (b of branchPage.rows(); track b.id) {
@@ -921,7 +785,7 @@ function emptyTenantForm(): CreateCompanyRequest {
                     <td colspan="4" style="text-align: center; padding: 32px; color: var(--muted);">
                       @if (branchFilterName()) {
                         No branches match "{{ branchFilterName() }}".
-                        <button type="button" class="btn btn-outline btn-sm" style="margin-left: 8px;" (click)="clearBranchFilter()">Clear Filter</button>
+                        <button type="button" class="btn btn-outline btn-sm" style="margin-left: 8px;" (click)="searchTab('')">Clear Filter</button>
                       } @else {
                         No branches found.
                       }
@@ -1843,14 +1707,11 @@ function emptyTenantForm(): CreateCompanyRequest {
       justify-content: flex-end;
       gap: 12px;
       margin-top: 14px;
-      position: sticky;
-      bottom: 0;
       background: var(--surface);
       padding: 12px 16px;
       border: 1px solid var(--border);
       border-radius: var(--r);
       box-shadow: 0 1px 3px rgba(0,0,0,0.04);
-      z-index: 10;
     }
     @media (max-width: 1024px) {
       :host {
@@ -2000,7 +1861,6 @@ export class CompanyComponent implements OnInit, OnDestroy, CanComponentDeactiva
   });
 
   protected readonly activeTab = signal<CompanyTab>('directory');
-  protected readonly showFilterRow = signal(false);
 
   // Company Profile State (for tenant Admin & HR)
   protected readonly loadingProfile = signal(false);
@@ -2383,7 +2243,7 @@ export class CompanyComponent implements OnInit, OnDestroy, CanComponentDeactiva
     }
     this.activeTab.set(tab);
     this.currentPage.set(1);
-    this.closeAndClearFilter();
+    this.clearSearches();
     if (tab === 'directory' && this.isSuperAdmin()) {
       this.loadTenantCompanies();
     } else if (tab === 'profile' && !this.isSuperAdmin()) {
@@ -3166,45 +3026,23 @@ export class CompanyComponent implements OnInit, OnDestroy, CanComponentDeactiva
     return pages;
   });
 
-  protected toggleFilterRow(): void {
-    if (this.showFilterRow()) {
-      this.closeAndClearFilter();
-    } else {
-      this.showFilterRow.set(true);
+  /** The search box above the open list. The search itself runs on the server. */
+  protected readonly tabSearch = computed(() => {
+    switch (this.activeTab()) {
+      case 'departments': return { text: this.deptFilterName, placeholder: 'Search departments...' };
+      case 'designations': return { text: this.desigFilterName, placeholder: 'Search designations...' };
+      case 'branches': return { text: this.branchFilterName, placeholder: 'Search branch, city or manager...' };
+      default: return { text: this.holidayFilterName, placeholder: 'Search holidays...' };
     }
-  }
+  });
 
-  // Closes filter row, clears all search terms, and resets pagination to page 1
-  protected closeAndClearFilter(): void {
-    this.deptFilterName.set('');
-    this.desigFilterName.set('');
-    this.branchFilterName.set('');
-    this.holidayFilterName.set('');
-    this.showFilterRow.set(false);
+  protected searchTab(text: string): void {
+    this.tabSearch().text.set(text);
     this.currentPage.set(1);
   }
 
-  protected clearDeptFilter(inputEl?: HTMLInputElement): void {
-    this.deptFilterName.set('');
-    if (inputEl) inputEl.value = '';
-    this.currentPage.set(1);
-  }
-
-  protected clearBranchFilter(inputEl?: HTMLInputElement): void {
-    this.branchFilterName.set('');
-    if (inputEl) inputEl.value = '';
-    this.currentPage.set(1);
-  }
-
-  protected clearDesigFilter(inputEl?: HTMLInputElement): void {
-    this.desigFilterName.set('');
-    if (inputEl) inputEl.value = '';
-    this.currentPage.set(1);
-  }
-
-  protected clearHolidayFilter(inputEl?: HTMLInputElement): void {
-    this.holidayFilterName.set('');
-    if (inputEl) inputEl.value = '';
+  private clearSearches(): void {
+    for (const text of [this.deptFilterName, this.desigFilterName, this.branchFilterName, this.holidayFilterName]) text.set('');
     this.currentPage.set(1);
   }
 
@@ -3435,9 +3273,18 @@ export class CompanyComponent implements OnInit, OnDestroy, CanComponentDeactiva
   }
 
   protected async deleteDepartment(id: string): Promise<void> {
+    let message = 'Its designations are deleted too. Employees must be moved to another department first.';
+    if (!id.startsWith('d-')) {
+      const empRes = await firstValueFrom(this.api.employees({ departmentId: id, page: 1, pageSize: 20 })).catch(() => null);
+      if (empRes && empRes.items && empRes.items.length > 0) {
+        const names = empRes.items.map((e) => `• ${e.fullName} (${e.employeeCode})`).join('\n');
+        const extra = empRes.total > empRes.items.length ? `\n...and ${empRes.total - empRes.items.length} more` : '';
+        message = `${message}\n\nAssigned Employees (${empRes.total}):\n${names}${extra}`;
+      }
+    }
     const ok = await this.confirmDialog.confirm({
       title: 'Delete Department',
-      message: 'Are you sure you want to delete this department?',
+      message,
       confirmText: 'Delete',
       tone: 'danger',
     });
@@ -3554,9 +3401,34 @@ export class CompanyComponent implements OnInit, OnDestroy, CanComponentDeactiva
   }
 
   protected async deleteDesignation(id: string): Promise<void> {
+    let message = 'Are you sure you want to delete this designation?';
+    if (!id.startsWith('ds-')) {
+      const desig = this.designationPage.rows().find((d) => d.id === id);
+      if (desig) {
+        const deptName = (desig.department || '').trim().toLowerCase();
+        const dept = deptName
+          ? this.departments().find((dp) => (dp.name || '').trim().toLowerCase() === deptName)
+          : undefined;
+        const empRes = await firstValueFrom(
+          this.api.employees({ departmentId: dept?.id, page: 1, pageSize: 200 })
+        ).catch(() => null);
+        const targetName = (desig.name || '').trim().toLowerCase();
+        const assigned = (empRes?.items || []).filter(
+          (e) =>
+            (e.jobTitle || '').trim().toLowerCase() === targetName &&
+            (!deptName || (e.department || '').trim().toLowerCase() === deptName)
+        );
+        if (assigned.length > 0) {
+          const shown = assigned.slice(0, 20);
+          const names = shown.map((e) => `• ${e.fullName} (${e.employeeCode})`).join('\n');
+          const extra = assigned.length > shown.length ? `\n...and ${assigned.length - shown.length} more` : '';
+          message = `Employees must be moved to another designation first.\n\nAssigned Employees (${assigned.length}):\n${names}${extra}`;
+        }
+      }
+    }
     const ok = await this.confirmDialog.confirm({
       title: 'Delete Designation',
-      message: 'Are you sure you want to delete this designation?',
+      message,
       confirmText: 'Delete',
       tone: 'danger',
     });

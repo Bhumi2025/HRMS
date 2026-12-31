@@ -1,4 +1,5 @@
 using Hrms.Application.Abstractions.Services;
+using Hrms.Api.Services;
 using Hrms.Application.DTOs;
 using Hrms.Domain.Enums;
 using Microsoft.AspNetCore.Authorization;
@@ -21,6 +22,7 @@ public sealed class LoansController : ControllerBase
     }
 
     [HttpGet]
+    [Paged]
     [ProducesResponseType(typeof(IReadOnlyList<LoanDto>), StatusCodes.Status200OK)]
     public async Task<ActionResult<IReadOnlyList<LoanDto>>> List(
         [FromQuery] LoanStatus? status,

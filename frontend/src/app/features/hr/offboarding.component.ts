@@ -4,12 +4,13 @@ import { CommonModule } from '@angular/common';
 import { Component, OnInit, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ApiService } from '../../core/api/api.service';
-import { EmployeeListItem, OffboardingRecord, OffboardingSummary, UpdateOffboardingRequest } from '../../core/api/api.models';
+import { OffboardingRecord, OffboardingSummary, UpdateOffboardingRequest } from '../../core/api/api.models';
 import { IconDirective } from '../../core/icons/icon.directive';
 import { ToastService } from '../../core/services/toast.service';
 import { UiService } from '../../core/services/ui.service';
 import { NotificationStateService } from '../../core/services/notification-state.service';
 import { SelectComponent, SelectOption } from '../../shared/select.component';
+import { EmployeeSelectComponent } from '../../shared/employee-select.component';
 import { TablePaginationComponent } from '../../shared/table-pagination.component';
 import { NoAutofillDirective } from '../../shared/no-autofill.directive';
 import { serverPage } from '../../core/server-page';
@@ -18,7 +19,7 @@ import { SavedForm } from '../../core/utils/form-changes.util';
 @Component({
   selector: 'app-offboarding',
   standalone: true,
-  imports: [CommonModule, FormsModule, IconDirective, SelectComponent, TablePaginationComponent, NoAutofillDirective, UnchangedDirective],
+  imports: [CommonModule, FormsModule, IconDirective, SelectComponent, EmployeeSelectComponent, TablePaginationComponent, NoAutofillDirective, UnchangedDirective],
   template: `
     <!-- KPI Summary Row -->
     <div class="grid-5" style="margin-bottom: 20px;">
@@ -220,9 +221,9 @@ import { SavedForm } from '../../core/utils/form-changes.util';
 
           <div class="form-group">
             <label class="form-label">Select Employee<span class="req">*</span></label>
-            <app-select 
-              [options]="employeeOptions()" 
-              [value]="initiateForm.employeeId" 
+            <app-employee-select
+              purpose="working"
+              [value]="initiateForm.employeeId"
               (valueChange)="initiateForm.employeeId = $event; initiateError.set('')" 
               width="100%" 
             />
@@ -435,7 +436,6 @@ export class OffboardingComponent implements OnInit {
     assetsPending: 0,
   });
 
-  protected readonly employees = signal<EmployeeListItem[]>([]);
   protected readonly searchQuery = signal('');
   protected readonly statusFilter = signal('');
 
@@ -484,13 +484,6 @@ export class OffboardingComponent implements OnInit {
     { v: 'Other', l: 'Other' },
   ];
 
-  protected readonly employeeOptions = computed<SelectOption[]>(() =>
-    this.employees().map((e) => ({
-      v: e.id,
-      l: `${e.fullName} (${e.employeeCode}) - ${e.department}`,
-    })),
-  );
-
   protected readonly page = signal(1);
   protected readonly records = serverPage({
     page: this.page,
@@ -500,7 +493,6 @@ export class OffboardingComponent implements OnInit {
 
   ngOnInit(): void {
     this.loadData();
-    this.loadEmployees();
   }
 
   protected loadData(): void {
@@ -512,28 +504,13 @@ export class OffboardingComponent implements OnInit {
     });
   }
 
-  private loadEmployees(): void {
-    this.api.employees({ page: 1, pageSize: 200 }).subscribe({
-      next: (res) => {
-        const items = res.items || [];
-        this.employees.set(items);
-        if (items.length > 0 && !this.initiateForm.employeeId) {
-          this.initiateForm.employeeId = items[0].id;
-        }
-      },
-      error: () => this.employees.set([]),
-    });
-  }
-
   protected openInitiateModal(): void {
     this.initiateError.set('');
     this.initiateForm.resignationDate = new Date().toISOString().slice(0, 10);
     this.initiateForm.finalWorkingDate = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
     this.initiateForm.reason = 'Better Opportunity';
     this.initiateForm.notes = '';
-    if (this.employees().length > 0) {
-      this.initiateForm.employeeId = this.employees()[0].id;
-    }
+    this.initiateForm.employeeId = '';
     this.ui.open('initiateOffboardingModal');
   }
 

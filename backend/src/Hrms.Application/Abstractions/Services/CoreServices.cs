@@ -101,6 +101,7 @@ public interface ILeaveService
 
     Task<LeaveRequestDto> DecideAsync(Guid id, bool approved, LeaveDecisionRequest? request, CancellationToken ct = default);
 
+    Task<LeaveDaysDto> CountDaysAsync(Guid? employeeId, DateOnly from, DateOnly to, CancellationToken ct = default);
     Task<IReadOnlyList<LeaveBalanceDto>> GetBalancesAsync(Guid employeeId, CancellationToken ct = default);
     Task<IReadOnlyList<EmployeeLeaveBalanceSummaryDto>> GetAllBalancesAsync(int? year = null, Guid? employeeId = null, CancellationToken ct = default);
     Task<IReadOnlyList<LeaveBalanceDto>> AdjustBalanceAsync(AdjustLeaveBalanceRequest request, CancellationToken ct = default);
@@ -127,7 +128,7 @@ public interface IAttendanceService
         ApprovalStatus? status, int page, int pageSize, CancellationToken ct = default);
 
     Task<DailyAttendancePageDto> GetDailyPageAsync(
-        DateOnly? date, string? search, string? status, int page, int pageSize, CancellationToken ct = default);
+        DateOnly? date, string? search, string? status, int page, int pageSize, CancellationToken ct = default, bool everyone = false);
 
     Task<RegularizationDto> CreateRegularizationAsync(CreateRegularizationRequest request, CancellationToken ct = default);
 

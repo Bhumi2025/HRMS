@@ -89,7 +89,8 @@ public sealed class ServerPagingTests
         var service = new EmployeeService(_uow, _hr, new FakePasswordHasher(), new FakeEmailSender());
         var onLeave = await service.SearchAsync(new EmployeeQuery(Status: EmploymentStatus.OnLeave, PageSize: 2));
         Assert.Equal((2, 3), (onLeave.Items.Count, onLeave.Total));
-        Assert.Equal(10, (await service.SearchAsync(new EmployeeQuery("finance", PageSize: 1))).Total);
+        var finance = (await _db.Departments.SingleAsync(d => d.Name == "Finance")).Id;
+        Assert.Equal(10, (await service.SearchAsync(new EmployeeQuery(DepartmentId: finance, PageSize: 1))).Total);
     }
 
     [Fact]

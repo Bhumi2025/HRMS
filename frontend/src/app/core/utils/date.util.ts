@@ -5,9 +5,9 @@ export function formatDisplayDate(value: string | null | undefined): string {
   return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
 }
 
-/** Local calendar date as yyyy-mm-dd, optionally shifted by a number of days. */
-export function localIsoDate(offsetDays = 0): string {
-  const d = new Date();
-  d.setDate(d.getDate() + offsetDays);
+/** Local calendar date as yyyy-mm-dd: today, today shifted by a number of days, or the given date. */
+export function localIsoDate(day: number | Date = 0): string {
+  const d = typeof day === 'number' ? new Date() : day;
+  if (typeof day === 'number') d.setDate(d.getDate() + day);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }

@@ -43,9 +43,15 @@ export const nonEmployeeGuard: CanActivateFn = (_route, state) => {
   if (session.role() !== 'Employee') return true;
 
   const own = router.parseUrl('/me/dashboard');
-  if (!session.isCustomRole() || state.url.startsWith('/dashboard')) return own;
+  if (state.url.startsWith('/dashboard')) return own;
+  if (!session.isTeamManager() && !session.isCustomRole()) {
+    const plainBlocked = ['/attendance', '/leave', '/payslips', '/shift', '/settings'];
+    if (plainBlocked.some((p) => state.url === p || state.url.startsWith(`${p}/`) || state.url.startsWith(`${p}?`))) {
+      return own;
+    }
+  }
 
-  // A company-made role may open the modules the server gives it.
+  // Any employee role (built-in or company-made) may open the modules the server gives it.
   if (perms.isSyncedForCurrentRole()) return perms.customRoleCanOpen(state.url) || own;
   return api.userNavigation().pipe(
     map((items) => {

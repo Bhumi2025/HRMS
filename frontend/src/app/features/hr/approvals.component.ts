@@ -14,6 +14,8 @@ import { extractApiError } from '../../core/utils/validation.util';
 import { PermissionService } from '../../core/services/permission.service';
 import { UiService } from '../../core/services/ui.service';
 import { NotificationStateService } from '../../core/services/notification-state.service';
+import { EmployeeSelectComponent } from '../../shared/employee-select.component';
+import { EmployeeListItem } from '../../core/api/api.models';
 import { TablePaginationComponent } from '../../shared/table-pagination.component';
 
 interface Approval {
@@ -34,7 +36,7 @@ interface Approval {
 /** HR Approvals — ported from pages/approvals.html. */
 @Component({
   selector: 'app-approvals',
-  imports: [CommonModule, FormsModule, IconDirective, TablePaginationComponent],
+  imports: [CommonModule, FormsModule, IconDirective, EmployeeSelectComponent, TablePaginationComponent],
   template: `
     <div class="flex justify-between items-center" style="margin-bottom: 15px">
       <div>
@@ -117,12 +119,10 @@ interface Approval {
                           @if (!session.isOwnRequest(r.employeeId)) {
                             @if (perms.canDecideFor(r.employeeId)) {
                               <button class="btn btn-success btn-sm" data-tooltip="Approve" (click)="decide(r, true)"><span [appIcon]="'check'"></span></button>
+                              <button class="btn btn-danger btn-sm" data-tooltip="Reject" (click)="promptReject(r)"><span [appIcon]="'x'"></span></button>
                             }
                           } @else {
                             <span class="own-request" style="font-size: 12px; color: var(--muted)">Someone else must approve this</span>
-                          }
-                          @if (perms.canDecideFor(r.employeeId)) {
-                            <button class="btn btn-danger btn-sm" data-tooltip="Reject" (click)="promptReject(r)"><span [appIcon]="'x'"></span></button>
                           }
                         </div>
                       </td>
@@ -186,12 +186,10 @@ interface Approval {
                           @if (!session.isOwnRequest(r.employeeId)) {
                             @if (perms.canDecideFor(r.employeeId)) {
                               <button class="btn btn-success btn-sm" data-tooltip="Approve" (click)="decide(r, true)"><span [appIcon]="'check'"></span></button>
+                              <button class="btn btn-danger btn-sm" data-tooltip="Reject" (click)="promptReject(r)"><span [appIcon]="'x'"></span></button>
                             }
                           } @else {
                             <span class="own-request" style="font-size: 12px; color: var(--muted)">Someone else must approve this</span>
-                          }
-                          @if (perms.canDecideFor(r.employeeId)) {
-                            <button class="btn btn-danger btn-sm" data-tooltip="Reject" (click)="promptReject(r)"><span [appIcon]="'x'"></span></button>
                           }
                           <button class="btn btn-ghost btn-sm" data-tooltip="View" (click)="view(r)"><span [appIcon]="'eye'"></span></button>
                         </div>
@@ -239,8 +237,8 @@ interface Approval {
         }
         <div class="modal-footer">
           <button class="btn btn-outline" (click)="ui.close('approvalModal')">Close</button>
-          <button class="btn btn-danger" (click)="promptRejectFromModal()"><span [appIcon]="'x'"></span> Reject</button>
           @if (!session.isOwnRequest(viewTarget()?.employeeId)) {
+            <button class="btn btn-danger" (click)="promptRejectFromModal()"><span [appIcon]="'x'"></span> Reject</button>
             <button class="btn btn-success" (click)="decideFromModal(true)"><span [appIcon]="'check'"></span> Approve</button>
           } @else {
             <span class="own-request" style="font-size: 12px; color: var(--muted)">Someone else must approve this</span>
@@ -324,12 +322,10 @@ interface Approval {
           <div style="display: flex; gap: 10px; flex-wrap: wrap; align-items: end; margin-bottom: 14px;">
             <div class="form-group" style="min-width: 240px; flex: 1; margin: 0;">
               <label class="form-label">Employee</label>
-              <select class="form-control" [(ngModel)]="mobileAccessEmpId">
-                <option value="">Select Employee...</option>
-                @for (emp of mobileEmployees(); track emp.id) {
-                  <option [value]="emp.id">{{ emp.fullName }} ({{ emp.employeeCode }}) — {{ emp.mobilePunchAllowed ? 'Allowed' : 'Disabled' }}</option>
-                }
-              </select>
+              <app-employee-select purpose="working" [value]="mobileEmployee()?.id ?? ''" (picked)="mobileEmployee.set($event)" />
+              @if (mobileEmployee(); as e) {
+                <div style="font-size: 12px; margin-top: 4px; color: var(--muted)">Mobile punch now: <strong>{{ e.mobilePunchAllowed ? 'Allowed' : 'Disabled' }}</strong></div>
+              }
             </div>
             <div class="form-group" style="min-width: 220px; flex: 1; margin: 0;">
               <label class="form-label">Reason (optional)</label>
@@ -408,8 +404,7 @@ export class ApprovalsComponent implements OnInit {
 
   /** How many requests are waiting, counted by the server. */
   protected readonly counts = signal<ApprovalSummary>({ totalPending: 0, leaveRequests: 0, overtime: 0, regularization: 0 });
-  protected readonly mobileEmployees = signal<any[]>([]);
-  protected mobileAccessEmpId = '';
+  protected readonly mobileEmployee = signal<EmployeeListItem | null>(null);
   protected mobileAccessReason = '';
   protected readonly page = signal(1);
   protected readonly regPage = signal(1);
@@ -440,28 +435,19 @@ export class ApprovalsComponent implements OnInit {
 
   ngOnInit(): void {
     this.loadCounts();
-    if (this.canSetMobilePunch()) {
-      this.loadMobileEmployees();
-    }
-  }
-
-  private loadMobileEmployees(): void {
-    this.api.employees({ page: 1, pageSize: 200 }).subscribe({
-      next: (res) => this.mobileEmployees.set(res.items || []),
-      error: () => { },
-    });
   }
 
   protected updateMobileAccess(allowed: boolean): void {
-    if (!this.mobileAccessEmpId) {
+    const employee = this.mobileEmployee();
+    if (!employee) {
       this.toast.show('Please select an employee.', 'warning');
       return;
     }
-    this.api.setMobilePunchAccess(this.mobileAccessEmpId, allowed, this.mobileAccessReason).subscribe({
+    this.api.setMobilePunchAccess(employee.id, allowed, this.mobileAccessReason).subscribe({
       next: () => {
         this.toast.show(`Mobile punch access ${allowed ? 'granted' : 'revoked'}.`, 'success');
         this.mobileAccessReason = '';
-        this.loadMobileEmployees();
+        this.mobileEmployee.set({ ...employee, mobilePunchAllowed: allowed });
       },
       error: (err) => this.toast.show(err?.error?.detail || 'Failed to update mobile punch access.', 'danger'),
     });

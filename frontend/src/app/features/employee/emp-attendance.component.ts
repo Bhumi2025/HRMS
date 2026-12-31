@@ -1,15 +1,23 @@
+import { forkJoin } from 'rxjs';
+import { formatDisplayDate, localIsoDate } from '../../core/utils/date.util';
+import { downloadCsv } from '../../core/utils/csv.util';
 import { CommonModule } from '@angular/common';
 import { AfterViewInit, Component, ElementRef, OnInit, computed, effect, inject, signal, viewChild } from '@angular/core';
+import { FormsModule } from '@angular/forms';
 import Chart from 'chart.js/auto';
 import { ApiService } from '../../core/api/api.service';
 import { AttendanceRecord, EmployeeDashboard, MonthlyMusterDay } from '../../core/api/api.models';
 import { IconDirective } from '../../core/icons/icon.directive';
+import { SessionService } from '../../core/services/session.service';
 import { ThemeService } from '../../core/services/theme.service';
 import { ToastService } from '../../core/services/toast.service';
+import { extractApiError } from '../../core/utils/validation.util';
 import { TablePaginationComponent, paginateSlice } from '../../shared/table-pagination.component';
 import { SelectComponent, SelectOption } from '../../shared/select.component';
+import { Time12hPickerComponent, normalizeTime24h } from '../../shared/time-12h-picker.component';
 
 interface LogRow {
+  date: string;
   d: string;
   day: string;
   in: string;
@@ -33,7 +41,7 @@ interface CalendarDay {
 /** My Attendance — ported from pages/emp-attendance.html. */
 @Component({
   selector: 'app-emp-attendance',
-  imports: [CommonModule, IconDirective, TablePaginationComponent, SelectComponent],
+  imports: [CommonModule, FormsModule, IconDirective, TablePaginationComponent, SelectComponent, Time12hPickerComponent],
   template: `
     <div class="grid-2" style="margin-bottom: 15px">
       <!-- 1. Left Card: Attendance Trend Graph & Bottom Weekly 2D Tracker -->
@@ -43,23 +51,15 @@ interface CalendarDay {
             <div class="card-title">Attendance Trend</div>
             <div class="card-subtitle">{{ trendViewMode() === 'month' ? ('Month-wise View · ' + selectedMonthLabel()) : ('Weekly Cycle · ' + weekDateRangeLabel()) }}</div>
           </div>
-          <div class="trend-toggle-group">
-            <button
-              type="button"
-              class="trend-toggle-btn"
-              [class.active]="trendViewMode() === 'month'"
-              (click)="setViewMode('month')"
-            >
-              Month View
-            </button>
-            <button
-              type="button"
-              class="trend-toggle-btn"
-              [class.active]="trendViewMode() === 'week'"
-              (click)="setViewMode('week')"
-            >
-              Week View
-            </button>
+          <div class="trend-controls">
+            @if (trendViewMode() === 'month') {
+              <app-select width="122px" [options]="monthOnlyOptions" [value]="selectedMonthNum()" (valueChange)="onMonthPartChange($event)" />
+              <app-select width="88px" [options]="yearSelectOptions()" [value]="selectedYearNum()" (valueChange)="onYearPartChange($event)" />
+            }
+            <div class="trend-toggle-group">
+              <button type="button" class="trend-toggle-btn" [class.active]="trendViewMode() === 'month'" (click)="setViewMode('month')">Month View</button>
+              <button type="button" class="trend-toggle-btn" [class.active]="trendViewMode() === 'week'" (click)="setViewMode('week')">Week View</button>
+            </div>
           </div>
         </div>
 
@@ -83,12 +83,20 @@ interface CalendarDay {
       <div class="card">
         <div class="card-header" style="margin-bottom: 12px">
           <div class="card-title">Monthly Summary</div>
-          <app-select
-            width="160px"
-            [options]="monthSelectOptions()"
-            [value]="selectedMonth()"
-            (valueChange)="onMonthChange($event)"
-          />
+          <div style="display: flex; gap: 6px; align-items: center;">
+            <app-select
+              width="122px"
+              [options]="monthOnlyOptions"
+              [value]="selectedMonthNum()"
+              (valueChange)="onMonthPartChange($event)"
+            />
+            <app-select
+              width="88px"
+              [options]="yearSelectOptions()"
+              [value]="selectedYearNum()"
+              (valueChange)="onYearPartChange($event)"
+            />
+          </div>
         </div>
         <div class="card-body" style="padding-top: 0">
           <div style="display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; text-align: center; margin-bottom: 8px">
@@ -121,13 +129,22 @@ interface CalendarDay {
     <div class="card">
       <div class="card-header" style="margin-bottom: 12px">
         <div class="card-title">Attendance Log</div>
-        <div style="display: flex; gap: 8px">
+        <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
           <app-select
-            width="160px"
-            [options]="monthSelectOptions()"
-            [value]="selectedMonth()"
-            (valueChange)="onMonthChange($event)"
+            width="122px"
+            [options]="monthOnlyOptions"
+            [value]="selectedMonthNum()"
+            (valueChange)="onMonthPartChange($event)"
           />
+          <app-select
+            width="88px"
+            [options]="yearSelectOptions()"
+            [value]="selectedYearNum()"
+            (valueChange)="onYearPartChange($event)"
+          />
+          <button type="button" class="btn btn-primary btn-sm" style="display: flex; align-items: center; gap: 6px" (click)="openRegModal()">
+            <span [appIcon]="'plus'"></span> Request Regularization
+          </button>
           <button class="btn btn-outline btn-sm" style="display: flex; align-items: center; gap: 6px" (click)="exportCsv()">
             <span [appIcon]="'download'"></span> Export
           </button>
@@ -169,6 +186,55 @@ interface CalendarDay {
       </div>
       <app-table-pagination [total]="log().length" [page]="logPage()" (pageChange)="logPage.set($event)" />
     </div>
+
+    @if (showRegModal()) {
+      <div class="modal-overlay open" (click)="showRegModal.set(false)">
+        <div class="modal" style="max-width: 480px;" (click)="$event.stopPropagation()">
+          <div class="modal-header">
+            <div style="font-size: 1.1rem; font-weight: 700;">Request Attendance Regularization</div>
+            <button type="button" class="btn btn-ghost btn-sm" (click)="showRegModal.set(false)"><span [appIcon]="'x'"></span></button>
+          </div>
+          <div class="modal-body">
+            <div class="form-group">
+              <label class="form-label">Employee</label>
+              <input class="form-control" type="text" [value]="session.user()?.name || 'Employee'" disabled readonly style="font-weight: 600;" />
+            </div>
+            <div class="grid-2" style="gap: 12px;">
+              <div class="form-group">
+                <label class="form-label">Date <span style="color: var(--danger)">*</span></label>
+                <input class="form-control" type="date" [(ngModel)]="regForm.date" />
+              </div>
+              <div class="form-group">
+                <label class="form-label">Type <span style="color: var(--danger)">*</span></label>
+                <app-select width="100%" [options]="regShiftModeOptions" [(ngModel)]="regForm.shiftMode" />
+              </div>
+            </div>
+            @if (regForm.shiftMode !== 'Weekend' && regForm.shiftMode !== 'Absent') {
+              <div class="grid-2" style="gap: 12px;">
+                <div class="form-group">
+                  <label class="form-label">Check-In Time <span style="color: var(--danger)">*</span></label>
+                  <app-time-picker [(ngModel)]="regForm.inTime" />
+                </div>
+                <div class="form-group">
+                  <label class="form-label">Check-Out Time <span style="color: var(--danger)">*</span></label>
+                  <app-time-picker [(ngModel)]="regForm.outTime" />
+                </div>
+              </div>
+            }
+            <div class="form-group">
+              <label class="form-label">Reason <span style="color: var(--danger)">*</span></label>
+              <textarea class="form-control" rows="3" [(ngModel)]="regForm.reason" placeholder="Reason for missed punch or regularization..."></textarea>
+            </div>
+          </div>
+          <div class="modal-footer">
+            <button type="button" class="btn btn-outline" (click)="showRegModal.set(false)">Cancel</button>
+            <button type="button" class="btn btn-primary" [disabled]="submittingReg()" (click)="submitRegModal()">
+              {{ submittingReg() ? 'Submitting...' : 'Submit Request' }}
+            </button>
+          </div>
+        </div>
+      </div>
+    }
   `,
   styles: [
     `
@@ -177,6 +243,12 @@ interface CalendarDay {
         justify-content: space-between;
         align-items: center;
         margin-bottom: 8px;
+      }
+      .trend-controls {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex-wrap: wrap;
       }
       .trend-toggle-group {
         display: flex;
@@ -286,6 +358,8 @@ export class EmpAttendanceComponent implements OnInit, AfterViewInit {
 
   protected readonly dashboard = signal<EmployeeDashboard | null>(null);
   protected readonly muster = signal<MonthlyMusterDay[]>([]);
+  /** The days of this week. They can lie in two months, whatever month is chosen above. */
+  private readonly weekMuster = signal<MonthlyMusterDay[]>([]);
   protected readonly log = signal<LogRow[]>([]);
   protected readonly logPage = signal(1);
   protected readonly paginatedLog = computed(() => paginateSlice(this.log(), this.logPage()));
@@ -293,6 +367,7 @@ export class EmpAttendanceComponent implements OnInit, AfterViewInit {
 
   protected setViewMode(mode: 'month' | 'week'): void {
     this.trendViewMode.set(mode);
+    if (mode === 'week') this.loadWeek();
     this.scheduleRender();
   }
 
@@ -308,7 +383,7 @@ export class EmpAttendanceComponent implements OnInit, AfterViewInit {
   });
 
   protected readonly musterStats = computed(() => {
-    const list = this.muster();
+    const list = this.trendViewMode() === 'week' ? this.weekMuster() : this.muster();
     const present = list.filter((d) => d.status === 'Present' || d.status === 'Remote' || d.status === 'LeftEarly').length;
     const late = list.filter((d) => d.status === 'Late').length;
     const halfDay = list.filter((d) => d.status === 'HalfDay').length;
@@ -318,7 +393,7 @@ export class EmpAttendanceComponent implements OnInit, AfterViewInit {
   });
 
   protected readonly weeklyStripDays = computed(() => {
-    const musterList = this.muster();
+    const musterList = this.weekMuster();
     const today = new Date();
     const dayOfWeek = today.getDay(); // 0: Sun, 1: Mon, ..., 5: Fri, 6: Sat
     // Saturday to Friday cycle matching Image 2
@@ -339,9 +414,7 @@ export class EmpAttendanceComponent implements OnInit, AfterViewInit {
       const isToday = d.toDateString() === today.toDateString();
 
       const found = musterList.find((item) => item.date === dateStr);
-      const isWeekend = i === 0 || i === 1;
-
-      let status = found?.status || (isWeekend ? 'Weekend' : (d > today ? 'Scheduled' : 'Absent'));
+      let status = found?.status || 'Scheduled';
       let workHours = found?.workHours ?? 0;
       let inTime = found?.checkIn ?? null;
       let outTime = found?.checkOut ?? null;
@@ -391,6 +464,115 @@ export class EmpAttendanceComponent implements OnInit, AfterViewInit {
     });
   });
 
+  protected readonly selectedMonthNum = computed(() => this.selectedMonth().slice(5, 7) || '01');
+  protected readonly selectedYearNum = computed(() => this.selectedMonth().slice(0, 4) || String(new Date().getFullYear()));
+
+  protected readonly monthOnlyOptions: SelectOption[] = [
+    { v: '01', l: 'January' },
+    { v: '02', l: 'February' },
+    { v: '03', l: 'March' },
+    { v: '04', l: 'April' },
+    { v: '05', l: 'May' },
+    { v: '06', l: 'June' },
+    { v: '07', l: 'July' },
+    { v: '08', l: 'August' },
+    { v: '09', l: 'September' },
+    { v: '10', l: 'October' },
+    { v: '11', l: 'November' },
+    { v: '12', l: 'December' },
+  ];
+
+  protected readonly yearSelectOptions = computed<SelectOption[]>(() => {
+    const currentYear = new Date().getFullYear();
+    return [currentYear - 2, currentYear - 1, currentYear, currentYear + 1].map((y) => ({
+      v: String(y),
+      l: String(y),
+    }));
+  });
+
+  protected onMonthPartChange(monthNum: string): void {
+    if (!monthNum) return;
+    this.onMonthChange(`${this.selectedYearNum()}-${monthNum}`);
+  }
+
+  protected onYearPartChange(yearNum: string): void {
+    if (!yearNum) return;
+    this.onMonthChange(`${yearNum}-${this.selectedMonthNum()}`);
+  }
+
+  protected readonly session = inject(SessionService);
+  protected readonly showRegModal = signal(false);
+  protected readonly submittingReg = signal(false);
+  protected readonly regShiftModeOptions: SelectOption[] = [
+    { v: 'FullDay', l: 'Full Day (Shift Timing)' },
+    { v: 'HalfDay', l: 'Half Day' },
+    { v: 'Present', l: 'Present' },
+    { v: 'Absent', l: 'Absent' },
+    { v: 'Weekend', l: 'Weekend / Day Off' },
+  ];
+  protected regForm = {
+    date: localIsoDate(),
+    shiftMode: 'FullDay' as 'FullDay' | 'HalfDay' | 'Present' | 'Absent' | 'Weekend',
+    inTime: '09:30',
+    outTime: '18:00',
+    reason: 'Attendance Regularization',
+  };
+
+  protected openRegModal(): void {
+    this.regForm = {
+      date: localIsoDate(),
+      shiftMode: 'FullDay',
+      inTime: '09:30',
+      outTime: '18:00',
+      reason: 'Attendance Regularization',
+    };
+    this.showRegModal.set(true);
+  }
+
+  protected submitRegModal(): void {
+    const empId = this.dashboard()?.employeeId || this.session.user()?.employeeId;
+    if (!empId) {
+      this.toast.show('Employee record not found.', 'danger');
+      return;
+    }
+    if (!this.regForm.date || !this.regForm.reason.trim()) {
+      this.toast.show('Please enter date and reason.', 'danger');
+      return;
+    }
+    const isNoTiming = this.regForm.shiftMode === 'Weekend' || this.regForm.shiftMode === 'Absent';
+    const inTime = isNoTiming ? '00:00' : normalizeTime24h(this.regForm.inTime);
+    const outTime = isNoTiming ? '00:00' : normalizeTime24h(this.regForm.outTime);
+    if (!isNoTiming && (!inTime || !outTime)) {
+      this.toast.show('Please select valid Check-In and Check-Out times.', 'warning');
+      return;
+    }
+    this.submittingReg.set(true);
+    this.api.createRegularization({
+      employeeId: empId,
+      date: this.regForm.date,
+      inTime,
+      outTime,
+      reason: this.regForm.reason.trim(),
+      dayType: this.regForm.shiftMode,
+    }).subscribe({
+      next: (saved) => {
+        this.submittingReg.set(false);
+        this.showRegModal.set(false);
+        this.toast.show(
+          saved.status === 'Approved'
+            ? 'Attendance timing updated!'
+            : 'Regularization request submitted to HR for approval!'
+        );
+        const [y, m] = this.selectedMonth().split('-').map(Number);
+        this.loadMonthData(y, m);
+      },
+      error: (err) => {
+        this.submittingReg.set(false);
+        this.toast.show(extractApiError(err, 'Failed to submit regularization request'), 'danger');
+      },
+    });
+  }
+
   protected readonly monthSelectOptions = computed<SelectOption[]>(() =>
     this.monthOptions().map((m) => ({ v: m.value, l: m.label })),
   );
@@ -398,7 +580,7 @@ export class EmpAttendanceComponent implements OnInit, AfterViewInit {
   protected readonly calendar = computed<CalendarDay[]>(() =>
     this.muster().map((day) => ({
       d: Number(day.date.slice(8, 10)),
-      weekend: day.status === 'Weekend' || day.status === 'Holiday',
+      weekend: !!day.isWeekOff || day.status === 'Weekend' || day.status === 'Holiday',
       late: day.status === 'Late',
       absent: day.status === 'Absent' || day.status === 'NotEmployed',
       present: day.status === 'Present' || day.status === 'Remote' || day.status === 'LeftEarly',
@@ -439,9 +621,12 @@ export class EmpAttendanceComponent implements OnInit, AfterViewInit {
   private loadMonthData(year: number, month: number): void {
     const empId = this.dashboard()?.employeeId;
     if (!empId) return;
+    // A slow answer for a month that is no longer chosen is ignored.
+    const asked = this.selectedMonth();
 
     this.api.muster(empId, year, month).subscribe({
       next: (days) => {
+        if (this.selectedMonth() !== asked) return;
         this.muster.set(days || []);
         this.scheduleRender();
       },
@@ -450,10 +635,25 @@ export class EmpAttendanceComponent implements OnInit, AfterViewInit {
 
     this.api.attendanceForEmployee(empId, year, month).subscribe({
       next: (records) => {
+        if (this.selectedMonth() !== asked) return;
         this.log.set((records || []).map((record) => this.toRow(record)));
         this.scheduleRender();
       },
       error: () => this.log.set([]),
+    });
+  }
+
+  private loadWeek(): void {
+    const empId = this.dashboard()?.employeeId;
+    if (!empId) return;
+    const months = [...new Set(this.weeklyStripDays().map((d) => d.dateStr.slice(0, 7)))];
+    forkJoin(months.map((m) => this.api.muster(empId, Number(m.slice(0, 4)), Number(m.slice(5))))).subscribe({
+      next: (lists) => {
+        const week = new Set(this.weeklyStripDays().map((d) => d.dateStr));
+        this.weekMuster.set(lists.flat().filter((d) => week.has(d.date)));
+        this.scheduleRender();
+      },
+      error: () => {},
     });
   }
 
@@ -462,6 +662,7 @@ export class EmpAttendanceComponent implements OnInit, AfterViewInit {
     const minutes = record.breakMinutes ?? 0;
 
     return {
+      date: formatDisplayDate(record.date),
       d: date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }),
       day: date.toLocaleDateString('en-US', { weekday: 'short' }),
       in: record.checkIn ?? ' · ',
@@ -676,18 +877,11 @@ export class EmpAttendanceComponent implements OnInit, AfterViewInit {
   }
 
   protected exportCsv(): void {
-    const header = ['Date', 'Day', 'Check In', 'Check Out', 'Break', 'Work Hours', 'Status'];
-    const csv = [
-      header.join(','),
-      ...this.log().map((r) => [r.d, r.day, r.in, r.out, r.brk, r.hrs, r.s].join(',')),
-    ].join('\n');
-    const blob = new Blob([csv], { type: 'text/csv' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `attendance-${this.selectedMonth()}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
+    downloadCsv(
+      `attendance-${this.selectedMonth()}.csv`,
+      ['Date', 'Day', 'Check In', 'Check Out', 'Break', 'Work Hours', 'Status'],
+      this.log().map((r) => [r.date, r.day, r.in, r.out, r.brk, r.hrs, r.s].map((v) => (v.trim() === '·' ? '' : v))),
+    );
     this.toast.show('Attendance exported');
   }
 }

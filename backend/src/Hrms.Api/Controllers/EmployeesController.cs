@@ -33,8 +33,10 @@ public sealed class EmployeesController : ControllerBase
         [FromQuery] int pageSize = 10,
         [FromQuery] string? sort = null,
         [FromQuery] bool desc = false,
+        [FromQuery(Name = "for")] string? purpose = null,
+        [FromQuery] Guid? id = null,
         CancellationToken ct = default) =>
-        Ok(await _employees.SearchAsync(new EmployeeQuery(search, departmentId, status, page, pageSize, sort, desc), ct));
+        Ok(await _employees.SearchAsync(new EmployeeQuery(search, departmentId, status, page, pageSize, sort, desc, purpose, id), ct));
 
     [HttpGet("department-headcount")]
     [Authorize(Policy = "HrAdmin")]

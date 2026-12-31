@@ -92,10 +92,10 @@ export class PermissionService {
     return !!synced && synced.roleKey === roleKey;
   }
 
-  /** True when the server lists this page for the signed-in custom role. The server checks every request again. */
+  /** True when the server lists this page for the signed-in employee or custom role. The server checks every request again. */
   customRoleCanOpen(url: string): boolean {
     const page = url.split(/[?#]/)[0].split('/')[1]?.toLowerCase() ?? '';
-    return this.session.isCustomRole() && this.isSyncedForCurrentRole() && !!page && this.syncedNavModules()!.modules.has(this.normKey(page));
+    return this.isSyncedForCurrentRole() && !!page && this.syncedNavModules()!.modules.has(this.normKey(page));
   }
 
   /** Syncs allowed modules from DB-driven /navigation/user for custom roles */

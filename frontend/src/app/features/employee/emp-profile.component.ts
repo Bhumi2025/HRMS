@@ -189,7 +189,7 @@ import { SavedForm } from '../../core/utils/form-changes.util';
                     [class.masked-input]="!showContactPassword()"
                   [value]="personal().password"
                   (input)="patchPersonal('password', $any($event.target).value)"
-                  [placeholder]="hasStoredPassword() && !personal().password ? 'Enter new password to change' : 'Password'"
+                  [placeholder]="hasStoredPassword() && !personal().password ? 'Password set (enter a new one to change it)' : 'Password'"
                 />
                 <button
                   type="button"

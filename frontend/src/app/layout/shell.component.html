@@ -14,8 +14,8 @@
         <div class="nav-section-label">{{ section.section }}</div>
         @for (item of section.items; track item.path + (item.queryParams?.['tab'] || '')) {
         <div class="nav-item" [class.sub-nav-item]="item.isSubItem" [routerLink]="item.path"
-          [queryParams]="item.queryParams" [routerLinkActiveOptions]="{ exact: !item.queryParams }"
-          routerLinkActive="active" (click)="closeSidebar()">
+          [queryParams]="item.queryParams" [class.active]="isOpen(item)"
+           (click)="closeSidebar()">
           <span class="nav-icon" [appIcon]="item.icon"></span>
           <span>{{ item.label }}</span>
           @if (item.badge) {

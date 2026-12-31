@@ -1,6 +1,6 @@
 import { CommonModule } from '@angular/common';
 import { Component, HostListener, OnDestroy, OnInit, computed, effect, inject, signal, untracked } from '@angular/core';
-import { ActivatedRouteSnapshot, NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
+import { ActivatedRouteSnapshot, NavigationEnd, Router, RouterLink, RouterOutlet } from '@angular/router';
 import { filter } from 'rxjs/operators';
 import { validatePasswordStrength } from '../core/utils/password-validation';
 import { ApiService } from '../core/api/api.service';
@@ -59,7 +59,7 @@ const MASTER_NAV_CATALOGUE: MasterNavItem[] = [
  */
 @Component({
   selector: 'app-shell',
-  imports: [CommonModule, RouterOutlet, RouterLink, RouterLinkActive, IconDirective, FacePunchModalComponent, ThemeToggleBtnComponent],
+  imports: [CommonModule, RouterOutlet, RouterLink, IconDirective, FacePunchModalComponent, ThemeToggleBtnComponent],
   templateUrl: './shell.component.html',
 })
 export class ShellComponent implements OnInit, OnDestroy {
@@ -172,10 +172,7 @@ export class ShellComponent implements OnInit, OnDestroy {
       ];
     }
 
-    // 2. In Employee: strictly self-service items under employee control
-    if (isEmp && !this.session.isCustomRole()) {
-      return NAV_CONFIG['Employee'];
-    }
+    // 2. Employee navigation starts with self-service items and appends any server-granted modules below.
 
     const backendItems = this.backendNavItems();
 
@@ -293,12 +290,16 @@ export class ShellComponent implements OnInit, OnDestroy {
         : [{ section: 'Menu', items: ordered.map((o) => o.item) }];
     };
 
-    // Company-made role: the employee pages, then the modules the server gave this role.
+    // Company-made role or Employee with granted modules: the employee pages, then the modules the server gave this role.
     if (isEmp) {
       const own = NAV_CONFIG['Employee'];
       const ownLabels = new Set(own.flatMap((s) => s.items.map((i) => i.label.toLowerCase())));
+      const isManagerOrCustom = this.session.isTeamManager() || this.session.isCustomRole();
+      const excludedRoutes = isManagerOrCustom
+        ? ['/dashboard', '/employee-profile', ...(this.session.isTeamManager() ? ['/payslips'] : [])]
+        : ['/dashboard', '/employee-profile', '/attendance', '/leave', '/payslips', '/shift', '/settings'];
       const given = backendItems
-        .filter((i) => !!i.route && !['/dashboard', '/employee-profile', ...(this.session.isTeamManager() ? ['/payslips'] : [])].includes(i.route) && !i.route.startsWith('/me/') && !isExcludedFromSidebar(i.route, i.title))
+        .filter((i) => !!i.route && !excludedRoutes.includes(i.route) && !i.route.startsWith('/me/') && !isExcludedFromSidebar(i.route, i.title))
         .map((i) => parseBackendItem(i))
         .map((i) => ({ ...i, label: !ownLabels.has(i.label.toLowerCase()) ? i.label : i.path === '/settings' ? 'Company Settings' : `Team ${i.label}` }));
       return given.length > 0 ? [...own, { section: this.session.isTeamManager() ? 'My Team' : 'Modules', items: given }] : own;
@@ -380,6 +381,7 @@ export class ShellComponent implements OnInit, OnDestroy {
   private readonly navSub = this.router.events
     .pipe(filter((e): e is NavigationEnd => e instanceof NavigationEnd))
     .subscribe(() => {
+      this.url.set(this.router.url);
       this.loadStatus.clear();
       this.sidebarOpen.set(false);
       this.ui.closePanel();
@@ -472,7 +474,7 @@ export class ShellComponent implements OnInit, OnDestroy {
   }
 
   private loadUserNavigation(): void {
-    if (!this.session.isAuthenticated() || (this.role() === 'Employee' && !this.session.isCustomRole())) return;
+    if (!this.session.isAuthenticated() || this.role() === 'Super Admin') return;
     this.api.userNavigation().subscribe({
       next: (items) => {
         this.perms.syncFromUserNavigation(items || []);
@@ -535,6 +537,18 @@ export class ShellComponent implements OnInit, OnDestroy {
 
   protected toggleSidebar(): void {
     this.sidebarOpen.update((v) => !v);
+  }
+
+  private readonly url = signal(this.router.url);
+
+  /** An item stays highlighted when the page adds its own part to the address, such as an open tab or a month. */
+  protected isOpen(item: { path: string; queryParams?: Record<string, string> }): boolean {
+    const [path, query] = this.url().split('#')[0].split('?');
+    if (item.path !== path) return false;
+    const tab = new URLSearchParams(query).get('tab');
+    if (item.queryParams) return item.queryParams['tab'] === tab;
+    // A sub item for the open tab is the better match.
+    return !this.nav().some((s) => s.items.some((i) => i.path === path && !!i.queryParams && i.queryParams['tab'] === tab));
   }
 
   protected closeSidebar(): void {

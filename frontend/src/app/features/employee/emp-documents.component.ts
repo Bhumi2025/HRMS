@@ -375,11 +375,10 @@ export class EmpDocumentsComponent implements OnInit {
       },
     });
 
-    this.api.documents().subscribe({
+    this.api.companyDocuments().subscribe({
       next: (rows) =>
         this.companyDocs.set(
           rows
-            .filter((row) => row.isCompanyDocument)
             .map((row) => ({ name: row.name, size: row.fileSize ?? '—', date: row.issueDate ?? '—', fileUrl: row.fileUrl ?? null })),
         ),
       error: () => {

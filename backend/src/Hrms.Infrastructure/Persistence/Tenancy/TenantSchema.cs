@@ -374,5 +374,12 @@ IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'Bran
     ALTER TABLE Branches ADD Country NVARCHAR(80) NULL;
 IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'Branches' AND COLUMN_NAME = 'CountryCode')
     ALTER TABLE Branches ADD CountryCode NVARCHAR(2) NULL;
+
+-- 22. Attendance that HR changed directly is history, not a request. Older ones were approved in the moment they were sent.
+IF OBJECT_ID('RegularizationRequests', 'U') IS NOT NULL AND NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'RegularizationRequests' AND COLUMN_NAME = 'SetByHr')
+BEGIN
+    ALTER TABLE RegularizationRequests ADD SetByHr BIT NOT NULL CONSTRAINT DF_RegularizationRequests_SetByHr DEFAULT 0;
+    EXEC(N'UPDATE RegularizationRequests SET SetByHr = 1 WHERE Status = ''Approved'' AND DecidedAtUtc IS NOT NULL AND DATEDIFF(SECOND, SubmittedAtUtc, DecidedAtUtc) BETWEEN 0 AND 1;');
+END
 ";
 }

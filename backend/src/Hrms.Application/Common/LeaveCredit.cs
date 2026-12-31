@@ -85,6 +85,10 @@ public static class LeaveCredit
         return Math.Min(leave.Days, last.DayNumber - first.DayNumber + 1);
     }
 
+    /// <summary>A leave over New Year uses days of both years. This is what one of them loses.</summary>
+    public static decimal UsedIn(int year, LeaveType type, IEnumerable<LeaveRequest> leaves) =>
+        leaves.Where(r => r.LeaveTypeId == type.Id).Sum(r => DaysBetween(r, new DateOnly(year, 1, 1), new DateOnly(year, 12, 31)));
+
     public static IEnumerable<LeaveRequest> Approved(IEnumerable<LeaveRequest> requests) =>
         requests.Where(r => r.Status == LeaveStatus.Approved);
 }

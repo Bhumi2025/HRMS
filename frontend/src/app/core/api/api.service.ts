@@ -1,3 +1,4 @@
+import type { LeaveHolidaySummary } from '../../shared/leave-holiday.util';
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { Observable, shareReplay, throwError } from 'rxjs';
@@ -288,8 +289,12 @@ export class ApiService {
     return this.http.get<Paged<LeaveRequest>>(this.url('/leave/requests'), { params: toParams(query) });
   }
 
-  leaveRequestsForEmployee(employeeId: string): Observable<LeaveRequest[]> {
-    return this.http.get<LeaveRequest[]>(this.url(`/leave/requests/employee/${employeeId}`));
+  leaveRequestsForEmployee(employeeId: string, query: Query = {}): Observable<LeaveRequest[]> {
+    return this.http.get<LeaveRequest[]>(this.url(`/leave/requests/employee/${employeeId}`), { params: toParams(query) });
+  }
+
+  leaveDays(from: string, to: string, employeeId?: string): Observable<LeaveHolidaySummary> {
+    return this.http.get<LeaveHolidaySummary>(this.url('/leave/days'), { params: toParams({ from, to, employeeId }) });
   }
 
   createLeaveRequest(body: unknown): Observable<LeaveRequest> {

@@ -1,3 +1,4 @@
+import { formatDisplayDate } from '../../core/utils/date.util';
 import { CommonModule } from '@angular/common';
 import { Component, OnInit, computed, inject, signal } from '@angular/core';
 import { Router } from '@angular/router';
@@ -17,9 +18,7 @@ import { SuperAdminDashboardComponent } from './super-admin-dashboard.component'
       @if (probationAlerts().length > 0) {
         <div class="alert alert-warning" style="margin-bottom: 12px; padding: 10px 14px; border-radius: 8px; background: #fffbeb; border: 1px solid #fcd34d; color: #92400e; font-size: 13px; flex-shrink: 0;">
           <strong>Probation Review Required:</strong>
-          @for (p of probationAlerts(); track p.employeeId; let last = $last) {
-            <span>{{ p.employeeName }} ({{ p.employeeCode }}, ended {{ p.probationEndDate }}){{ last ? '' : '; ' }}</span>
-          }
+          <span>{{ probationText() }}</span>
         </div>
       }
       <app-template-dashboard class="workspace-wrapper" />
@@ -66,6 +65,12 @@ export class DashboardComponent implements OnInit {
   private readonly router = inject(Router);
   protected readonly isSuperAdmin = computed(() => this.session.activeRole() === 'Super Admin');
   protected readonly probationAlerts = signal<any[]>([]);
+  /** The first few names; a long list would fill the page. */
+  protected readonly probationText = computed(() => {
+    const list = this.probationAlerts();
+    const names = list.slice(0, 5).map((p) => `${p.employeeName} (${p.employeeCode}, ended ${formatDisplayDate(p.probationEndDate)})`).join('; ');
+    return list.length > 5 ? `${names} and ${list.length - 5} more` : names;
+  });
 
   ngOnInit(): void {
     if (this.session.activeRole() === 'Employee') {

@@ -60,7 +60,8 @@ public sealed class EmployeeRepository : Repository<Employee>, IEmployeeReposito
         CancellationToken ct = default,
         IReadOnlyCollection<Guid>? onlyEmployeeIds = null,
         string? sort = null,
-        bool descending = false)
+        bool descending = false,
+        IReadOnlyCollection<Guid>? exceptEmployeeIds = null)
     {
         var query = Set.AsNoTracking()
             .Include(e => e.Department)
@@ -74,25 +75,24 @@ public sealed class EmployeeRepository : Repository<Employee>, IEmployeeReposito
             foreach (var word in SearchText.Words(search))
             {
                 var like = SearchText.Contains(word);
-                var statuses = Enum.GetValues<EmploymentStatus>()
-                    .Where(s => s.ToString().Contains(word, StringComparison.OrdinalIgnoreCase)).ToList();
+                // Who, not where: department and status have their own filters.
                 query = query.Where(e =>
                     EF.Functions.Like(e.FirstName, like, SearchText.Escape) ||
+                    (e.MiddleName != null && EF.Functions.Like(e.MiddleName, like, SearchText.Escape)) ||
                     EF.Functions.Like(e.LastName, like, SearchText.Escape) ||
                     EF.Functions.Like(e.Email, like, SearchText.Escape) ||
-                    EF.Functions.Like(e.EmployeeCode, like, SearchText.Escape) ||
-                    EF.Functions.Like(e.JobTitle, like, SearchText.Escape) ||
-                    (e.Department != null && EF.Functions.Like(e.Department.Name, like, SearchText.Escape)) ||
-                    (e.Designation != null && EF.Functions.Like(e.Designation.Name, like, SearchText.Escape)) ||
-                    statuses.Contains(e.Status) ||
-                    Db.Users.Any(u => (u.EmployeeId == e.Id || u.Email == e.Email) &&
-                                      u.Role != null && EF.Functions.Like(u.Role.Name, like, SearchText.Escape)));
+                    EF.Functions.Like(e.EmployeeCode, like, SearchText.Escape));
             }
         }
 
         if (onlyEmployeeIds is not null)
         {
             query = query.Where(e => onlyEmployeeIds.Contains(e.Id));
+        }
+
+        if (exceptEmployeeIds is { Count: > 0 })
+        {
+            query = query.Where(e => !exceptEmployeeIds.Contains(e.Id));
         }
 
         if (departmentId is { } deptId)
@@ -271,7 +271,7 @@ public sealed class RegularizationRepository : Repository<RegularizationRequest>
         CancellationToken ct = default,
         IReadOnlyCollection<Guid>? onlyEmployeeIds = null)
     {
-        var query = Set.AsNoTracking().Include(r => r.Employee).AsQueryable();
+        var query = Set.AsNoTracking().Include(r => r.Employee).Where(r => !r.SetByHr);
         if (status is { } wanted) query = query.Where(r => r.Status == wanted);
         if (onlyEmployeeIds is not null) query = query.Where(r => onlyEmployeeIds.Contains(r.EmployeeId));
 

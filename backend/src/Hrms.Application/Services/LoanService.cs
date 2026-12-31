@@ -95,9 +95,9 @@ public sealed class LoanService : ILoanService
             throw new ConflictException("This loan request has already been decided.");
         }
 
+        await RoleGuard.EnsureNotOwnRequestAsync(_uow, _currentUser, loan.EmployeeId, ct);
         if (approved)
         {
-            await RoleGuard.EnsureNotOwnRequestAsync(_uow, _currentUser, loan.EmployeeId, ct);
             loan.Status = LoanStatus.Active;
             loan.ApprovedAtUtc = DateTime.UtcNow;
             loan.ApprovedByUserId = _currentUser.UserId;

@@ -58,6 +58,9 @@ export interface EmployeeListItem {
   payrollGroupName?: string | null;
   shiftId?: string | null;
   shiftName?: string | null;
+  mobilePunchAllowed?: boolean;
+  /** False for the record of another HR person or an administrator, which HR may not open. */
+  canOpenProfile?: boolean;
 }
 
 export interface EmployeeDetail {
@@ -121,6 +124,8 @@ export interface EmployeeDetail {
   emergencyContactPhone?: string | null;
   password?: string | null;
   hasPassword?: boolean;
+  /** True once the employee has signed in at least once. */
+  hasSignedIn?: boolean;
   payrollGroupId?: string | null;
   payrollGroupName?: string | null;
   shiftId?: string | null;
@@ -184,6 +189,9 @@ export interface LeaveBalance {
   isUnlimited?: boolean;
   carriedForward?: number;
   credited?: number;
+  year?: number;
+  /** Days of an approved leave that fall in the next year, so they are taken from that year's balance. */
+  usedNextYear?: number;
 }
 
 export interface AdjustLeaveBalanceRequest {
@@ -234,6 +242,8 @@ export interface MonthlyMusterDay {
   isWeekOff?: boolean;
   shiftName?: string | null;
   locationName?: string | null;
+  /** Left before the end of their own shift. */
+  isEarlyOut?: boolean;
 }
 
 export interface Regularization {
@@ -969,6 +979,7 @@ export interface AttendancePerson {
   workHours?: number;
   status?: string | null;
   leaveReason?: string | null;
+  isEarlyOut?: boolean;
 }
 
 /** One page of the daily punch log. The counts are for the whole day. */
@@ -977,6 +988,8 @@ export interface DailyAttendancePage {
   absentCount: number;
   onLeaveCount: number;
   lateCount: number;
+  onTimeCount?: number;
+  earlyOutCount?: number;
   items: AttendancePerson[];
   total: number;
   page: number;

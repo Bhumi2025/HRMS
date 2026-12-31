@@ -12,12 +12,12 @@ import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { Router, RouterModule } from '@angular/router';
 import { ApiService } from '../../core/api/api.service';
-import { EmployeeListItem, EnrolledFace, FacePunchResult } from '../../core/api/api.models';
+import { EnrolledFace, FacePunchResult } from '../../core/api/api.models';
 import { SessionService } from '../../core/services/session.service';
 import { ToastService } from '../../core/services/toast.service';
 import { FaceRecognitionService } from '../../core/services/face-recognition.service';
 import { NoAutofillDirective } from '../../shared/no-autofill.directive';
-import { SelectComponent, SelectOption } from '../../shared/select.component';
+import { EmployeeSelectComponent } from '../../shared/employee-select.component';
 import { serverSearch } from '../../core/server-search';
 
 interface RecentKioskPunch {
@@ -32,7 +32,7 @@ interface RecentKioskPunch {
 @Component({
   selector: 'app-face-kiosk',
   standalone: true,
-  imports: [CommonModule, FormsModule, RouterModule, NoAutofillDirective, SelectComponent],
+  imports: [CommonModule, FormsModule, RouterModule, NoAutofillDirective, EmployeeSelectComponent],
   template: `
     <div class="kiosk-container" [class.fullscreen]="isFullscreen()">
       <!-- TOP NAVIGATION BAR -->
@@ -332,11 +332,10 @@ interface RecentKioskPunch {
             <div class="pin-body">
               <div style="margin-bottom: 14px;">
                 <label class="pin-label">Select Employee</label>
-                <app-select
-                  width="100%"
+                <app-employee-select
+                  purpose="working"
                   [dark]="true"
                   placeholder="-- Choose employee --"
-                  [options]="candidateEmployeeOptions()"
                   [(ngModel)]="selectedEmployeeId"
                 />
               </div>
@@ -1183,13 +1182,6 @@ export class KioskComponent implements OnInit, OnDestroy {
   protected readonly cooldownRemaining = signal(0);
   protected readonly pinModalOpen = signal(false);
   protected readonly enrollModalOpen = signal(false);
-  protected readonly candidateEmployees = signal<EmployeeListItem[]>([]);
-  protected readonly candidateEmployeeOptions = computed<SelectOption[]>(() =>
-    this.candidateEmployees().map((emp) => ({
-      v: emp.id,
-      l: `${emp.fullName} (${emp.employeeCode}) - ${emp.department}`,
-    })),
-  );
   protected readonly enrollSnapshotPreview = signal<string | null>(null);
   protected readonly savingEnrollment = signal(false);
   protected selectedEmployeeId = '';
@@ -1587,15 +1579,6 @@ export class KioskComponent implements OnInit, OnDestroy {
     this.enrollSnapshotPreview.set(null);
     this.enrollModalOpen.set(true);
 
-    this.api.employees({ page: 1, pageSize: 200 }).subscribe({
-      next: (page) => {
-        this.candidateEmployees.set(page?.items || []);
-        if (page?.items?.length && !this.selectedEmployeeId) {
-          this.selectedEmployeeId = page.items[0].id;
-        }
-      },
-      error: () => this.candidateEmployees.set([]),
-    });
   }
 
   protected captureKioskSnapshot(): void {

@@ -270,7 +270,6 @@ interface MusterCell {
           <table class="muster-grid">
             <thead>
               <tr>
-                <th style="width: 90px;">Week</th>
                 @for (dow of allDays; track dow) {
                   <th
                     class="muster-day-hdr"
@@ -288,7 +287,6 @@ interface MusterCell {
             <tbody>
               @for (weekRow of musterWeeks(); track $index) {
                 <tr>
-                  <td style="font-weight: 700; font-size: 12.5px; color: var(--muted);">{{ weekOrdinal($index + 1) }} Week</td>
                   @for (cell of weekRow; track cell.dayOfWeek) {
                     <td>
                       @if (cell.day !== null) {
@@ -298,6 +296,7 @@ interface MusterCell {
                           [class.is-off]="cell.isWeekOff"
                           [class.is-working]="!cell.isWeekOff"
                           [disabled]="!perms.canEdit('Shift')"
+                          [title]="weekOrdinal(cell.weekOfMonth) + ' ' + weekdayNames[cell.dayOfWeek] + (cell.isWeekOff ? ': week off' : ': working day')"
                           (click)="toggleMusterCell(cell)"
                         >
                           <span class="muster-date-num">{{ cell.day }}</span>
@@ -306,7 +305,7 @@ interface MusterCell {
                           </span>
                         </button>
                       } @else {
-                        <span style="color: var(--muted); font-size: 12px;">—</span>
+                        <span class="muster-empty"></span>
                       }
                     </td>
                   }
@@ -540,14 +539,10 @@ export class ShiftComponent implements OnInit {
     const workingSet = this.musterWorkingSet();
     const rules = this.musterRules();
 
-    const rows: MusterCell[][] = Array.from({ length: 5 }, (_, wIdx) =>
-      ALL_DAYS_OF_WEEK.map((dow) => ({
-        day: null,
-        weekOfMonth: wIdx + 1,
-        dayOfWeek: dow,
-        isWeekOff: !workingSet.has(dow),
-        isMonthlyRuleOff: false,
-      }))
+    // A normal month calendar: the first row starts on the weekday of the 1st.
+    const firstDow = new Date(year, month - 1, 1).getDay();
+    const rows: MusterCell[][] = Array.from({ length: Math.ceil((firstDow + daysInMonth) / 7) }, () =>
+      ALL_DAYS_OF_WEEK.map((dow) => ({ day: null, weekOfMonth: 0, dayOfWeek: dow, isWeekOff: false, isMonthlyRuleOff: false })),
     );
 
     for (let day = 1; day <= daysInMonth; day++) {
@@ -556,7 +551,7 @@ export class ShiftComponent implements OnInit {
       const weekOfMonth = Math.floor((day - 1) / 7) + 1; // 1..5
       const isMonthlyRuleOff = rules.some((x) => x.day === dow && x.weeks.includes(weekOfMonth));
       const isWeekOff = !workingSet.has(dow) || isMonthlyRuleOff;
-      rows[weekOfMonth - 1][dow] = {
+      rows[Math.floor((firstDow + day - 1) / 7)][dow] = {
         day,
         weekOfMonth,
         dayOfWeek: dow,
@@ -764,7 +759,7 @@ export class ShiftComponent implements OnInit {
         name: shift.name,
         startTime: `${normalizeTime24h(shift.startTime) || '09:00'}:00`,
         endTime: `${normalizeTime24h(shift.endTime) || '18:00'}:00`,
-        dailyHours: shift.dailyHours || 9,
+        dailyHours: Math.max(1, Math.min(24, Math.round(shift.dailyHours || 9))),
         workingDays,
         defaultPayrollGroupId: shift.defaultPayrollGroupId || null,
         weekOffRules: this.musterRules(),

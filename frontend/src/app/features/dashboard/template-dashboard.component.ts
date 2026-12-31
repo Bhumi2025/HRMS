@@ -131,7 +131,10 @@ export class TemplateDashboardComponent implements OnInit, OnDestroy {
   protected readonly celebrations = signal<CelebrationItem[]>([]);
   protected readonly upcomingHolidays = signal<HolidayDto[]>([]);
   protected readonly myTasks = signal<TaskItem[]>([]);
+  /** The newest few. The full number is `pendingTotal`. */
   protected readonly pendingApprovals = signal<PendingApproval[]>([]);
+  private readonly pendingOnServer = signal(0);
+  protected readonly pendingTotal = computed(() => Math.max(this.pendingOnServer(), this.pendingApprovals().length));
   protected readonly attendanceGraph = signal<AttendanceTrendPoint[]>([]);
   protected readonly leaveBalances = signal<LeaveBalance[]>([]);
 
@@ -381,9 +384,13 @@ export class TemplateDashboardComponent implements OnInit, OnDestroy {
     return Math.round((this.presentToday().length / total) * 100);
   });
 
+  private loadPendingTotal(): void {
+    this.api.approvalSummary().subscribe({ next: (s) => this.pendingOnServer.set(s.totalPending), error: () => {} });
+  }
+
   protected readonly pendingActionCount = computed(() => {
     const pendingTasks = this.myTasks().filter((t) => t.status !== 'Completed').length;
-    return this.pendingApprovals().length + pendingTasks;
+    return this.pendingTotal() + pendingTasks;
   });
 
   /** Shows a new punch in the cards and charts straight away. */
@@ -435,6 +442,7 @@ export class TemplateDashboardComponent implements OnInit, OnDestroy {
         this.upcomingHolidays.set(data.upcomingHolidays || []);
         this.myTasks.set(data.myTasks || []);
         this.pendingApprovals.set(data.pendingApprovals || []);
+        this.loadPendingTotal();
         
         // Populate HR team and select default HR employee
         if (data.hrTeam && data.hrTeam.length > 0) {

@@ -1,16 +1,18 @@
 import { UnchangedDirective } from '../../shared/unchanged.directive';
 import { CommonModule } from '@angular/common';
-import { Component, OnInit, computed, inject, signal } from '@angular/core';
+import { Component, OnInit, computed, effect, inject, signal, untracked } from '@angular/core';
 import { localIsoDate } from '../../core/utils/date.util';
 import { ApiService } from '../../core/api/api.service';
-import { EmployeeDashboard, HolidayDto, LeaveRequest, LeaveType } from '../../core/api/api.models';
+import { EmployeeDashboard, LeaveRequest, LeaveType, MonthlyMusterDay } from '../../core/api/api.models';
 import { IconDirective } from '../../core/icons/icon.directive';
 import { ConfirmDialogService } from '../../core/services/confirm-dialog.service';
 import { ToastService } from '../../core/services/toast.service';
 import { UiService } from '../../core/services/ui.service';
 import { extractApiError } from '../../core/utils/validation.util';
 import { SavedForm } from '../../core/utils/form-changes.util';
-import { HALF_DAY_OPTIONS, halfDayLabel, summarizeLeaveHolidays } from '../../shared/leave-holiday.util';
+import { HALF_DAY_OPTIONS, halfDayLabel, leaveDaysOf } from '../../shared/leave-holiday.util';
+import { serverPage } from '../../core/server-page';
+import { TablePaginationComponent } from '../../shared/table-pagination.component';
 import { SelectComponent, SelectOption } from '../../shared/select.component';
 
 interface LeaveBalance {
@@ -22,6 +24,8 @@ interface LeaveBalance {
   c: string;
   isUnlimited: boolean;
   exhausted: boolean;
+  year: number;
+  nextYear: number;
 }
 
 interface LeaveHistory {
@@ -39,7 +43,7 @@ interface LeaveHistory {
 /** My Leave — ported from pages/emp-leave.html. */
 @Component({
   selector: 'app-emp-leave',
-  imports: [CommonModule, IconDirective, SelectComponent, UnchangedDirective],
+  imports: [CommonModule, IconDirective, SelectComponent, UnchangedDirective, TablePaginationComponent],
   styles: [
     `
       @media (max-width: 768px) {
@@ -92,6 +96,9 @@ interface LeaveHistory {
             } @else {
               {{ l.used }} used of {{ l.total }}
             }
+            @if (l.nextYear) {
+              <div>{{ l.nextYear }} day(s) taken from {{ l.year + 1 }}</div>
+            }
           </div>
           <div class="progress" style="margin-top: 8px; background: rgba(0, 0, 0, 0.08);">
             <div
@@ -106,7 +113,17 @@ interface LeaveHistory {
 
     <div class="grid-2" style="margin-bottom: 15px">
       <div class="card">
-        <div class="card-header" style="margin-bottom: 12px"><div class="card-title">Leave Calendar · {{ monthLabel() }}</div></div>
+        <div class="card-header" style="margin-bottom: 12px; display: flex; justify-content: space-between; align-items: center; gap: 8px;">
+          <div class="card-title">Leave Calendar · {{ monthLabel() }}</div>
+          <div style="display: flex; align-items: center; gap: 8px;">
+            <div style="display: inline-flex; align-items: center; border: 1px solid var(--border); border-radius: 8px; overflow: hidden;">
+              <button type="button" class="btn btn-ghost btn-sm" style="border-radius: 0; border-right: 1px solid var(--border);" aria-label="Previous month" (click)="moveMonth(-1)">‹</button>
+              <span style="padding: 0 10px; font-size: 12.5px; font-weight: 600; color: var(--text);">{{ monthLabel() }}</span>
+              <button type="button" class="btn btn-ghost btn-sm" style="border-radius: 0; border-left: 1px solid var(--border);" aria-label="Next month" (click)="moveMonth(1)">›</button>
+            </div>
+            <button type="button" class="btn btn-outline btn-sm" (click)="month.set(thisMonth)">Today</button>
+          </div>
+        </div>
         <div class="card-body" style="padding-top: 0">
           <div style="display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; text-align: center">
             @for (d of weekDays; track $index) {
@@ -120,6 +137,7 @@ interface LeaveHistory {
                 style="padding: 6px 4px; border-radius: 8px; font-size: 0.8rem; font-weight: 500"
                 [style.background]="dayBg(day)"
                 [style.color]="dayColor(day)"
+                [title]="day.title"
               >
                 {{ day.d }}
               </div>
@@ -128,6 +146,7 @@ interface LeaveHistory {
           <div style="display: flex; gap: 14px; margin-top: 12px; font-size: 0.75rem">
             <span style="display: flex; align-items: center; gap: 4px"><span style="width: 8px; height: 8px; border-radius: 2px; background: rgba(37,99,235,.4); display: inline-block"></span>On Leave</span>
             <span style="display: flex; align-items: center; gap: 4px"><span style="width: 8px; height: 8px; border-radius: 2px; background: rgba(239,68,68,.4); display: inline-block"></span>Holiday</span>
+            <span style="display: flex; align-items: center; gap: 4px"><span style="width: 8px; height: 8px; border-radius: 2px; background: var(--border-strong); display: inline-block"></span>Week Off</span>
           </div>
         </div>
       </div>
@@ -154,7 +173,10 @@ interface LeaveHistory {
                 </div>
               }
             </div>
+          } @empty {
+            <div style="padding: 20px 0; text-align: center; font-size: 13px; color: var(--muted)">No leave requests yet.</div>
           }
+          <app-table-pagination [total]="requests.total()" [page]="historyPage()" (pageChange)="historyPage.set($event)" />
         </div>
       </div>
     </div>
@@ -167,11 +189,6 @@ interface LeaveHistory {
             <button class="btn btn-ghost btn-sm" (click)="ui.close('applyModal')"><span [appIcon]="'x'"></span></button>
           </div>
           <div class="modal-body">
-            @if (editing()?.status === 'Approved') {
-              <div style="background: var(--warning-soft, #fef3c7); color: var(--warning-text, #92400e); border-radius: 8px; padding: 10px 12px; margin-bottom: 12px; font-size: 12.5px; font-weight: 600;">
-                This leave is already approved. After you save, it must be approved again.
-              </div>
-            }
             @if (balances().length > 0) {
               <div style="display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px;">
                 @for (b of balances(); track b.t) {
@@ -259,12 +276,15 @@ export class EmpLeaveComponent implements OnInit {
 
   protected readonly types = signal<LeaveType[]>([]);
   protected readonly dashboard = signal<EmployeeDashboard | null>(null);
-  protected readonly requests = signal<LeaveRequest[]>([]);
-  protected readonly holidays = signal<HolidayDto[]>([]);
-  protected readonly holidaySummary = computed(() =>
-    summarizeLeaveHolidays(this.from(), this.to(), this.holidays().length > 0 ? this.holidays() : (this.dashboard()?.upcomingHolidays ?? []), this.workingDaysPerWeek()),
-  );
-  protected readonly workingDaysPerWeek = signal(5);
+  private readonly employeeId = computed(() => this.dashboard()?.employeeId ?? '');
+  protected readonly historyPage = signal(1);
+  /** Leave history, newest first, a page at a time. */
+  protected readonly requests = serverPage({
+    page: this.historyPage,
+    active: computed(() => !!this.employeeId()),
+    query: computed(() => ({ employeeId: this.employeeId() })),
+    fetch: ({ employeeId }, page, pageSize) => this.api.page<LeaveRequest>(`/leave/requests/employee/${employeeId}`, { page, pageSize }),
+  });
   protected readonly half = signal('');
   protected readonly halfDayOptions: SelectOption[] = HALF_DAY_OPTIONS;
   protected readonly editing = signal<LeaveRequest | null>(null);
@@ -283,6 +303,8 @@ export class EmpLeaveComponent implements OnInit {
         c: b.color,
         isUnlimited,
         exhausted: !isUnlimited && b.balance <= 0,
+        year: b.year ?? new Date().getFullYear(),
+        nextYear: b.usedNextYear ?? 0,
       };
     }),
   );
@@ -310,56 +332,59 @@ export class EmpLeaveComponent implements OnInit {
       });
   });
 
-  protected readonly monthLabel = computed(() => {
-    const now = new Date();
-    return `${now.toLocaleDateString('en-US', { month: 'long' })} ${now.getFullYear()}`;
+  protected readonly thisMonth = localIsoDate().slice(0, 7);
+  protected readonly month = signal(this.thisMonth);
+  private readonly monthDays = signal<MonthlyMusterDay[]>([]);
+  private readonly monthLeaves = signal<LeaveRequest[]>([]);
+  private readonly loadShownMonth = effect(() => {
+    this.month();
+    if (this.employeeId()) untracked(() => this.loadMonth());
   });
 
-  protected readonly blanks = computed(() => {
-    const now = new Date();
-    return Array.from({ length: new Date(now.getFullYear(), now.getMonth(), 1).getDay() }, (_, i) => i);
-  });
+  protected readonly monthLabel = computed(() =>
+    new Date(`${this.month()}-01T00:00:00`).toLocaleDateString('en-US', { month: 'long', year: 'numeric' }),
+  );
+  protected readonly blanks = computed(() => Array.from({ length: new Date(`${this.month()}-01T00:00:00`).getDay() }, (_, i) => i));
 
-  protected readonly calendar = computed(() => {
-    const now = new Date();
-    const year = now.getFullYear();
-    const month = now.getMonth();
-    const daysInMonth = new Date(year, month + 1, 0).getDate();
-
-    const holidays = new Set<number>();
-    const holidaySource = this.holidays().length > 0 ? this.holidays() : (this.dashboard()?.upcomingHolidays ?? []);
-    for (const h of holidaySource) {
-      const from = new Date(h.date + 'T00:00:00');
-      const to = new Date((h.endDate || h.date) + 'T00:00:00');
-      for (const day = new Date(from); day <= to; day.setDate(day.getDate() + 1)) {
-        if (day.getFullYear() === year && day.getMonth() === month) holidays.add(day.getDate());
-      }
-    }
-
-    const leaveDays = new Set<number>();
-    for (const request of this.requests()) {
-      if (request.status === 'Rejected') continue;
-      const from = new Date(request.fromDate);
-      const to = new Date(request.toDate);
-      for (const day = new Date(from); day <= to; day.setDate(day.getDate() + 1)) {
-        if (day.getFullYear() === year && day.getMonth() === month) leaveDays.add(day.getDate());
-      }
-    }
-
-    return Array.from({ length: daysInMonth }, (_, i) => {
-      const d = i + 1;
-      const weekday = new Date(year, month, d).getDay();
+  /** Week offs and holidays come from the server, so they follow this employee's own shift. */
+  protected readonly calendar = computed(() =>
+    this.monthDays().map((day) => {
+      const holiday = day.status === 'Holiday';
+      const weekend = !holiday && !!day.isWeekOff;
+      const request = this.monthLeaves().find((r) => r.fromDate.slice(0, 10) <= day.date && r.toDate.slice(0, 10) >= day.date);
+      const leave = !!request && !holiday && !weekend;
       return {
-        d,
-        weekend: weekday === 0 || weekday === 6,
-        leave: leaveDays.has(d),
-        holiday: holidays.has(d),
+        d: Number(day.date.slice(8, 10)),
+        weekend,
+        leave,
+        holiday,
+        title: holiday ? day.dayLabel : weekend ? 'Week off' : leave ? `${request.leaveType} (${request.status})` : '',
       };
+    }),
+  );
+
+  protected moveMonth(by: number): void {
+    const [year, month] = this.month().split('-').map(Number);
+    this.month.set(localIsoDate(new Date(year, month - 1 + by, 1)).slice(0, 7));
+  }
+
+  private loadMonth(): void {
+    const shown = this.month();
+    const [year, month] = shown.split('-').map(Number);
+    const employeeId = this.employeeId();
+    this.api.muster(employeeId, year, month).subscribe({
+      next: (days) => this.month() === shown && this.monthDays.set(days),
+      error: () => {},
     });
-  });
+    const last = localIsoDate(new Date(year, month, 0));
+    this.api.leaveRequestsForEmployee(employeeId, { from: `${shown}-01`, to: last }).subscribe({
+      next: (list) => this.month() === shown && this.monthLeaves.set(list.filter((r) => r.status === 'Pending' || r.status === 'Approved')),
+      error: () => {},
+    });
+  }
 
   protected readonly history = computed<LeaveHistory[]>(() =>
-    this.requests().map((r) => ({
+    this.requests.rows().map((r) => ({
       t: r.leaveType,
       f: this.shortDate(r.fromDate),
       to: this.shortDate(r.toDate),
@@ -377,10 +402,13 @@ export class EmpLeaveComponent implements OnInit {
   protected readonly from = signal(this.todayIso);
   protected readonly to = signal(this.todayIso);
   protected readonly reason = signal('');
+  protected readonly holidaySummary = leaveDaysOf(
+    computed(() => ({ open: this.ui.isOpen('applyModal'), from: this.from(), to: this.to(), employeeId: '' })),
+  );
 
-  /** Approved leave can be changed until it starts; after that HR does it. */
+  /** Only while it waits for a decision. An approved leave is final. */
   protected canEdit(r: LeaveRequest): boolean {
-    return r.status === 'Pending' || (r.status === 'Approved' && r.fromDate.slice(0, 10) >= this.todayIso);
+    return r.status === 'Pending';
   }
 
   protected readonly savedRequest = new SavedForm();
@@ -409,7 +437,6 @@ export class EmpLeaveComponent implements OnInit {
       this.reason.set('');
       this.type.set(this.typeOptions()[0]?.v ?? '');
     }
-    this.loadHolidays();
     this.ui.open('applyModal');
   }
 
@@ -431,16 +458,7 @@ export class EmpLeaveComponent implements OnInit {
       },
     });
 
-    this.api.company().subscribe({ next: (c) => this.workingDaysPerWeek.set(c.workingDaysPerWeek ?? 5), error: () => {} });
-    this.loadHolidays();
     this.reload();
-  }
-
-  private loadHolidays(): void {
-    this.api.holidays().subscribe({
-      next: (list) => this.holidays.set(list || []),
-      error: () => { },
-    });
   }
 
   private reload(): void {
@@ -453,12 +471,8 @@ export class EmpLeaveComponent implements OnInit {
         } else if (avail.length === 0) {
           this.type.set('');
         }
-        this.api.leaveRequestsForEmployee(dashboard.employeeId).subscribe({
-          next: (requests) => this.requests.set(requests),
-          error: () => {
-            /* API offline — no leave history. */
-          },
-        });
+        this.requests.reload();
+        this.loadMonth();
       },
       error: () => {
         /* API offline — no balances. */
@@ -469,7 +483,7 @@ export class EmpLeaveComponent implements OnInit {
   protected dayBg(day: { weekend: boolean; leave: boolean; holiday: boolean }): string {
     if (day.holiday) return 'rgba(239,68,68,.15)';
     if (day.leave) return 'rgba(37,99,235,.15)';
-    return day.weekend ? 'var(--bg)' : 'transparent';
+    return day.weekend ? 'var(--surface-3)' : 'transparent';
   }
 
   protected dayColor(day: { weekend: boolean; leave: boolean; holiday: boolean }): string {
@@ -540,7 +554,7 @@ export class EmpLeaveComponent implements OnInit {
       .subscribe({
         next: () => {
           this.ui.close('applyModal');
-          this.toast.show(editing ? 'Leave changed and sent for approval.' : 'Leave submitted!');
+          this.toast.show(editing ? 'Leave request changed.' : 'Leave submitted!');
           this.editing.set(null);
           this.reason.set('');
           this.half.set('');

@@ -47,7 +47,8 @@ public sealed record MonthlyMusterDayDto(
     IReadOnlyList<EmployeePunchDto>? Punches = null,
     bool IsWeekOff = false,
     string? ShiftName = null,
-    string? LocationName = null);
+    string? LocationName = null,
+    bool IsEarlyOut = false);
 
 public sealed record RegularizationDecisionRequest(string? Note = null);
 
@@ -145,7 +146,8 @@ public sealed record AttendancePersonDto(
     string? LeaveReason,
     string? CheckOutTime = null,
     decimal WorkHours = 0,
-    string? Status = null);
+    string? Status = null,
+    bool IsEarlyOut = false);
 
 /// <summary>One page of the daily punch log. The counts are for the whole day, whatever the search or filter.</summary>
 public sealed record DailyAttendancePageDto(
@@ -156,7 +158,9 @@ public sealed record DailyAttendancePageDto(
     IReadOnlyList<AttendancePersonDto> Items,
     int Total,
     int Page,
-    int PageSize);
+    int PageSize,
+    int OnTimeCount = 0,
+    int EarlyOutCount = 0);
 
 public sealed record TodayAttendanceOverviewDto(
     int TotalEmployees,
@@ -167,7 +171,10 @@ public sealed record TodayAttendanceOverviewDto(
     IReadOnlyList<AttendancePersonDto> Present,
     IReadOnlyList<AttendancePersonDto> Absent,
     IReadOnlyList<AttendancePersonDto> OnLeave,
-    IReadOnlyList<AttendancePersonDto> Late);
+    IReadOnlyList<AttendancePersonDto> Late,
+    int OnTimeCount = 0,
+    int EarlyOutCount = 0,
+    IReadOnlyList<AttendancePersonDto>? Off = null);
 
 /// <summary>One punch in a batch submitted by a capture source (e.g. the face terminal).</summary>
 public sealed record PunchBatchItem(

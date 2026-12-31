@@ -10,4 +10,6 @@ public sealed record EmployeeQuery(
     int Page = 1,
     int PageSize = 10,
     string? Sort = null,
-    bool Descending = false);
+    bool Descending = false,
+    string? For = null,
+    Guid? Id = null);

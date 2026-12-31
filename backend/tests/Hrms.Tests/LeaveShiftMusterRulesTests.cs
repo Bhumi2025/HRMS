@@ -36,6 +36,7 @@ public sealed class LeaveShiftMusterRulesTests
         public LeaveType Casual { get; } = new() { Name = "Casual Leave", MaxDaysPerYear = 12, IsPaid = true };
         public Shift AllDays { get; } = new() { Name = "Every day", StartTime = new TimeOnly(9, 0), EndTime = new TimeOnly(18, 0), DailyHours = 8, WorkingDays = "Sun, Mon, Tue, Wed, Thu, Fri, Sat" };
         public ICurrentUser Hr { get; } = new Caller("HR Manager");
+        public ICurrentUser Admin { get; } = new Caller("Company Admin");
 
         public World()
         {
@@ -269,8 +270,8 @@ public sealed class LeaveShiftMusterRulesTests
         Assert.Equal(DateTime.UtcNow.Year, w.Casual.CarryForwardFromYear);
 
         var jan = new DateOnly(Today.Year, 1, 10);
-        await Assert.ThrowsAsync<ValidationException>(() => w.Leave(w.Hr).CreateAsync(new(w.Asha.Id, w.Casual.Id, jan, jan.AddDays(1), "Trip")));
-        await w.Leave(w.Hr).CreateAsync(new(w.Asha.Id, w.Casual.Id, jan, jan, "Trip"));
+        await Assert.ThrowsAsync<ValidationException>(() => w.Leave(w.Admin).CreateAsync(new(w.Asha.Id, w.Casual.Id, jan, jan.AddDays(1), "Trip")));
+        await w.Leave(w.Admin).CreateAsync(new(w.Asha.Id, w.Casual.Id, jan, jan, "Trip"));
 
         await Assert.ThrowsAsync<ValidationException>(() => w.Leave(w.Hr).UpdateLeaveTypeAsync(w.Casual.Id, Rule("Weekly")));
         await Assert.ThrowsAsync<ValidationException>(() => w.Leave(w.Hr).UpdateLeaveTypeAsync(w.Casual.Id, Rule("Monthly", 10, 5)));
@@ -278,23 +279,28 @@ public sealed class LeaveShiftMusterRulesTests
 
     // ── B18 ──
     [Fact]
-    public async Task B18_EditingApprovedLeave_NeedsApprovalAgain_AndCorrectsTheBalance()
+    public async Task B18_ApprovedLeaveCannotBeEdited_ByAnyone_AndTheBalanceStays()
     {
         var w = new World();
         var from = Today.AddDays(1);
         if (from.AddDays(4).Year != from.Year) from = new DateOnly(from.Year + 1, 1, 2);
-        var leave = await w.Leave(w.Hr).CreateAsync(new(w.Asha.Id, w.Casual.Id, from, from.AddDays(4), "Trip"));
+        var leave = await w.Leave(w.Admin).CreateAsync(new(w.Asha.Id, w.Casual.Id, from, from.AddDays(4), "Trip"));
         Assert.Equal("Approved", leave.Status);
         async Task<decimal> Used() => (await w.Leave(w.Hr).GetAllBalancesAsync(from.Year, w.Asha.Id)).Single().Balances.Single().Used;
         Assert.Equal(5, await Used());
 
-        var edited = await w.Leave(w.As(w.Asha)).UpdateAsync(leave.Id, new(w.Casual.Id, from, from.AddDays(1), "Shorter"));
-        Assert.Equal(("Pending", 2m), (edited.Status, edited.Days));
-        Assert.Contains("was approved", edited.ChangeLog);
-        Assert.Equal(0, await Used());
+        foreach (var who in new[] { w.As(w.Asha), w.Hr, w.Admin })
+        {
+            await Assert.ThrowsAsync<ConflictException>(() => w.Leave(who).UpdateAsync(leave.Id, new(w.Casual.Id, from, from.AddDays(1), "Shorter")));
+        }
+        Assert.Equal(LeaveStatus.Approved, (await w.Db.LeaveRequests.AsNoTracking().SingleAsync()).Status);
+        Assert.Equal(5, await Used());
 
-        await w.Leave(w.Hr).DecideAsync(leave.Id, true, null);
-        Assert.Equal(2, await Used());
+        // One that still waits can be changed, and the change is kept in its history.
+        var waiting = await w.Leave(w.As(w.Riya)).CreateAsync(new(w.Riya.Id, w.Casual.Id, from, from.AddDays(4), "Trip"));
+        var edited = await w.Leave(w.As(w.Riya)).UpdateAsync(waiting.Id, new(w.Casual.Id, from, from.AddDays(1), "Shorter"));
+        Assert.Equal(("Pending", 2m), (edited.Status, edited.Days));
+        Assert.Contains("->", edited.ChangeLog);
     }
 
     [Fact]
@@ -306,7 +312,7 @@ public sealed class LeaveShiftMusterRulesTests
         var change = new UpdateLeaveRequest(w.Casual.Id, Today.AddDays(5), Today.AddDays(5), "Move");
 
         await Assert.ThrowsAsync<ForbiddenException>(() => w.Leave(w.As(w.Riya)).UpdateAsync(id, change));
-        await Assert.ThrowsAsync<ValidationException>(() => w.Leave(w.As(w.Asha)).UpdateAsync(id, change));
+        await Assert.ThrowsAsync<ConflictException>(() => w.Leave(w.As(w.Asha)).UpdateAsync(id, change));
 
         w.Finalize(Today.AddDays(-2));
         await Assert.ThrowsAsync<ConflictException>(() => w.Leave(w.Hr).UpdateAsync(id, change));
@@ -318,16 +324,17 @@ public sealed class LeaveShiftMusterRulesTests
 
     // ── B19 ──
     [Fact]
-    public async Task B19_OnlyHrCanUsePastDates_WithAReason()
+    public async Task B19_OnlyAnAdministratorRecordsPastDatesForOthers_WithAReason()
     {
         var w = new World();
         var past = Today.AddDays(-1);
         CreateLeaveRequest Ask(DateOnly day, string reason = "Was ill") => new(w.Asha.Id, w.Casual.Id, day, day, reason);
 
         await Assert.ThrowsAsync<ValidationException>(() => w.Leave(w.As(w.Asha)).CreateAsync(Ask(past)));
-        await Assert.ThrowsAsync<ValidationException>(() => w.Leave(w.Hr).CreateAsync(Ask(past, " ")));
+        await Assert.ThrowsAsync<ValidationException>(() => w.Leave(w.Admin).CreateAsync(Ask(past, " ")));
         await w.Leave(w.As(w.Asha)).CreateAsync(Ask(Today));
-        await w.Leave(w.Hr).CreateAsync(Ask(past));
+        await Assert.ThrowsAsync<ForbiddenException>(() => w.Leave(w.Hr).CreateAsync(Ask(past)));
+        await w.Leave(w.Admin).CreateAsync(Ask(past));
     }
 
     // ── B20 ──

@@ -1,3 +1,4 @@
+import { downloadCsv } from '../../core/utils/csv.util';
 import { UnchangedDirective } from '../../shared/unchanged.directive';
 import { CommonModule } from '@angular/common';
 import { AfterViewInit, Component, ElementRef, OnInit, ViewChild, computed, inject, signal } from '@angular/core';
@@ -41,6 +42,8 @@ interface Employee {
   payrollGroupName?: string | null;
   isFaceEnrolled?: boolean;
   facePhotoUrl?: string | null;
+  /** False for another HR person or an administrator, when HR is signed in. */
+  canOpen?: boolean;
 }
 
 /**
@@ -63,7 +66,7 @@ interface Employee {
               id="emp_search_filter_query"
               name="emp_search_filter_query"
               class="form-control"
-              placeholder="Search by name, ID, dept..."
+              placeholder="Search by name, ID or email..."
               [value]="search()"
               (input)="onSearchInput($any($event.target).value)"
               (change)="onSearchInput($any($event.target).value)"
@@ -102,9 +105,11 @@ interface Employee {
               (valueChange)="onStatusChange($event)"
               width="105px"
             />
-            <button class="btn btn-outline btn-sm" style="display: flex; align-items: center; gap: 4px; white-space: nowrap;" (click)="clearFilters()">
-              <span [appIcon]="'x'"></span> Clear
-            </button>
+            @if (search() || dept() || status()) {
+              <button class="btn btn-outline btn-sm" style="display: flex; align-items: center; gap: 4px; white-space: nowrap;" (click)="clearFilters()">
+                <span [appIcon]="'x'"></span> Clear
+              </button>
+            }
           </div>
           <div class="filter-actions-group">
             <button class="btn btn-outline btn-sm" style="display: flex; align-items: center; gap: 6px; white-space: nowrap;" (click)="exportCsv()">
@@ -139,7 +144,7 @@ interface Employee {
                 <td>
                   <div class="table-avatar">
                     <a 
-                      [routerLink]="['/employee-profile']" 
+                      [routerLink]="profileLink(e)"
                       [queryParams]="{ id: e.apiId || e.id }"
                       class="avatar-placeholder avatar" 
                       style="background: var(--p-soft); color: var(--info-text); font-weight: 700; text-decoration: none; cursor: pointer;"
@@ -148,7 +153,7 @@ interface Employee {
                     </a>
                     <div>
                       <a 
-                        [routerLink]="['/employee-profile']" 
+                        [routerLink]="profileLink(e)"
                         [queryParams]="{ id: e.apiId || e.id }"
                         style="font-weight: 600; font-size: 13px; white-space: nowrap; color: var(--text); text-decoration: none; cursor: pointer;"
                       >
@@ -167,7 +172,9 @@ interface Employee {
                 <td><span class="badge" [class]="statusClass(e.status)">{{ e.status }}</span></td>
                 <td class="emp-col-actions">
                   <div style="display: flex; gap: 4px">
-                    <a class="btn btn-ghost btn-sm" [routerLink]="['/employee-profile']" [queryParams]="{ id: e.apiId || e.id }" data-tooltip="Full Profile"><span [appIcon]="'user'"></span></a>
+                    @if (e.canOpen !== false) {
+                      <a class="btn btn-ghost btn-sm" [routerLink]="['/employee-profile']" [queryParams]="{ id: e.apiId || e.id }" data-tooltip="Full Profile"><span [appIcon]="'user'"></span></a>
+                    }
                     <a class="btn btn-ghost btn-sm" [routerLink]="['/attendance']" [queryParams]="{ tab: 'muster', employeeId: e.apiId || e.id }" data-tooltip="Monthly Attendance"><span [appIcon]="'calendar'"></span></a>
                     @if (canEditEmployee(e)) {
                       <button class="btn btn-ghost btn-sm" data-tooltip="Resend Welcome Email" (click)="resendWelcome(e)"><span [appIcon]="'mail'"></span></button>
@@ -337,7 +344,7 @@ interface Employee {
               <div class="form-group">
                 <label class="form-label">System Access Role</label>
                 <app-select
-                  [options]="systemRoleOptions"
+                  [options]="systemRoleOptions()"
                   [value]="f.roleCode || 'Employee'"
                   (valueChange)="patch('roleCode', $event)"
                   width="100%"
@@ -652,6 +659,17 @@ export class EmployeesComponent implements OnInit, AfterViewInit {
     this.loadDepartments();
     this.loadDesignations();
     this.loadPayrollGroups();
+    this.api.roles().subscribe({
+      next: (roles) => {
+        const builtIn = new Set(['employee', 'teammanager', 'hrmanager', 'companyadmin', 'superadmin']);
+        this.customRoleOptions.set(
+          (roles || [])
+            .filter((r) => r.code && !builtIn.has(r.code.toLowerCase()))
+            .map((r) => ({ v: r.code, l: `${r.name} (Custom)` }))
+        );
+      },
+      error: () => { },
+    });
   }
 
   ngAfterViewInit(): void {
@@ -720,6 +738,7 @@ export class EmployeesComponent implements OnInit, AfterViewInit {
     return {
       id: e.employeeCode,
       apiId: e.id,
+      canOpen: e.canOpenProfile,
       name: e.fullName,
       dept: e.department,
       designation: (e as any).designation ?? e.jobTitle,
@@ -899,12 +918,15 @@ export class EmployeesComponent implements OnInit, AfterViewInit {
     this.toast.show('Filters cleared');
   }
 
-  protected readonly systemRoleOptions: SelectOption[] = [
+  protected readonly customRoleOptions = signal<SelectOption[]>([]);
+
+  protected readonly systemRoleOptions = computed<SelectOption[]>(() => [
     { v: 'Employee', l: 'Employee (Self-Service Portal)' },
     { v: 'TeamManager', l: 'Team Manager (own team only)' },
     { v: 'HrManager', l: 'HR Manager' },
     { v: 'CompanyAdmin', l: 'Company Admin' },
-  ];
+    ...this.customRoleOptions(),
+  ]);
 
   protected view(e: Employee): void {
     this.viewTarget.set(e);
@@ -1063,38 +1085,23 @@ export class EmployeesComponent implements OnInit, AfterViewInit {
     });
   }
 
+  protected profileLink(e: Employee): string[] | null {
+    return e.canOpen === false ? null : ['/employee-profile'];
+  }
+
   protected exportCsv(): void {
     this.list.all().subscribe({
-      next: (rows) => this.downloadCsv(rows),
+      next: (rows) => this.saveCsv(rows),
       error: (error) => this.toast.show(extractApiError(error, 'Could not export the employees.'), 'danger'),
     });
   }
 
-  private downloadCsv(rows: Employee[]): void {
-    const header = ['ID', 'Name', 'Email', 'Department', 'Role', 'Job Title', 'Join Date', 'Salary', 'Status', 'Face ID Enrolled'];
-    const escapeCell = (v: any) => `"${String(v ?? '').replace(/"/g, '""')}"`;
-    const csv = [
-      header.map(escapeCell).join(','),
-      ...rows.map((r) => [
-        r.id,
-        r.name,
-        r.email,
-        r.dept,
-        this.displayRole(r),
-        r.role || '',
-        r.join,
-        r.salary,
-        r.status,
-        r.isFaceEnrolled ? 'Yes' : 'No',
-      ].map(escapeCell).join(',')),
-    ].join('\r\n');
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `employees_${new Date().toISOString().slice(0, 10)}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
+  private saveCsv(rows: Employee[]): void {
+    downloadCsv(
+      `employees_${new Date().toISOString().slice(0, 10)}.csv`,
+      ['ID', 'Name', 'Email', 'Department', 'Role', 'Job Title', 'Join Date', 'Salary', 'Status', 'Face ID Enrolled'],
+      rows.map((r) => [r.id, r.name, r.email, r.dept, this.displayRole(r), r.role, r.join, r.salary, r.status, r.isFaceEnrolled ? 'Yes' : 'No']),
+    );
     this.toast.show('Employees exported to CSV');
   }
 

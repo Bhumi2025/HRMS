@@ -30,7 +30,8 @@ public interface IEmployeeRepository : IRepository<Employee>
         CancellationToken ct = default,
         IReadOnlyCollection<Guid>? onlyEmployeeIds = null,
         string? sort = null,
-        bool descending = false);
+        bool descending = false,
+        IReadOnlyCollection<Guid>? exceptEmployeeIds = null);
 
     Task<IReadOnlyList<Employee>> ListWithDepartmentAsync(CancellationToken ct = default);
 }

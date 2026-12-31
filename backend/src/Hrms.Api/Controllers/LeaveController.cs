@@ -1,3 +1,4 @@
+using Hrms.Api.Services;
 using Hrms.Application.Abstractions.Services;
 using Hrms.Application.Common;
 using Hrms.Application.DTOs;
@@ -73,10 +74,18 @@ public sealed class LeaveController : ControllerBase
         CancellationToken ct = default) =>
         Ok(await _leave.SearchAsync(search, status, page, pageSize, ct, leaveType));
 
+    /// <summary>What a leave would take, for the apply form.</summary>
+    [HttpGet("days")]
+    public async Task<ActionResult<LeaveDaysDto>> Days([FromQuery] DateOnly from, [FromQuery] DateOnly to, [FromQuery] Guid? employeeId, CancellationToken ct) =>
+        Ok(await _leave.CountDaysAsync(employeeId, from, to, ct));
+
     [HttpGet("requests/employee/{employeeId:guid}")]
+    [Paged]
     [ProducesResponseType(typeof(IReadOnlyList<LeaveRequestDto>), StatusCodes.Status200OK)]
-    public async Task<ActionResult<IReadOnlyList<LeaveRequestDto>>> ForEmployee(Guid employeeId, CancellationToken ct) =>
-        Ok(await _leave.ListForEmployeeAsync(employeeId, ct));
+    public async Task<ActionResult<IReadOnlyList<LeaveRequestDto>>> ForEmployee(
+        Guid employeeId, CancellationToken ct, [FromQuery] DateOnly? from = null, [FromQuery] DateOnly? to = null) =>
+        Ok((await _leave.ListForEmployeeAsync(employeeId, ct))
+            .Where(r => (from is null || r.ToDate >= from) && (to is null || r.FromDate <= to)).ToList());
 
     [HttpPost("requests")]
     [ProducesResponseType(typeof(LeaveRequestDto), StatusCodes.Status201Created)]
@@ -127,6 +136,7 @@ public sealed class LeaveController : ControllerBase
         Ok(await _leave.GetBalancesAsync(employeeId, ct));
 
     [HttpGet("balances")]
+    [Paged]
     [Authorize(Policy = "ManagerOrAbove")]
     [ProducesResponseType(typeof(IReadOnlyList<EmployeeLeaveBalanceSummaryDto>), StatusCodes.Status200OK)]
     public async Task<ActionResult<IReadOnlyList<EmployeeLeaveBalanceSummaryDto>>> AllBalances(

@@ -1,4 +1,5 @@
 using Hrms.Application.Abstractions.Services;
+using Hrms.Api.Services;
 using Hrms.Application.DTOs;
 using Hrms.Domain.Enums;
 using Microsoft.AspNetCore.Authorization;
@@ -20,6 +21,7 @@ public sealed class DocumentsController : ControllerBase
     }
 
     [HttpGet]
+    [Paged]
     [ProducesResponseType(typeof(IReadOnlyList<DocumentDto>), StatusCodes.Status200OK)]
     public async Task<ActionResult<IReadOnlyList<DocumentDto>>> List(
         [FromQuery] Guid? employeeId,

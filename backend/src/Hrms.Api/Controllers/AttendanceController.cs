@@ -155,8 +155,9 @@ public sealed class AttendanceController : ControllerBase
         [FromQuery] string? search = null,
         [FromQuery] string? status = null,
         [FromQuery] int page = 1,
-        [FromQuery] int pageSize = 10) =>
-        Ok(await _attendance.GetDailyPageAsync(date, search, status, page, pageSize, ct));
+        [FromQuery] int pageSize = 10,
+        [FromQuery] bool everyone = false) =>
+        Ok(await _attendance.GetDailyPageAsync(date, search, status, page, pageSize, ct, everyone));
 
     /// <summary>Lists enrolled employee face descriptors for real-time Kiosk matching.</summary>
     [HttpGet("enrolled-faces")]

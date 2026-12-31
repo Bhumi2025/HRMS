@@ -24,7 +24,8 @@ public sealed record EmployeeListItemDto(
     string? PayrollGroupName = null,
     string? Designation = null,
     string? ShiftName = null,
-    bool MobilePunchAllowed = false);
+    bool MobilePunchAllowed = false,
+    bool CanOpenProfile = true);
 
 public sealed record SetMobilePunchAccessRequest(
     bool Allowed,
@@ -101,7 +102,8 @@ public sealed record EmployeeDetailDto(
     Guid? ShiftId = null,
     string? ShiftName = null,
     string? CountryCode = null,
-    string? StateCode = null);
+    string? StateCode = null,
+    bool HasSignedIn = false);
 
 public sealed record ProbationCompletedAlertDto(
     Guid EmployeeId,

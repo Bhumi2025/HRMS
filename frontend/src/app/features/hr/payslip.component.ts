@@ -1,9 +1,11 @@
+import { EmployeeSelectComponent } from '../../shared/employee-select.component';
+import { EmployeeChecklistComponent } from '../../shared/employee-checklist.component';
 import { CommonModule } from '@angular/common';
 import { Component, ElementRef, HostListener, OnInit, computed, inject, signal, viewChild } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute } from '@angular/router';
 import { ApiService } from '../../core/api/api.service';
-import { CompanySettings, EmployeeDetail, EmployeeListItem, Payslip } from '../../core/api/api.models';
+import { CompanySettings, EmployeeDetail, Payslip } from '../../core/api/api.models';
 import { IconDirective } from '../../core/icons/icon.directive';
 import { ToastService } from '../../core/services/toast.service';
 import { UiService } from '../../core/services/ui.service';
@@ -11,17 +13,10 @@ import { CurrencyService } from '../../core/services/currency.service';
 import { amountInWords, payslipDeductions, payslipEarnings } from '../../core/utils/payroll-utils';
 import { extractApiError } from '../../core/utils/validation.util';
 
-interface MailRecipient {
-  id: string;
-  name: string;
-  email: string;
-  dept: string;
-}
-
 /** Payslip — dynamic employee & month selector with live PDF download. */
 @Component({
   selector: 'app-payslip',
-  imports: [CommonModule, IconDirective, FormsModule],
+  imports: [CommonModule, IconDirective, FormsModule, EmployeeSelectComponent, EmployeeChecklistComponent],
   templateUrl: './payslip.component.html',
   styles: [
     `
@@ -427,23 +422,14 @@ export class PayslipComponent implements OnInit {
 
   private readonly docRef = viewChild<ElementRef<HTMLElement>>('payslipDoc');
 
-  protected readonly employeeList = signal<EmployeeListItem[]>([]);
   protected readonly selectedEmpId = signal<string>('');
-  protected readonly empDropdownOpen = signal<boolean>(false);
 
   protected readonly payslips = signal<Payslip[]>([]);
   protected readonly employee = signal<EmployeeDetail | null>(null);
   protected readonly company = signal<CompanySettings | null>(null);
-  protected readonly recipients = signal<MailRecipient[]>([]);
 
   protected readonly selectedMonth = signal('');
   protected readonly monthOpen = signal(false);
-
-  protected readonly selectedEmployeeName = computed(() => {
-    const id = this.selectedEmpId();
-    const emp = this.employeeList().find((e) => e.id === id);
-    return emp ? emp.fullName : this.employee()?.fullName || 'Select Employee';
-  });
 
   protected readonly months = computed(() => {
     const list = this.payslips();
@@ -516,8 +502,7 @@ export class PayslipComponent implements OnInit {
     return this.selectedPayslip()?.netPay ?? 0;
   });
 
-  protected readonly selected = signal<Set<string>>(new Set());
-  protected readonly allSelected = computed(() => this.selected().size === this.recipients().length);
+  protected readonly selected = signal<ReadonlySet<string>>(new Set());
 
   private preferredMonthLabel: string | null = null;
 
@@ -539,33 +524,18 @@ export class PayslipComponent implements OnInit {
           this.selectedMonth.set(this.preferredMonthLabel);
         }
       }
-      this.loadAllEmployees(queryEmpId);
+      this.openEmployee(queryEmpId);
     });
   }
 
-  private loadAllEmployees(preferredEmpId?: string | null): void {
-    this.api.employees({ page: 1, pageSize: 500 }).subscribe({
-      next: (page) => {
-        const items = page.items || [];
-        this.employeeList.set(items);
-        this.recipients.set(
-          items.map((e) => ({ id: e.id, name: e.fullName, email: e.email, dept: e.department })),
-        );
-
-        let target = items[0];
-        if (preferredEmpId) {
-          const match = items.find(
-            (e) =>
-              e.id.toLowerCase() === preferredEmpId.toLowerCase() ||
-              e.employeeCode.toLowerCase() === preferredEmpId.toLowerCase() ||
-              e.id.toLowerCase().startsWith(preferredEmpId.toLowerCase()),
-          );
-          if (match) target = match;
-        }
-
-        if (target) {
-          this.selectEmployee(target.id);
-        }
+  /** The person in the link, by id or employee code, otherwise the first one. */
+  private openEmployee(wanted?: string | null): void {
+    const byId = !!wanted && /^[0-9a-f-]{36}$/i.test(wanted);
+    this.api.employees({ id: byId ? wanted : undefined, search: byId ? undefined : wanted, page: 1, pageSize: 10 }).subscribe({
+      next: ({ items }) => {
+        const target = items.find((e) => e.employeeCode.toLowerCase() === wanted?.toLowerCase()) ?? items[0];
+        if (target) this.selectEmployee(target.id);
+        else if (wanted) this.openEmployee();
       },
       error: () => {},
     });
@@ -573,7 +543,6 @@ export class PayslipComponent implements OnInit {
 
   protected selectEmployee(empId: string): void {
     this.selectedEmpId.set(empId);
-    this.empDropdownOpen.set(false);
     this.loadEmployee(empId);
 
     this.api.payslipsForEmployee(empId).subscribe({
@@ -610,19 +579,6 @@ export class PayslipComponent implements OnInit {
   protected pickMonth(month: string): void {
     this.selectedMonth.set(month);
     this.monthOpen.set(false);
-  }
-
-  protected toggleAll(checked: boolean): void {
-    this.selected.set(checked ? new Set(this.recipients().map((r) => r.id)) : new Set());
-  }
-
-  protected toggleRecipient(id: string, checked: boolean): void {
-    this.selected.update((set) => {
-      const next = new Set(set);
-      if (checked) next.add(id);
-      else next.delete(id);
-      return next;
-    });
   }
 
   protected readonly sendingMails = signal(false);
@@ -847,7 +803,6 @@ export class PayslipComponent implements OnInit {
   @HostListener('document:click')
   protected closeDropdowns(): void {
     this.monthOpen.set(false);
-    this.empDropdownOpen.set(false);
   }
 
   private shortMonth(month: number): string {

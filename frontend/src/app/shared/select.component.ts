@@ -92,10 +92,11 @@ export interface SelectOption {
             aria-label="Search the list"
             autocomplete="off"
             [value]="search()"
-            (input)="search.set($any($event.target).value)"
+            (input)="type($any($event.target).value)"
             (keydown.enter)="$event.preventDefault(); pickFirst()"
             (keydown.escape)="$event.stopPropagation(); close()"
           />
+          @if (hint()) { <div class="csel-hint">{{ hint() }}</div> }
         }
         @for (option of shownOptions(); track (option.v === null ? '__null__' : option.v) + '_' + $index) {
           <div
@@ -141,6 +142,11 @@ export interface SelectOption {
       z-index: 1;
       margin-bottom: 4px;
     }
+    .csel-hint {
+      padding: 4px 10px;
+      font-size: 12px;
+      color: var(--muted);
+    }
     .csel-opt-disabled {
       opacity: 0.48;
       cursor: not-allowed !important;
@@ -173,6 +179,11 @@ export class SelectComponent implements OnDestroy, ControlValueAccessor {
   readonly maxHeight = input<number>(230);
   /** For long lists: a search box on top, and the options exist only while the menu is open. */
   readonly searchable = input(false, { transform: booleanAttribute });
+  /** The page looks the text up on the server, so the list is shown as it is given. Needs `searchable`. */
+  readonly remote = input(false, { transform: booleanAttribute });
+  readonly hint = input('');
+  readonly searchChange = output<string>();
+  readonly opened = output<void>();
   readonly valueChange = output<any>();
 
   @Input() set value(val: any) {
@@ -187,6 +198,7 @@ export class SelectComponent implements OnDestroy, ControlValueAccessor {
   protected readonly shownOptions = computed(() => {
     if (!this.searchable()) return this.options();
     if (!this.open()) return [];
+    if (this.remote()) return this.options();
     const text = this.search().trim().toLowerCase();
     return text ? this.options().filter((o) => o.pinned || o.l.toLowerCase().includes(text)) : this.options();
   });
@@ -239,14 +251,15 @@ export class SelectComponent implements OnDestroy, ControlValueAccessor {
     const cur = this.currentValue();
     const match = opts.find((o) => {
       if (o.v === cur) return true;
+      if ((o.v ?? '') === '' && (cur ?? '') === '') return true;
       if (cur !== '' && cur !== null && cur !== undefined && o.v !== null && o.v !== undefined) {
         return String(o.v) === String(cur);
       }
       return false;
     });
     if (match) return match.l;
-    if (this.placeholder()) return this.placeholder();
-    return opts[0]?.l ?? '';
+    // Never the first option: it would look chosen although nothing is saved.
+    return this.placeholder() || 'Select…';
   });
 
   @HostListener('document:click', ['$event'])
@@ -281,9 +294,10 @@ export class SelectComponent implements OnDestroy, ControlValueAccessor {
       attachMenuToBody(menu);
       this.updatePosition();
       this.open.set(true);
+      this.opened.emit();
       activateOpenedDropdownMenu(menu);
       if (this.searchable()) {
-        this.search.set('');
+        this.type('');
         setTimeout(() => this.searchEl?.nativeElement.focus({ preventScroll: true }));
       }
       document.addEventListener('scroll', this.onViewportChange, true);
@@ -321,6 +335,11 @@ export class SelectComponent implements OnDestroy, ControlValueAccessor {
       cancelAnimationFrame(this.rafId);
       this.rafId = null;
     }
+  }
+
+  protected type(text: string): void {
+    this.search.set(text);
+    this.searchChange.emit(text);
   }
 
   protected pickFirst(): void {

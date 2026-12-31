@@ -77,6 +77,14 @@ public sealed class OrganizationService : IOrganizationService
             throw new ConflictException("This department still has employees assigned to it.");
         }
 
+        // A designation belongs to its department, so it goes too. The page says so before it asks for this.
+        var designations = await _uow.Designations.ToListAsync(_uow.Designations.Query().Where(d => d.DepartmentId == id), ct);
+        foreach (var designation in designations)
+        {
+            await EnsureNobodyHasDesignationAsync(designation, ct);
+        }
+        _uow.Designations.RemoveRange(designations);
+
         _uow.Departments.Remove(department);
         await _uow.SaveChangesAsync(ct);
     }
@@ -181,8 +189,22 @@ public sealed class OrganizationService : IOrganizationService
         var designation = await _uow.Designations.GetByIdAsync(id, ct)
                           ?? throw NotFoundException.For("Designation", id);
 
+        await EnsureNobodyHasDesignationAsync(designation, ct);
+
         _uow.Designations.Remove(designation);
         await _uow.SaveChangesAsync(ct);
+    }
+
+    private async Task EnsureNobodyHasDesignationAsync(Designation designation, CancellationToken ct)
+    {
+        var holders = await _uow.Employees.ToListAsync(
+            _uow.Employees.Query().Where(e => e.DesignationId == designation.Id).OrderBy(e => e.EmployeeCode)
+                .Select(e => e.FirstName + " " + e.LastName), ct);
+        if (holders.Count == 0) return;
+
+        var names = string.Join(", ", holders.Take(3)) + (holders.Count > 3 ? $" and {holders.Count - 3} more" : string.Empty);
+        throw new ConflictException(
+            $"The designation {designation.Name} is still used by {names}. Give them another designation first.");
     }
 
     // ── Branches ──

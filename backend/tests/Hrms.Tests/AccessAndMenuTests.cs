@@ -42,9 +42,9 @@ public sealed class AccessAndMenuTests
         _db.SaveChanges();
     }
 
-    private void Grant(string code, bool view = false, bool create = false)
+    private void Grant(string code, bool view = false, bool create = false, bool edit = false)
     {
-        _db.Add(new RoleNavigation { RoleId = _custom.Id, NavigationItemId = _db.NavigationItems.Single(n => n.Code == code).Id, IsView = view, IsCreate = create });
+        _db.Add(new RoleNavigation { RoleId = _custom.Id, NavigationItemId = _db.NavigationItems.Single(n => n.Code == code).Id, IsView = view, IsCreate = create, IsEdit = edit });
         _db.SaveChanges();
     }
 
@@ -76,6 +76,20 @@ public sealed class AccessAndMenuTests
         Assert.Equal(403, (await Send("PUT", path + "/" + Guid.NewGuid())).Refused);
         Assert.Equal(403, (await Send("DELETE", path + "/" + Guid.NewGuid())).Refused);
         Assert.Equal(403, (await Send("POST", "/api/organization/holidays")).Refused);
+    }
+
+    [Fact]
+    public async Task SavingPermissions_NeedsEditOnSettings_NotCreate()
+    {
+        const string path = "/api/navigation/role";
+        _db.Add(new NavigationItem { Code = "SETT", Title = "Settings", Route = "/settings", IsActive = true });
+        await _db.SaveChangesAsync();
+        Grant("SETT", view: true, create: true);
+        Assert.Equal(403, (await Send("POST", path)).Refused);
+        _db.RoleNavigations.RemoveRange(_db.RoleNavigations);
+        Grant("SETT", view: true, edit: true);
+        Assert.Null((await Send("POST", path)).Refused);
+        Assert.Equal(403, (await Send("POST", "/api/navigation")).Refused);
     }
 
     [Fact]

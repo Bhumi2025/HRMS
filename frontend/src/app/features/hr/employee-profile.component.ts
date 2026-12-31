@@ -11,6 +11,7 @@ import { ToastService } from '../../core/services/toast.service';
 import { UiService } from '../../core/services/ui.service';
 import { CurrencyService, SUPPORTED_CURRENCIES } from '../../core/services/currency.service';
 import { SelectComponent, SelectOption } from '../../shared/select.component';
+import { EmployeeSelectComponent } from '../../shared/employee-select.component';
 import { KeyGroupSelectComponent } from '../../shared/key-select.component';
 import { LocationFieldsComponent, LocationValue } from '../../shared/location-fields.component';
 import { KeyGroupCacheService } from '../../core/services/key-group-cache.service';
@@ -32,7 +33,7 @@ interface ProfileData {
 /** Employee Profile — ported from pages/employee-profile.html. */
 @Component({
   selector: 'app-employee-profile',
-  imports: [CommonModule, IconDirective, SelectComponent, KeyGroupSelectComponent, LocationFieldsComponent, RouterModule, UnchangedDirective],
+  imports: [CommonModule, IconDirective, SelectComponent, EmployeeSelectComponent, KeyGroupSelectComponent, LocationFieldsComponent, RouterModule, UnchangedDirective],
   template: `
     @if (viewMode() === 'admin') {
       <!-- ADMINISTRATOR BANNER -->
@@ -58,15 +59,16 @@ interface ProfileData {
             <span class="profile-badge"><span [appIcon]="'lock'"></span> System Authenticated</span>
           </div>
         </div>
-        @if (currentRole() !== 'Super Admin' && employeeOptions().length > 0) {
+        @if (currentRole() !== 'Super Admin' && canManageEmployees()) {
           <div class="profile-header-actions">
             <button class="btn btn-outline btn-sm" type="button" (click)="goBack()">
               <span [appIcon]="'arrow-left'"></span> Back to List
             </button>
             <div class="profile-switcher-dropdown">
               <span class="switcher-label">Inspect Employee:</span>
-              <app-select
-                [options]="employeeOptions()"
+              <app-employee-select
+                purpose="profile"
+                [pinned]="adminOption()"
                 [value]="selectedEmployeeId()"
                 (valueChange)="onEmployeeSelect($event)"
                 width="280px"
@@ -234,11 +236,12 @@ interface ProfileData {
                 <span [appIcon]="'shield'"></span> Admin Mode
               </button>
             }
-            @if (employeeOptions().length > 0) {
+            @if (canManageEmployees()) {
               <div class="profile-switcher-dropdown">
                 <span class="switcher-label">Select Employee:</span>
-                <app-select
-                  [options]="employeeOptions()"
+                <app-employee-select
+                  purpose="profile"
+                  [pinned]="adminOption()"
                   [value]="selectedEmployeeId()"
                   (valueChange)="onEmployeeSelect($event)"
                   width="260px"
@@ -321,7 +324,7 @@ interface ProfileData {
             </div>
             <div class="form-group">
               <label class="form-label">Reporting To</label>
-              <app-select [options]="reportingOptions()" [value]="job().reportsTo" (valueChange)="patchJob('reportsTo', $event)" width="100%" />
+              <app-employee-select purpose="working" [pinned]="reportingRoles" [value]="job().reportsTo" (valueChange)="patchJob('reportsTo', $event)" />
             </div>
             <div class="form-group">
               <label class="form-label">Join Date</label>
@@ -373,7 +376,7 @@ interface ProfileData {
                     [class.masked-input]="!showContactPassword()"
                     [value]="contact().password"
                     (input)="patchContact('password', $any($event.target).value)"
-                    [placeholder]="hasStoredPassword() && !contact().password ? 'Password set (enter a new one to change it)' : 'Password'"
+                    [placeholder]="hasStoredPassword() && !contact().password ? 'Password set (enter a new one to change it)' : 'No password yet'"
                   />
                   <button
                     type="button"
@@ -384,6 +387,7 @@ interface ProfileData {
                     <span [appIcon]="showContactPassword() ? 'eye' : 'eye_off'"></span>
                   </button>
                 </div>
+                <div style="font-size: 12px; color: var(--muted); margin-top: 4px;">{{ passwordNote() }}</div>
               </div>
             </div>
             <div class="form-group">
@@ -875,7 +879,6 @@ export class EmployeeProfileComponent implements OnInit {
   private readonly detail = signal<EmployeeDetail | null>(null);
   private readonly apiId = signal<string | null>(null);
   private departmentIds = new Map<string, string>();
-  private readonly managers = signal<SelectOption[]>([]);
   private readonly allDesignations = signal<any[]>([]);
   protected readonly payrollGroupOptions = signal<SelectOption[]>([{ v: '', l: 'Default / No Specific Group' }]);
   protected readonly shiftOptions = signal<SelectOption[]>([{ v: '', l: 'Not Assigned' }]);
@@ -894,7 +897,7 @@ export class EmployeeProfileComponent implements OnInit {
     if (matching.length === 0) {
       return [{ v: '', l: 'No Designations for Department' }];
     }
-    return matching.map((d: any) => ({ v: d.id, l: d.name }));
+    return [{ v: '', l: 'Not assigned' }, ...matching.map((d: any) => ({ v: d.id, l: d.name }))];
   });
 
   // Profile View Mode: admin vs employee
@@ -963,7 +966,9 @@ export class EmployeeProfileComponent implements OnInit {
     };
   });
 
-  protected readonly employeeOptions = signal<SelectOption[]>([]);
+  protected readonly adminOption = computed<SelectOption[]>(() =>
+    this.isAdminViewAvailable() ? [{ v: '__admin__', l: `👤 My Admin Profile (${this.currentAdminName()})` }] : [],
+  );
   protected readonly selectedEmployeeId = signal<string>('__admin__');
 
   protected readonly currentRole = computed(() => this.session.activeRole());
@@ -1011,6 +1016,18 @@ export class EmployeeProfileComponent implements OnInit {
     this.keyGroupCache.clearCache();
     this.adminFullName.set(this.currentAdminName());
 
+    this.api.roles().subscribe({
+      next: (roles) => {
+        const builtIn = new Set(['employee', 'teammanager', 'hrmanager', 'companyadmin', 'superadmin']);
+        this.customRoleOptions.set(
+          (roles || [])
+            .filter((r) => r.code && !builtIn.has(r.code.toLowerCase()))
+            .map((r) => ({ v: r.code, l: `${r.name} (Custom)` }))
+        );
+      },
+      error: () => { },
+    });
+
     this.api.departments().subscribe({
       next: (departments) => {
         this.departmentIds = new Map(departments.map((d) => [d.name, d.id]));
@@ -1048,10 +1065,6 @@ export class EmployeeProfileComponent implements OnInit {
       error: () => { },
     });
 
-    if (this.canManageEmployees()) {
-      this.loadEmployeeOptions();
-    }
-
     this.route.queryParams.subscribe((params) => {
       const id = params['id'] || params['employeeId'];
       if (id) {
@@ -1063,27 +1076,6 @@ export class EmployeeProfileComponent implements OnInit {
         this.viewMode.set('employee');
         this.load();
       }
-    });
-  }
-
-  protected loadEmployeeOptions(): void {
-    if (!this.canManageEmployees()) return;
-    this.api.employees({ pageSize: 150 }).subscribe({
-      next: (res) => {
-        const opts: SelectOption[] = [];
-        if (this.isAdminViewAvailable()) {
-          opts.push({ v: '__admin__', l: `👤 My Admin Profile (${this.currentAdminName()})` });
-        }
-        opts.push(
-          ...res.items.map((e) => ({
-            v: e.id,
-            l: `${e.employeeCode} - ${e.fullName} (${e.jobTitle || e.department})`,
-          })),
-        );
-        this.employeeOptions.set(opts);
-        this.managers.set(res.items.map((e) => ({ v: e.id, l: `${e.fullName} (${e.employeeCode})` })));
-      },
-      error: () => { },
     });
   }
 
@@ -1236,8 +1228,9 @@ export class EmployeeProfileComponent implements OnInit {
           this.selectedEmployeeId.set(employee.id);
           this.viewMode.set('employee');
         },
-        error: () => {
-          this.toast.show('Could not load the selected employee profile.', 'danger');
+        error: (err) => {
+          this.selectedEmployeeId.set(this.detail()?.id ?? '__admin__');
+          this.toast.show(extractApiError(err, 'Could not load the selected employee profile.'), 'danger');
         },
       });
     } else {
@@ -1470,7 +1463,6 @@ export class EmployeeProfileComponent implements OnInit {
     this.api.updateEmployee(id, body).subscribe({
       next: (updated) => {
         this.populateEmployee(updated);
-        this.loadEmployeeOptions();
         this.toast.show(message, 'success');
         onSuccess?.();
       },
@@ -1532,6 +1524,8 @@ export class EmployeeProfileComponent implements OnInit {
     blood: '',
   });
 
+  protected readonly customRoleOptions = signal<SelectOption[]>([]);
+
   protected readonly systemRoleOptions = computed<SelectOption[]>(() => {
     const base: SelectOption[] = [
       { v: 'Employee', l: 'Employee (Self-Service Portal)' },
@@ -1540,6 +1534,11 @@ export class EmployeeProfileComponent implements OnInit {
     ];
     if (this.isCompanyOrSuperAdmin()) {
       base.push({ v: 'CompanyAdmin', l: 'Company Admin' });
+    }
+    for (const custom of this.customRoleOptions()) {
+      if (!base.some((o) => o.v.toLowerCase() === custom.v.toLowerCase())) {
+        base.push(custom);
+      }
     }
     const current = this.job().roleCode;
     if (current && !base.some((o) => o.v === current)) {
@@ -1583,6 +1582,12 @@ export class EmployeeProfileComponent implements OnInit {
 
   protected readonly showContactPassword = signal(false);
   protected readonly hasStoredPassword = signal(false);
+  /** Passwords are never shown. This only says whether the employee has one. */
+  protected readonly passwordNote = computed(() =>
+    this.detail()?.hasSignedIn ? 'The employee has signed in and uses their own password.'
+    : this.hasStoredPassword() ? 'A password is set. The employee has not signed in yet.'
+    : 'Waiting for the employee to set a password from the welcome email.',
+  );
   protected readonly contactPasswordFocused = signal(false);
 
   protected readonly identity = signal({
@@ -1609,20 +1614,11 @@ export class EmployeeProfileComponent implements OnInit {
 
   protected deptOptions = signal<SelectOption[]>([]);
   /** Values are an employee id, or the role code when reporting to a role instead of a person. */
-  protected readonly reportingOptions = computed<SelectOption[]>(() => {
-    const current = this.detail();
-    const people = this.managers().filter((m) => m.v !== current?.id);
-    const managerId = current?.reportingManagerId;
-    if (managerId && !people.some((m) => m.v === managerId)) {
-      people.push({ v: managerId, l: current.reportingManager || 'Current manager' });
-    }
-    return [
-      { v: '', l: 'Not set' },
-      { v: 'CompanyAdmin', l: 'Company Admin' },
-      { v: 'HrManager', l: 'HR Manager' },
-      ...people,
-    ];
-  });
+  protected readonly reportingRoles: SelectOption[] = [
+    { v: '', l: 'Not set' },
+    { v: 'CompanyAdmin', l: 'Company Admin' },
+    { v: 'HrManager', l: 'HR Manager' },
+  ];
 
   private isReportsToRole(value: string): boolean {
     return value === 'CompanyAdmin' || value === 'HrManager';

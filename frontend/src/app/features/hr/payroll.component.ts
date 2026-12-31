@@ -1,3 +1,4 @@
+import { downloadCsv } from '../../core/utils/csv.util';
 import { UnchangedDirective } from '../../shared/unchanged.directive';
 import { CommonModule } from '@angular/common';
 import { AfterViewInit, Component, ElementRef, OnInit, ViewChild, computed, inject, signal } from '@angular/core';
@@ -5,7 +6,7 @@ import { formatDisplayDate } from '../../core/utils/date.util';
 import { FormsModule } from '@angular/forms';
 import { Router } from '@angular/router';
 import { ApiService } from '../../core/api/api.service';
-import { CompanySettings, EmployeeListItem, PayrollGroup, PayrollRun, PayrollRunPreview, PayrollRunPreviewRow, Payslip, SavePayrollGroupRequest } from '../../core/api/api.models';
+import { CompanySettings, PayrollGroup, PayrollRun, PayrollRunPreview, PayrollRunPreviewRow, Payslip, SavePayrollGroupRequest } from '../../core/api/api.models';
 import { NotificationStateService } from '../../core/services/notification-state.service';
 import { IconDirective } from '../../core/icons/icon.directive';
 import { PermissionService } from '../../core/services/permission.service';
@@ -18,8 +19,8 @@ import { extractApiError } from '../../core/utils/validation.util';
 import { TablePaginationComponent, paginateSlice } from '../../shared/table-pagination.component';
 import { NoAutofillDirective } from '../../shared/no-autofill.directive';
 import { SelectComponent, SelectOption } from '../../shared/select.component';
+import { EmployeeChecklistComponent } from '../../shared/employee-checklist.component';
 import { serverPage } from '../../core/server-page';
-import { serverSearch } from '../../core/server-search';
 import { SavedForm } from '../../core/utils/form-changes.util';
 import { map, tap } from 'rxjs';
 
@@ -49,7 +50,7 @@ export interface ComprehensivePayrollRow {
 
 @Component({
   selector: 'app-payroll',
-  imports: [CommonModule, FormsModule, IconDirective, TablePaginationComponent, NoAutofillDirective, SelectComponent, UnchangedDirective],
+  imports: [CommonModule, FormsModule, IconDirective, TablePaginationComponent, NoAutofillDirective, SelectComponent, EmployeeChecklistComponent, UnchangedDirective],
   template: `
     <div class="flex justify-end items-center" style="margin-bottom: 20px; flex-wrap: wrap; gap: 12px;">
       <div class="flex gap-2">
@@ -505,40 +506,8 @@ export interface ComprehensivePayrollRow {
             </div>
 
             <div class="form-group" style="margin-bottom: 12px;">
-              <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
-                <label class="form-label" style="margin: 0;">Assign Employees ({{ groupSelectedEmpIds().length }} selected)</label>
-                <input
-                  type="text"
-                  class="form-control"
-                  placeholder="Filter staff..."
-                  [value]="groupEmpSearch()"
-                  (input)="groupEmpSearch.set($any($event.target).value)"
-                  style="width: 180px; font-size: 12px; padding: 4px 8px;"
-                />
-              </div>
-              <div style="border: 1px solid var(--border); border-radius: 8px; max-height: 180px; overflow-y: auto; background: var(--bg);">
-                @for (emp of filteredGroupEmployees(); track emp.id) {
-                  <label style="display: flex; align-items: center; justify-content: space-between; padding: 7px 10px; border-bottom: 1px solid var(--border); cursor: pointer; font-size: 12.5px; gap: 8px;">
-                    <span style="display: inline-flex; align-items: center; gap: 8px;">
-                      <input
-                        type="checkbox"
-                        [checked]="groupSelectedEmpIds().includes(emp.id)"
-                        (change)="toggleGroupEmployee(emp.id, $any($event.target).checked)"
-                      />
-                      <strong>{{ emp.fullName }}</strong>
-                      <span style="color: var(--muted);">({{ emp.employeeCode }})</span>
-                    </span>
-                    <span style="font-size: 11px; color: var(--muted);">
-                      {{ emp.jobTitle }}
-                      @if (emp.payrollGroupName && emp.payrollGroupId !== editingGroupId()) {
-                        · Currently: {{ emp.payrollGroupName }}
-                      }
-                    </span>
-                  </label>
-                } @empty {
-                  <div style="padding: 16px; text-align: center; color: var(--muted); font-size: 12px;">No matching employees found.</div>
-                }
-              </div>
+              <label class="form-label">Assign Employees ({{ groupSelectedEmpIds().size }} selected)</label>
+              <app-employee-checklist purpose="working" [selected]="groupSelectedEmpIds()" (selectedChange)="groupSelectedEmpIds.set($event)" />
             </div>
 
             <label style="display: flex; align-items: center; gap: 8px; font-size: 13px; cursor: pointer;">
@@ -1064,14 +1033,7 @@ export class PayrollComponent implements OnInit, AfterViewInit {
   protected readonly payrollGroups = signal<PayrollGroup[]>([]);
   protected readonly showGroupModal = signal(false);
   protected readonly editingGroupId = signal<string | null>(null);
-  protected readonly groupEmployees = signal<EmployeeListItem[]>([]);
-  protected readonly groupSelectedEmpIds = signal<string[]>([]);
-  protected readonly groupEmpSearch = signal('');
-  private readonly foundGroupEmployees = serverSearch(
-    this.groupEmpSearch,
-    (search) => this.api.employees({ search, pageSize: 500 }).pipe(map((res) => res.items.filter((e) => this.canJoinGroup(e)))),
-  );
-  protected readonly filteredGroupEmployees = computed(() => this.foundGroupEmployees() ?? this.groupEmployees());
+  protected readonly groupSelectedEmpIds = signal<ReadonlySet<string>>(new Set());
   protected groupForm: SavePayrollGroupRequest = {
     name: '',
     code: '',
@@ -1464,24 +1426,9 @@ export class PayrollComponent implements OnInit, AfterViewInit {
     });
   }
 
-  private loadGroupEmployees(): void {
-    this.api.employees({ pageSize: 500 }).subscribe({
-      next: (res) =>
-        this.groupEmployees.set(
-          (res?.items || []).filter((e) => this.canJoinGroup(e))
-        ),
-      error: () => { },
-    });
-  }
-
-  private canJoinGroup(e: EmployeeListItem): boolean {
-    return e.status !== 'Terminated' && e.status !== 'Resigned';
-  }
-
   protected openPayrollGroupModal(): void {
     this.editingGroupId.set(null);
-    this.groupEmpSearch.set('');
-    this.groupSelectedEmpIds.set([]);
+    this.groupSelectedEmpIds.set(new Set());
     this.groupForm = {
       name: '',
       code: '',
@@ -1495,7 +1442,6 @@ export class PayrollComponent implements OnInit, AfterViewInit {
       payFrequency: 'Monthly',
       isActive: true,
     };
-    this.loadGroupEmployees();
     this.showGroupModal.set(true);
   }
 
@@ -1507,8 +1453,7 @@ export class PayrollComponent implements OnInit, AfterViewInit {
 
   protected editPayrollGroup(g: PayrollGroup): void {
     this.editingGroupId.set(g.id);
-    this.groupEmpSearch.set('');
-    this.groupSelectedEmpIds.set([...(g.employeeIds || [])]);
+    this.groupSelectedEmpIds.set(new Set(g.employeeIds || []));
     this.groupForm = {
       name: g.name,
       code: g.code,
@@ -1523,19 +1468,7 @@ export class PayrollComponent implements OnInit, AfterViewInit {
       isActive: g.isActive,
     };
     this.savedGroup.set(this.groupValues());
-    this.loadGroupEmployees();
     this.showGroupModal.set(true);
-  }
-
-  protected toggleGroupEmployee(empId: string, checked: boolean): void {
-    const current = this.groupSelectedEmpIds();
-    if (checked) {
-      if (!current.includes(empId)) {
-        this.groupSelectedEmpIds.set([...current, empId]);
-      }
-    } else {
-      this.groupSelectedEmpIds.set(current.filter((id) => id !== empId));
-    }
   }
 
   protected savePayrollGroup(): void {
@@ -1562,7 +1495,7 @@ export class PayrollComponent implements OnInit, AfterViewInit {
       defaultBasicSalary: 0,
       payFrequency: 'Monthly',
       isActive: this.groupForm.isActive ?? true,
-      employeeIds: this.groupSelectedEmpIds(),
+      employeeIds: [...this.groupSelectedEmpIds()],
     };
     const editId = this.editingGroupId();
     const req$ = editId ? this.api.updatePayrollGroup(editId, payload) : this.api.createPayrollGroup(payload);
@@ -1600,26 +1533,11 @@ export class PayrollComponent implements OnInit, AfterViewInit {
       this.toast.show('No finalized payroll runs to export.', 'warning');
       return;
     }
-    const headers = ['Pay Period', 'Pay Date', 'Employees', 'Gross Payroll', 'Total Deductions', 'Net Payable', 'Status'];
-    const rows = list.map((r) =>
-      [
-        `"${this.formatRunMonth(r)}"`,
-        r.payDate,
-        r.employeeCount,
-        r.totalGross,
-        r.totalDeductions,
-        r.totalNet,
-        r.status,
-      ].join(',')
+    downloadCsv(
+      `Payroll_History_${this.historyYearFilter()}.csv`,
+      ['Pay Period', 'Pay Date', 'Employees', 'Gross Payroll', 'Total Deductions', 'Net Payable', 'Status'],
+      list.map((r) => [this.formatRunMonth(r), r.payDate, r.employeeCount, r.totalGross, r.totalDeductions, r.totalNet, r.status]),
     );
-    const csv = [headers.join(','), ...rows].join('\n');
-    const blob = new Blob([csv], { type: 'text/csv' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `Payroll_History_${this.historyYearFilter()}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
     this.toast.show('Payroll history exported to CSV.', 'success');
   }
 
@@ -2031,30 +1949,14 @@ export class PayrollComponent implements OnInit, AfterViewInit {
       'Net Pay',
       'Status',
     ];
-    const rows = records.map((r) =>
-      [
-        r.empId,
-        `"${r.name}"`,
-        `"${r.department}"`,
-        `"${r.designation}"`,
-        r.fullDay,
-        r.paidLeave,
-        r.unpaidLeave,
-        r.basicSalary,
-        r.allowances,
-        r.deductions,
-        r.netPay,
-        r.status,
-      ].join(',')
+    downloadCsv(
+      `Payroll_${this.selectedMonth()}.csv`,
+      headers,
+      records.map((r) => [
+        r.empId, r.name, r.department, r.designation, r.fullDay, r.paidLeave, r.unpaidLeave,
+        r.basicSalary, r.allowances, r.deductions, r.netPay, r.status,
+      ]),
     );
-    const csv = [headers.join(','), ...rows].join('\n');
-    const blob = new Blob([csv], { type: 'text/csv' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `Payroll_${this.selectedMonth()}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
     this.toast.show('Payroll Register exported to CSV');
   }
 }

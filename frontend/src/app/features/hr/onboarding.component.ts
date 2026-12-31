@@ -11,6 +11,7 @@ import { ACCEPT_IMG_TYPES, validateImageFile } from '../../core/utils/file-valid
 import { PermissionService } from '../../core/services/permission.service';
 import { extractApiError, isValidEmail, isValidPhone, validatePersonName, sameNameError } from '../../core/utils/validation.util';
 import { SelectComponent, SelectOption } from '../../shared/select.component';
+import { EmployeeSelectComponent } from '../../shared/employee-select.component';
 import { KeyGroupSelectComponent } from '../../shared/key-select.component';
 import { LocationFieldsComponent, LocationValue, NEW_LOCATION } from '../../shared/location-fields.component';
 import { KeyGroupCacheService } from '../../core/services/key-group-cache.service';
@@ -30,7 +31,7 @@ interface AccountItem {
  */
 @Component({
   selector: 'app-onboarding',
-  imports: [CommonModule, IconDirective, SelectComponent, KeyGroupSelectComponent, LocationFieldsComponent],
+  imports: [CommonModule, IconDirective, SelectComponent, EmployeeSelectComponent, KeyGroupSelectComponent, LocationFieldsComponent],
   template: `
     <!-- Stepper -->
     <div class="ob-stepper">
@@ -294,7 +295,7 @@ interface AccountItem {
             </div>
             <div class="form-group">
               <label class="form-label">Reporting To</label>
-              <app-select [options]="managerOptions()" [value]="job().reportingManager" (valueChange)="patchJ('reportingManager', $event)" width="100%" />
+              <app-employee-select purpose="working" [pinned]="managerRoles" [value]="job().managerChoice" (valueChange)="chooseManager($event)" (picked)="patchJ('reportingManager', $event.fullName + ' (' + $event.employeeCode + ')')" />
             </div>
             <div class="form-group">
               <label class="form-label">Work Location</label>
@@ -404,7 +405,7 @@ interface AccountItem {
                 <div class="form-group">
                   <label class="form-label">System Role<span class="req">*</span></label>
                   <app-select
-                    [options]="roleOptions"
+                    [options]="roleOptions()"
                     [value]="accountForm().role"
                     (valueChange)="patchAccount('role', $event)"
                     width="100%"
@@ -1515,7 +1516,6 @@ export class OnboardingComponent implements OnInit, OnDestroy {
   protected readonly faceModalMsg = signal('Align face within the frame and click Capture Face');
 
   private departmentIds = new Map<string, string>();
-  private managerMap = new Map<string, string>();
   protected readonly allDesignations = signal<any[]>([]);
   protected readonly deptOptions = signal<SelectOption[]>([]);
   protected readonly payrollGroupOptions = signal<SelectOption[]>([{ v: '', l: 'Default / No Specific Group' }]);
@@ -1661,6 +1661,17 @@ export class OnboardingComponent implements OnInit, OnDestroy {
     this.draftHydrated = true;
     this.keyGroupCache.clearCache();
     this.loadEnrolledFacesCache();
+    this.api.roles().subscribe({
+      next: (roles) => {
+        const builtIn = new Set(['employee', 'teammanager', 'hrmanager', 'companyadmin', 'superadmin']);
+        this.customRoleOptions.set(
+          (roles || [])
+            .filter((r) => r.code && !builtIn.has(r.code.toLowerCase()))
+            .map((r) => ({ v: r.code, l: `${r.name} (Custom)` }))
+        );
+      },
+      error: () => { },
+    });
     this.api.departments().subscribe({
       next: (departments) => {
         const list = (departments || []).filter((d: any) => d.isActive !== false);
@@ -1727,30 +1738,6 @@ export class OnboardingComponent implements OnInit, OnDestroy {
       error: () => { },
     });
 
-    this.api.employees({ pageSize: 200 }).subscribe({
-      next: (res) => {
-        const items = res.items || [];
-        this.managerMap = new Map(items.map((e) => [`${e.fullName} (${e.employeeCode})`, e.id]));
-        const emps = items.map((e) => {
-          const designation = (e as any).designation || e.jobTitle || 'Employee';
-          return {
-            v: `${e.fullName} (${e.employeeCode})`,
-            l: `${e.fullName} (${e.employeeCode}) - ${designation}`,
-          };
-        });
-        this.managerOptions.set([
-          { v: 'Company Admin', l: 'Company Admin' },
-          { v: 'HR Manager', l: 'HR Manager' },
-          ...emps,
-        ]);
-      },
-      error: () => {
-        this.managerOptions.set([
-          { v: 'Company Admin', l: 'Company Admin' },
-          { v: 'HR Manager', l: 'HR Manager' },
-        ]);
-      },
-    });
   }
 
   protected readonly steps = [
@@ -1794,6 +1781,7 @@ export class OnboardingComponent implements OnInit, OnDestroy {
     joinDate: '',
     employmentType: 'Full-time',
     reportingManager: 'Company Admin',
+    managerChoice: 'Company Admin',
     workLocation: '',
     shiftId: '',
     shift: '',
@@ -1814,11 +1802,14 @@ export class OnboardingComponent implements OnInit, OnDestroy {
     role: 'Employee',
   });
 
-  protected readonly roleOptions: SelectOption[] = [
+  protected readonly customRoleOptions = signal<SelectOption[]>([]);
+
+  protected readonly roleOptions = computed<SelectOption[]>(() => [
     { v: 'Employee', l: 'Employee (Self-Service Portal)' },
     { v: 'TeamManager', l: 'Team Manager (own team only)' },
     { v: 'HrManager', l: 'HR Manager' },
-  ];
+    ...this.customRoleOptions(),
+  ]);
 
   protected patchAccount(key: 'role', value: string): void {
     this.accountForm.update((a) => ({ ...a, [key]: value }));
@@ -1894,10 +1885,18 @@ export class OnboardingComponent implements OnInit, OnDestroy {
     { v: 'Part-time', l: 'Part-time' },
     { v: 'Contract', l: 'Contract' },
   ];
-  protected readonly managerOptions = signal<SelectOption[]>([
+  protected readonly managerRoles: SelectOption[] = [
     { v: 'Company Admin', l: 'Company Admin' },
     { v: 'HR Manager', l: 'HR Manager' },
-  ]);
+  ];
+  /** One of the two roles above, or the id of the employee who is the manager. */
+  protected chooseManager(value: string): void {
+    this.job.update((j) => ({ ...j, managerChoice: value, reportingManager: this.isManagerRole(value) ? value : j.reportingManager }));
+  }
+
+  private isManagerRole(value: string): boolean {
+    return this.managerRoles.some((r) => r.v === value);
+  }
   private masterShiftsList: any[] = [];
   protected readonly shiftOptions = signal<SelectOption[]>([]);
   protected readonly paymentOptions: SelectOption[] = [
@@ -2376,7 +2375,7 @@ export class OnboardingComponent implements OnInit, OnDestroy {
       designationId: job.designationId || null,
       branchId: null,
       shiftId: job.shiftId || null,
-      reportingManagerId: this.managerMap.get(job.reportingManager) || null,
+      reportingManagerId: this.isManagerRole(job.managerChoice) ? null : job.managerChoice,
       reportsToRole: job.reportingManager === 'HR Manager' ? 'HrManager' : job.reportingManager === 'Company Admin' ? 'CompanyAdmin' : null,
       jobTitle: this.computedJobTitle(),
       grade: '',
@@ -2543,6 +2542,7 @@ export class OnboardingComponent implements OnInit, OnDestroy {
       joinDate: '',
       employmentType: 'Full-time',
       reportingManager: 'Company Admin',
+    managerChoice: 'Company Admin',
       workLocation: '',
       shiftId: firstShift?.v ?? '',
       shift: firstShift?.l ?? '',

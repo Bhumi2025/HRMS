@@ -1,13 +1,18 @@
 import { CommonModule } from '@angular/common';
 import { Component, OnInit, computed, inject, signal } from '@angular/core';
 import { SessionService } from '../../core/services/session.service';
+import { Loan as ApiLoan } from '../../core/api/api.models';
 import { ApiService } from '../../core/api/api.service';
 import { IconDirective } from '../../core/icons/icon.directive';
 import { ToastService } from '../../core/services/toast.service';
 import { UiService } from '../../core/services/ui.service';
 import { CurrencyService } from '../../core/services/currency.service';
 import { SelectComponent, SelectOption } from '../../shared/select.component';
-import { TablePaginationComponent, paginateSlice } from '../../shared/table-pagination.component';
+import { EmployeeSelectComponent } from '../../shared/employee-select.component';
+import { serverPage } from '../../core/server-page';
+import { extractApiError } from '../../core/utils/validation.util';
+import { map } from 'rxjs';
+import { TablePaginationComponent } from '../../shared/table-pagination.component';
 
 interface Loan {
   apiId?: string;
@@ -19,13 +24,13 @@ interface Loan {
   paid: number;
   bal: number;
   ten: string;
-  s: 'Active' | 'Pending' | 'Closed';
+  s: 'Active' | 'Pending' | 'Closed' | 'Rejected';
 }
 
 /** Loans & Advances — ported from pages/loans.html. */
 @Component({
   selector: 'app-loans',
-  imports: [CommonModule, IconDirective, SelectComponent, TablePaginationComponent],
+  imports: [CommonModule, IconDirective, SelectComponent, EmployeeSelectComponent, TablePaginationComponent],
   template: `
     <div class="flex justify-end items-center" style="margin-bottom: 24px">
       <button class="btn btn-primary btn-sm" (click)="openModal()">+ New Request</button>
@@ -64,7 +69,7 @@ interface Loan {
             </tr>
           </thead>
           <tbody>
-            @for (r of paginatedLoans(); track r.n + r.t) {
+            @for (r of loans.rows(); track r.apiId) {
               <tr>
                 <td class="loan-emp-cell">
                   <div class="table-avatar">
@@ -88,8 +93,10 @@ interface Loan {
                     @if (r.s === 'Pending') {
                       @if (!session.isOwnRequest(r.employeeId)) {
                         <button class="btn btn-success btn-sm" data-tooltip="Approve" (click)="approve(r, true)"><span [appIcon]="'check'"></span></button>
+                        <button class="btn btn-danger btn-sm" data-tooltip="Reject" (click)="approve(r, false)"><span [appIcon]="'x'"></span></button>
+                      } @else {
+                        <span style="font-size: 12px; color: var(--muted)">Someone else must decide this</span>
                       }
-                      <button class="btn btn-danger btn-sm" data-tooltip="Reject" (click)="approve(r, false)"><span [appIcon]="'x'"></span></button>
                     } @else {
                       <button class="btn btn-ghost btn-sm" data-tooltip="View" (click)="toast.show(r.n + ' · ' + r.t)"><span [appIcon]="'eye'"></span></button>
                     }
@@ -106,7 +113,7 @@ interface Loan {
           </tbody>
         </table>
       </div>
-      <app-table-pagination [total]="filtered().length" [page]="page()" (pageChange)="page.set($event)" />
+      <app-table-pagination [total]="loans.total()" [page]="page()" (pageChange)="page.set($event)" />
     </div>
 
     <div class="modal-overlay" [class.open]="ui.isOpen('loanModal')" (click)="ui.onOverlayClick($event, 'loanModal')">
@@ -118,7 +125,7 @@ interface Loan {
         <div class="modal-body">
           <div class="form-group">
             <label class="form-label">Employee</label>
-            <app-select [options]="employeeOptions()" [value]="form().employee" (valueChange)="patch('employee', $event)" width="100%" />
+            <app-employee-select [value]="form().employee" (valueChange)="patch('employee', $event)" />
           </div>
           <div class="form-group">
             <label class="form-label">Loan Type</label>
@@ -190,9 +197,8 @@ export class LoansComponent implements OnInit {
     { v: 'Active', l: 'Active' },
     { v: 'Pending', l: 'Pending' },
     { v: 'Closed', l: 'Closed' },
+    { v: 'Rejected', l: 'Rejected' },
   ];
-
-  protected readonly employeeOptions = signal<SelectOption[]>([]);
 
   protected readonly loanTypeOptions: SelectOption[] = [
     { v: 'Personal Loan', l: 'Personal Loan' },
@@ -202,37 +208,20 @@ export class LoansComponent implements OnInit {
 
   protected readonly status = signal('');
 
-  protected readonly loans = signal<Loan[]>([]);
+  protected readonly page = signal(1);
+  protected readonly loans = serverPage({
+    page: this.page,
+    query: computed(() => ({ status: this.status() })),
+    fetch: (query, page, pageSize) =>
+      this.api.page<ApiLoan>('/loans', { ...query, page, pageSize }).pipe(
+        map((res) => ({ total: res.total, items: res.items.map((loan) => this.toRow(loan)) })),
+      ),
+  });
 
   protected readonly form = signal({ employee: '', type: 'Personal Loan', amount: '', months: '', reason: '' });
 
-  protected readonly filtered = computed(() => {
-    const s = this.status();
-    return this.loans().filter((l) => !s || l.s === s);
-  });
-  protected readonly page = signal(1);
-  protected readonly paginatedLoans = computed(() => paginateSlice(this.filtered(), this.page()));
-
   ngOnInit(): void {
     this.loadSummary();
-    this.loadLoans();
-    this.loadEmployees();
-  }
-
-  private loadEmployees(): void {
-    this.api.employees({ pageSize: 100 }).subscribe({
-      next: (res) => {
-        const list = (res.items || []).map((e) => ({
-          v: e.fullName,
-          l: e.fullName,
-        }));
-        this.employeeOptions.set(list);
-        if (list.length > 0 && !this.form().employee) {
-          this.patch('employee', list[0].v);
-        }
-      },
-      error: () => {},
-    });
   }
 
   private loadSummary(): void {
@@ -248,32 +237,19 @@ export class LoansComponent implements OnInit {
     });
   }
 
-  private loadLoans(): void {
-    this.api.loans().subscribe({
-      next: (rows) =>
-        this.loans.set(
-          (rows || []).map((loan) => ({
-            apiId: loan.id,
-            employeeId: loan.employeeId,
-            n: loan.employeeName,
-            t: loan.loanType,
-            amt: loan.amount,
-            emi: loan.emi,
-            paid: loan.paidAmount,
-            bal: loan.balance,
-            ten:
-              loan.status === 'Closed'
-                ? 'Closed'
-                : loan.tenureMonths > 0
-                  ? `${loan.tenureMonths} mo`
-                  : ' · ',
-            s: loan.status as Loan['s'],
-          })),
-        ),
-      error: () => {
-        this.loans.set([]);
-      },
-    });
+  private toRow(loan: ApiLoan): Loan {
+    return {
+      apiId: loan.id,
+      employeeId: loan.employeeId,
+      n: loan.employeeName,
+      t: loan.loanType,
+      amt: loan.amount,
+      emi: loan.emi,
+      paid: loan.paidAmount,
+      bal: loan.balance,
+      ten: loan.status === 'Closed' ? 'Closed' : loan.tenureMonths > 0 ? `${loan.tenureMonths} mo` : ' · ',
+      s: loan.status as Loan['s'],
+    };
   }
 
   private money(value: number): string {
@@ -288,12 +264,11 @@ export class LoansComponent implements OnInit {
   }
 
   protected loanClass(s: Loan['s']): string {
-    return `badge-${s === 'Active' ? 'success' : s === 'Pending' ? 'warning' : 'info'}`;
+    return `badge-${s === 'Active' ? 'success' : s === 'Pending' ? 'warning' : s === 'Rejected' ? 'danger' : 'info'}`;
   }
 
   protected openModal(): void {
-    const firstEmp = this.employeeOptions()[0]?.v || '';
-    this.form.set({ employee: firstEmp, type: 'Personal Loan', amount: '', months: '', reason: '' });
+    this.form.set({ employee: '', type: 'Personal Loan', amount: '', months: '', reason: '' });
     this.ui.open('loanModal');
   }
 
@@ -302,31 +277,30 @@ export class LoansComponent implements OnInit {
   }
 
   protected approve(loan: Loan, ok: boolean): void {
-    if (!loan.apiId) {
-      this.loans.update((list) => (ok ? list.map((l) => (l === loan ? { ...l, s: 'Active' as const } : l)) : list.filter((l) => l !== loan)));
-      this.toast.show(ok ? 'Approved!' : 'Rejected', ok ? 'success' : 'danger');
-      return;
-    }
-
+    if (!loan.apiId) return;
     const request = ok ? this.api.approveLoan(loan.apiId) : this.api.rejectLoan(loan.apiId);
     request.subscribe({
       next: () => {
         this.toast.show(ok ? 'Approved!' : 'Rejected', ok ? 'success' : 'danger');
         this.loadSummary();
-        this.loadLoans();
+        this.loans.reload();
       },
-      error: (error) => this.toast.show(error?.error?.title ?? 'Could not update the loan.', 'danger'),
+      error: (error) => this.toast.show(extractApiError(error, 'Could not update the loan.'), 'danger'),
     });
   }
 
   protected submit(): void {
     const f = this.form();
+    if (!f.employee) {
+      this.toast.show('Choose an employee.', 'danger');
+      return;
+    }
     const loanType =
       f.type === 'Salary Advance' ? 'SalaryAdvance' : f.type === 'Emergency Advance' ? 'EmergencyAdvance' : 'PersonalLoan';
 
     this.api
       .createLoan({
-        employeeId: null,
+        employeeId: f.employee,
         loanType,
         amount: Number(String(f.amount).replace(/[^0-9.]/g, '')) || 0,
         tenureMonths: Number(f.months) || 1,
@@ -337,9 +311,9 @@ export class LoansComponent implements OnInit {
           this.ui.close('loanModal');
           this.toast.show('Loan request submitted!');
           this.loadSummary();
-          this.loadLoans();
+          this.loans.reload();
         },
-        error: (error) => this.toast.show(error?.error?.title ?? 'Could not submit the loan request.', 'danger'),
+        error: (error) => this.toast.show(extractApiError(error, 'Could not submit the loan request.'), 'danger'),
       });
   }
 }

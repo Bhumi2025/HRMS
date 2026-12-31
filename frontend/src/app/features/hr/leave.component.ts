@@ -5,7 +5,7 @@ import { formatDisplayDate, localIsoDate } from '../../core/utils/date.util';
 import { ActivatedRoute } from '@angular/router';
 import { FormsModule } from '@angular/forms';
 import { ApiService } from '../../core/api/api.service';
-import { EmployeeLeaveBalanceSummary, EmployeeListItem, HolidayDto, LeaveBalance, LeaveRequest as ApiLeaveRequest } from '../../core/api/api.models';
+import { EmployeeLeaveBalanceSummary, HolidayDto, LeaveBalance, LeaveRequest as ApiLeaveRequest } from '../../core/api/api.models';
 import { IconDirective } from '../../core/icons/icon.directive';
 import { ConfirmDialogService } from '../../core/services/confirm-dialog.service';
 import { PermissionService } from '../../core/services/permission.service';
@@ -18,8 +18,9 @@ import { extractApiError } from '../../core/utils/validation.util';
 import { SelectComponent, SelectOption } from '../../shared/select.component';
 import { TablePaginationComponent, paginateSlice } from '../../shared/table-pagination.component';
 import { NoAutofillDirective } from '../../shared/no-autofill.directive';
-import { HALF_DAY_OPTIONS, halfDayLabel, summarizeLeaveHolidays } from '../../shared/leave-holiday.util';
+import { HALF_DAY_OPTIONS, halfDayLabel, leaveDaysOf } from '../../shared/leave-holiday.util';
 import { serverPage } from '../../core/server-page';
+import { EmployeeSelectComponent } from '../../shared/employee-select.component';
 import { SavedForm } from '../../core/utils/form-changes.util';
 import { map } from 'rxjs';
 
@@ -56,7 +57,7 @@ const CARRY_ALL = 365;
 /** Leave Management — ported from pages/leave.html. */
 @Component({
   selector: 'app-leave',
-  imports: [CommonModule, FormsModule, IconDirective, SelectComponent, TablePaginationComponent, NoAutofillDirective, UnchangedDirective],
+  imports: [CommonModule, FormsModule, IconDirective, SelectComponent, TablePaginationComponent, NoAutofillDirective, UnchangedDirective, EmployeeSelectComponent],
   template: `
     @if (isAdmin()) {
       <div class="card" style="margin-bottom: 16px; overflow: hidden; display: flex; flex-direction: column;">
@@ -144,9 +145,9 @@ const CARRY_ALL = 365;
               width="104px"
               [options]="balanceYearSelectOptions()"
               [value]="balanceYear()"
-              (valueChange)="balanceYear.set($event); loadLeaveBalances()"
+              (valueChange)="balanceYear.set($event); balancePage.set(1)"
             />
-            <app-select [options]="balanceEmpOptions()" [value]="balanceFilterEmpId()" (valueChange)="balanceFilterEmpId.set($event); loadLeaveBalances()" width="210px" />
+            <app-employee-select [pinned]="everyone" [value]="balanceFilterEmpId()" (valueChange)="balanceFilterEmpId.set($event); balancePage.set(1)" width="210px" />
             @if (perms.canEdit('Leave')) {
               <button type="button" class="btn btn-primary btn-sm" (click)="openAdjustModal()">+ Adjust Balance</button>
             }
@@ -163,7 +164,7 @@ const CARRY_ALL = 365;
               </tr>
             </thead>
             <tbody>
-              @for (row of employeeBalances(); track row.employeeId) {
+              @for (row of balances.rows(); track row.employeeId) {
                 <tr>
                   <td style="font-weight: 600;">
                     {{ row.fullName }}
@@ -193,6 +194,9 @@ const CARRY_ALL = 365;
                               <span style="color: var(--p); font-weight: 700;">({{ (b.adjustments ?? 0) > 0 ? '+' + b.adjustments : b.adjustments }})</span>
                             }
                           }
+                          @if (b.usedNextYear) {
+                            <span style="opacity: 0.85;">· {{ b.usedNextYear }} day(s) in {{ (b.year ?? balanceYear()) + 1 }}</span>
+                          }
                         </span>
                       }
                     </div>
@@ -200,7 +204,7 @@ const CARRY_ALL = 365;
                   @if (isAdmin()) { <td style="text-align: right;">
                     @if (perms.canEdit('Leave')) {
                       @if (!session.isOwnRequest(row.employeeId)) {
-                        <button type="button" class="btn btn-outline btn-sm" (click)="openAdjustModal(row.employeeId)">Adjust</button>
+                        <button type="button" class="btn btn-outline btn-sm" (click)="openAdjustModal(row)">Adjust</button>
                       } @else {
                         <span style="font-size: 12px; color: var(--muted);">Someone else must change this</span>
                       }
@@ -217,6 +221,7 @@ const CARRY_ALL = 365;
             </tbody>
           </table>
         </div>
+        <app-table-pagination [total]="balances.total()" [page]="balancePage()" (pageChange)="balancePage.set($event)" />
       </div>
     }
 
@@ -271,7 +276,7 @@ const CARRY_ALL = 365;
               Clear Filters
             </button>
           }
-          @if (!isSuperAdmin() && perms.canCreate('Leave')) {
+          @if (canApply()) {
             <button class="btn btn-primary btn-sm" style="margin-left: 4px; white-space: nowrap;" (click)="openApplyModal()">+ Apply Leave</button>
           }
         </div>
@@ -319,8 +324,8 @@ const CARRY_ALL = 365;
                     @if (r.s === 'Pending' && perms.canDecideFor(r.api?.employeeId)) {
                       @if (!session.isOwnRequest(r.api?.employeeId)) {
                         <button class="tbl-btn success" data-tooltip="Approve" (click)="action(r, 'Approved')"><span [appIcon]="'check'"></span></button>
+                        <button class="tbl-btn danger" data-tooltip="Reject" (click)="promptReject(r)"><span [appIcon]="'x'"></span></button>
                       }
-                      <button class="tbl-btn danger" data-tooltip="Reject" (click)="promptReject(r)"><span [appIcon]="'x'"></span></button>
                     }
                   </div>
                 </td>
@@ -389,12 +394,12 @@ const CARRY_ALL = 365;
                     <button class="btn btn-success" (click)="action(r, 'Approved'); ui.close('leaveViewModal')">
                       <span [appIcon]="'check'"></span> Approve
                     </button>
+                    <button class="btn btn-danger" (click)="promptReject(r); ui.close('leaveViewModal')">
+                      <span [appIcon]="'x'"></span> Reject
+                    </button>
                   } @else {
-                    <span class="own-request" style="font-size: 12px; color: var(--muted)">Someone else must approve this</span>
+                    <span class="own-request" style="font-size: 12px; color: var(--muted)">Your own request. Someone else decides it.</span>
                   }
-                  <button class="btn btn-danger" (click)="promptReject(r); ui.close('leaveViewModal')">
-                    <span [appIcon]="'x'"></span> Reject
-                  </button>
                 </div>
               }
             }
@@ -530,22 +535,12 @@ const CARRY_ALL = 365;
             <button class="btn btn-ghost btn-sm" (click)="ui.close('applyModal')"><span [appIcon]="'x'"></span></button>
           </div>
           <div class="modal-body">
-            @if (editingRequest()?.s === 'Approved') {
-              <div style="background: var(--warning-soft, #fef3c7); color: var(--warning-text, #92400e); border-radius: 8px; padding: 10px 12px; margin-bottom: 12px; font-size: 12.5px; font-weight: 600;">
-                This leave is approved. After saving it is pending again, and the days go back to the balance until it is approved.
-              </div>
-            }
             <div class="form-group">
               <label class="form-label">Employee / Applicant <span style="color: var(--danger)">*</span></label>
               @if (editingRequest(); as editing) {
                 <input class="form-control" type="text" [value]="editing.n" readonly style="background: var(--bg); cursor: not-allowed; font-weight: 600;" />
-              } @else if (isAdmin()) {
-                <app-select
-                  [options]="applyEmpOptions()"
-                  [value]="applyEmployeeId()"
-                  (valueChange)="onApplyEmployeeChange($event)"
-                  width="100%"
-                />
+              } @else if (canApplyForOthers()) {
+                <app-employee-select [value]="applyEmployeeId()" (valueChange)="onApplyEmployeeChange($event)" />
               } @else {
                 <input
                   class="form-control"
@@ -629,11 +624,6 @@ const CARRY_ALL = 365;
             <label class="form-label">Reason <span style="color: var(--danger)">*</span></label>
             <textarea class="form-control" rows="3" maxlength="500" placeholder="Reason for leave..." [value]="applyReason()" (input)="applyReason.set($any($event.target).value)"></textarea>
           </div>
-          <div class="form-group">
-            <label class="form-label">Attach Document (optional)</label>
-            <input class="form-control" type="file" [accept]="acceptDocTypes" (change)="onAttachmentSelected($event)" />
-            <div style="font-size: 11px; color: var(--muted); margin-top: 3px;">Allowed: PDF, JPG, PNG (Max 2MB)</div>
-          </div>
         </div>
         <div class="modal-footer">
           <button class="btn btn-outline" (click)="ui.close('applyModal')">Cancel</button>
@@ -654,12 +644,11 @@ const CARRY_ALL = 365;
           <div class="modal-body">
             <div class="form-group" style="margin-bottom: 12px;">
               <label class="form-label">Employee *</label>
-              <app-select
-                width="100%"
-                placeholder="Select Employee"
-                [options]="adjustEmpOptions()"
-                [(ngModel)]="adjustForm.employeeId"
-              />
+              @if (adjustFor(); as person) {
+                <input class="form-control" type="text" [value]="person.fullName + ' (' + person.employeeCode + ')'" disabled readonly style="font-weight: 600;" />
+              } @else {
+                <app-employee-select purpose="attendance" [(ngModel)]="adjustForm.employeeId" />
+              }
             </div>
             <div class="grid-2" style="gap: 12px; margin-bottom: 12px;">
               <div class="form-group">
@@ -896,8 +885,6 @@ export class LeaveComponent implements OnInit, AfterViewInit {
   protected readonly leaveTypes = signal<LeaveType[]>([]);
   protected readonly typesPage = signal(1);
   protected readonly paginatedLeaveTypes = computed(() => paginateSlice(this.leaveTypes(), this.typesPage()));
-  protected readonly employees = signal<EmployeeListItem[]>([]);
-  protected readonly employeeBalances = signal<EmployeeLeaveBalanceSummary[]>([]);
   protected readonly balanceYear = signal<number>(new Date().getFullYear());
   protected readonly balanceFilterEmpId = signal<string>('');
   protected readonly showAdjustModal = signal(false);
@@ -918,23 +905,21 @@ export class LeaveComponent implements OnInit, AfterViewInit {
     this.balanceYearOptions().map((y) => ({ v: y, l: String(y) })),
   );
 
-  protected readonly balanceEmpOptions = computed<SelectOption[]>(() => [
-    { v: '', l: 'All Employees' },
-    ...this.employees().map((e) => ({ v: e.id, l: `${e.fullName} (${e.employeeCode})` })),
-  ]);
+  protected readonly everyone: SelectOption[] = [{ v: '', l: 'All Employees' }];
+  protected readonly balancePage = signal(1);
+  /** Leave balances, a page of employees at a time. */
+  protected readonly balances = serverPage({
+    page: this.balancePage,
+    active: computed(() => this.isAdmin() || this.session.isTeamManager()),
+    query: computed(() => ({ year: this.balanceYear(), employeeId: this.balanceFilterEmpId() })),
+    fetch: (query, page, pageSize) => this.api.page<EmployeeLeaveBalanceSummary>('/leave/balances', { ...query, page, pageSize }),
+  });
 
-  protected readonly applyEmpOptions = computed<SelectOption[]>(() =>
-    this.employees().map((e) => ({ v: e.id, l: `${e.fullName} (${e.employeeCode})` })),
-  );
+  /** HR applies for themselves only. An administrator can also record leave for somebody else. */
+  protected readonly canApplyForOthers = computed(() => ['Super Admin', 'Company Admin'].includes(this.session.activeRole() ?? ''));
 
-  protected readonly adjustEmpOptions = computed<SelectOption[]>(() => [
-    { v: '', l: 'Select Employee' },
-    ...this.adjustableEmployees().map((e) => ({ v: e.id, l: `${e.fullName} (${e.employeeCode})` })),
-  ]);
-
-  /** HR cannot change their own balance, so they are not offered in the list. */
-  private adjustableEmployees() {
-    return this.employees().filter((e) => !this.session.isOwnRequest(e.id));
+  protected canApply(): boolean {
+    return !this.isSuperAdmin() && this.perms.canCreate('Leave') && (this.canApplyForOthers() || !!this.session.user()?.employeeId);
   }
 
   protected readonly adjustLeaveTypeOptions = computed<SelectOption[]>(() => [
@@ -1001,7 +986,7 @@ export class LeaveComponent implements OnInit, AfterViewInit {
   protected readonly halfDayOptions: SelectOption[] = HALF_DAY_OPTIONS;
   protected readonly halfLabel = halfDayLabel;
   protected readonly applyType = signal('Annual Leave');
-  protected readonly applyEmployeeId = signal('');
+  protected readonly applyEmployeeId = signal(this.session.user()?.employeeId ?? '');
   protected readonly applyFrom = signal(this.todayIso);
   protected readonly applyTo = signal(this.todayIso);
   protected readonly applyReason = signal('');
@@ -1014,7 +999,7 @@ export class LeaveComponent implements OnInit, AfterViewInit {
   }
 
   protected canEditRequest(r: LeaveRequest): boolean {
-    return !!r.api && (r.s === 'Pending' || r.s === 'Approved') && this.perms.canEdit('Leave');
+    return !!r.api && r.s === 'Pending' && this.perms.canEdit('Leave');
   }
 
   protected requestValues(): unknown {
@@ -1043,7 +1028,6 @@ export class LeaveComponent implements OnInit, AfterViewInit {
       this.applyTo.set(today);
       this.half.set('');
     }
-    this.api.company().subscribe({ next: (c) => this.workingDaysPerWeek.set(c.workingDaysPerWeek ?? 5), error: () => {} });
     this.applyFrom.set(today);
     if (!this.applyTo() || this.applyTo() < today) {
       this.applyTo.set(today);
@@ -1060,12 +1044,6 @@ export class LeaveComponent implements OnInit, AfterViewInit {
   }
 
   private loadSelectedApplyBalances(empId: string): void {
-    const cached = this.employeeBalances().find((e) => e.employeeId === empId);
-    if (cached) {
-      this.selectedApplyBalances.set(cached.balances || []);
-      this.syncApplyTypeSelection();
-      return;
-    }
     if (!empId) return;
     this.api.leaveBalances(empId).subscribe({
       next: (bals) => {
@@ -1086,10 +1064,12 @@ export class LeaveComponent implements OnInit, AfterViewInit {
   }
 
   // Duration & holiday calculation for leave application
-  protected readonly holidaySummary = computed(() =>
-    summarizeLeaveHolidays(this.applyFrom(), this.applyTo(), this.holidays(), this.workingDaysPerWeek()),
-  );
-  protected readonly workingDaysPerWeek = signal(5);
+  protected readonly holidaySummary = leaveDaysOf(computed(() => ({
+    open: this.ui.isOpen('applyModal'),
+    from: this.applyFrom(),
+    to: this.applyTo(),
+    employeeId: this.editingRequest()?.api?.employeeId ?? (this.canApplyForOthers() ? this.applyEmployeeId() : ''),
+  })));
   protected readonly half = signal('');
   protected readonly isHalfDay = computed(() => !!this.half() && this.applyFrom() === this.applyTo());
   protected readonly calculatedDays = computed(() => (this.isHalfDay() ? 0.5 : this.holidaySummary().leaveDays));
@@ -1108,11 +1088,7 @@ export class LeaveComponent implements OnInit, AfterViewInit {
 
   ngOnInit(): void {
     this.loadTypes();
-    this.loadEmployees();
     this.loadHolidays();
-    if (this.isAdmin() || this.session.isTeamManager()) {
-      this.loadLeaveBalances();
-    }
 
     this.route.queryParamMap.subscribe((params) => {
       if (params.get('action') === 'apply') {
@@ -1162,21 +1138,6 @@ export class LeaveComponent implements OnInit, AfterViewInit {
     if (this.searchInputRef?.nativeElement) {
       this.searchInputRef.nativeElement.value = '';
     }
-  }
-
-  private loadEmployees(): void {
-    this.api.employees({ page: 1, pageSize: 500 }).subscribe({
-      next: (res) => {
-        this.employees.set(res.items);
-        const myEmpId = this.session.user()?.employeeId;
-        if (myEmpId) {
-          this.applyEmployeeId.set(myEmpId);
-        } else if (res.items.length > 0 && !this.applyEmployeeId()) {
-          this.applyEmployeeId.set(res.items[0].id);
-        }
-      },
-      error: () => { },
-    });
   }
 
   private loadHolidays(): void {
@@ -1271,19 +1232,16 @@ export class LeaveComponent implements OnInit, AfterViewInit {
   }
 
   protected loadLeaveBalances(): void {
-    if (!this.isAdmin() && !this.session.isTeamManager()) return;
-    const empId = this.balanceFilterEmpId() || undefined;
-    this.api.allLeaveBalances(this.balanceYear(), empId).subscribe({
-      next: (list) => this.employeeBalances.set(list || []),
-      error: () => { },
-    });
+    this.balances.reload();
   }
 
-  protected openAdjustModal(employeeId?: string): void {
-    const people = this.adjustableEmployees();
-    const chosen = employeeId || this.balanceFilterEmpId();
+  /** The employee whose row was clicked. Null when the window was opened from the button above the table. */
+  protected readonly adjustFor = signal<EmployeeLeaveBalanceSummary | null>(null);
+
+  protected openAdjustModal(row: EmployeeLeaveBalanceSummary | null = null): void {
+    this.adjustFor.set(row);
     this.adjustForm = {
-      employeeId: people.find((e) => e.id === chosen)?.id ?? (chosen ? '' : people[0]?.id ?? ''),
+      employeeId: row?.employeeId ?? '',
       leaveTypeId: this.leaveTypes()[0]?.id || '',
       year: this.balanceYear(),
       days: 1,
@@ -1464,6 +1422,7 @@ export class LeaveComponent implements OnInit, AfterViewInit {
       next: () => {
         this.isRejecting.set(false);
         this.loadRequests();
+        this.loadLeaveBalances();
         this.ui.close('leaveRejectModal');
         this.notifState.refresh();
         this.toast.show('Leave rejected with reason recorded.', 'danger');
@@ -1488,6 +1447,7 @@ export class LeaveComponent implements OnInit, AfterViewInit {
     request.subscribe({
       next: () => {
         this.loadRequests();
+        this.loadLeaveBalances();
         this.notifState.refresh();
         this.toast.show(status === 'Approved' ? 'Leave approved!' : 'Leave rejected', status === 'Approved' ? 'success' : 'danger');
       },
@@ -1634,6 +1594,10 @@ export class LeaveComponent implements OnInit, AfterViewInit {
     const from = this.applyFrom();
     const to = this.applyTo();
 
+    if (!this.editingRequest() && this.canApplyForOthers() && !this.applyEmployeeId()) {
+      this.toast.show('Choose an employee.', 'danger');
+      return;
+    }
     if (!type || !from || !to) {
       this.toast.show('Choose a leave type and both dates.', 'danger');
       return;
@@ -1672,7 +1636,7 @@ export class LeaveComponent implements OnInit, AfterViewInit {
       return;
     }
 
-    const employeeId = this.isAdmin()
+    const employeeId = this.canApplyForOthers()
       ? (this.applyEmployeeId() || this.session.user()?.employeeId || null)
       : (this.session.user()?.employeeId || null);
 
@@ -1692,7 +1656,7 @@ export class LeaveComponent implements OnInit, AfterViewInit {
           this.ui.close('applyModal');
           this.toast.show(
             editing
-              ? 'Leave changed. It now needs approval.'
+              ? 'Leave request changed.'
               : saved.status === 'Approved'
               ? 'Leave recorded & approved directly!'
               : 'Leave request submitted!'

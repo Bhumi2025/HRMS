@@ -49,6 +49,9 @@ public class RegularizationRequest : BaseEntity
 
     public Guid? DecidedByUserId { get; set; }
 
+    /// <summary>HR changed the day themselves. Kept as history, but it is not a request and is not listed as one.</summary>
+    public bool SetByHr { get; set; }
+
     public User? DecidedByUser { get; set; }
 }
 

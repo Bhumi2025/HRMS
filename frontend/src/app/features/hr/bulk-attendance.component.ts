@@ -1,18 +1,20 @@
 import { CommonModule } from '@angular/common';
 import { Component, OnInit, computed, inject, input, output, signal } from '@angular/core';
 import { ApiService } from '../../core/api/api.service';
-import { BulkAttendanceChange, BulkAttendanceHistory, BulkAttendanceResult, EmployeeListItem } from '../../core/api/api.models';
+import { BulkAttendanceChange, BulkAttendanceHistory, BulkAttendanceResult } from '../../core/api/api.models';
 import { IconDirective } from '../../core/icons/icon.directive';
+import { SessionService } from '../../core/services/session.service';
 import { ToastService } from '../../core/services/toast.service';
 import { formatDisplayDate, localIsoDate } from '../../core/utils/date.util';
 import { markAfterFailedCheck } from '../../core/utils/required-fields.util';
 import { extractApiError } from '../../core/utils/validation.util';
+import { EmployeeChecklistComponent } from '../../shared/employee-checklist.component';
 import { SelectComponent, SelectOption } from '../../shared/select.component';
 
 /** One attendance action for many employees and dates: choose, check, confirm. Past changes are in History. */
 @Component({
   selector: 'app-bulk-attendance',
-  imports: [CommonModule, IconDirective, SelectComponent],
+  imports: [CommonModule, IconDirective, SelectComponent, EmployeeChecklistComponent],
   template: `
     <div class="modal-overlay open">
       <div class="modal bulk-modal" role="dialog" aria-label="Change many days">
@@ -84,22 +86,8 @@ import { SelectComponent, SelectOption } from '../../shared/select.component';
                 <div>
                   <div class="bulk-title">
                     <span>2. Employees ({{ people().size }} selected)</span>
-                    <input class="form-control" type="search" style="width: 160px" placeholder="Search..." aria-label="Search employees" autocomplete="off" [value]="search()" (input)="search.set($any($event.target).value)" />
                   </div>
-                  <label class="bulk-person" style="font-weight: 700;">
-                    <input type="checkbox" [checked]="allShownSelected()" (change)="toggleAllShown()" />
-                    {{ search() ? 'All in this search' : 'All employees' }} ({{ shown().length }})
-                  </label>
-                  <div class="bulk-people">
-                    @for (e of shown(); track e.id) {
-                      <label class="bulk-person">
-                        <input type="checkbox" [checked]="people().has(e.id)" (change)="togglePerson(e.id)" />
-                        <span>{{ e.fullName }} <span style="color: var(--muted)">({{ e.employeeCode }})</span></span>
-                      </label>
-                    } @empty {
-                      <div class="bulk-hint">No employee found.</div>
-                    }
-                  </div>
+                  <app-employee-checklist purpose="attendance" [selected]="people()" (selectedChange)="people.set($event)" />
                 </div>
               </div>
 
@@ -182,7 +170,6 @@ import { SelectComponent, SelectOption } from '../../shared/select.component';
       .bulk-day { height: 32px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--text); font-size: 13px; cursor: pointer; }
       .bulk-day.on { background: var(--p); border-color: var(--p); color: #fff; font-weight: 700; }
       .bulk-day:disabled { opacity: 0.4; cursor: default; }
-      .bulk-people { max-height: 200px; overflow-y: auto; border: 1px solid var(--border); border-radius: 8px; padding: 4px 8px; margin-top: 4px; }
       .bulk-person { display: flex; align-items: center; gap: 8px; padding: 5px 0; font-size: 13px; cursor: pointer; }
       .bulk-hint { font-size: 12px; color: var(--muted); padding: 4px 0; }
       .bulk-summary { background: var(--p-soft); border-radius: 8px; padding: 12px; font-size: 13.5px; margin-bottom: 12px; }
@@ -200,8 +187,8 @@ import { SelectComponent, SelectOption } from '../../shared/select.component';
 export class BulkAttendanceComponent implements OnInit {
   private readonly api = inject(ApiService);
   private readonly toast = inject(ToastService);
+  private readonly session = inject(SessionService);
 
-  readonly employees = input<EmployeeListItem[]>([]);
   readonly startMonth = input<string>('');
   readonly startEmployeeId = input<string>('');
   readonly closed = output<void>();
@@ -224,7 +211,6 @@ export class BulkAttendanceComponent implements OnInit {
   protected readonly month = signal(this.today.slice(0, 7));
   protected readonly dates = signal<ReadonlySet<string>>(this.emptySet);
   protected readonly people = signal<ReadonlySet<string>>(this.emptySet);
-  protected readonly search = signal('');
   protected readonly action = signal('');
   protected readonly includeDaysOff = signal(false);
   protected readonly reason = signal('');
@@ -243,11 +229,6 @@ export class BulkAttendanceComponent implements OnInit {
     const [year, month] = this.month().split('-').map(Number);
     return Array.from({ length: new Date(year, month - 1, 1).getDay() });
   });
-  protected readonly shown = computed(() => {
-    const q = this.search().trim().toLowerCase();
-    return this.employees().filter((e) => !q || `${e.fullName} ${e.employeeCode} ${e.department ?? ''}`.toLowerCase().includes(q));
-  });
-  protected readonly allShownSelected = computed(() => this.shown().length > 0 && this.shown().every((e) => this.people().has(e.id)));
   protected readonly skippedGroups = computed(() => {
     const groups = new Map<string, number>();
     for (const s of this.preview()?.skipped ?? []) groups.set(s.why, (groups.get(s.why) ?? 0) + 1);
@@ -257,7 +238,7 @@ export class BulkAttendanceComponent implements OnInit {
   ngOnInit(): void {
     const start = this.startMonth();
     if (/^\d{4}-\d{2}$/.test(start) && start <= this.month()) this.month.set(start);
-    if (this.startEmployeeId()) this.people.set(new Set([this.startEmployeeId()]));
+    if (this.startEmployeeId() && !this.session.isOwnRequest(this.startEmployeeId())) this.people.set(new Set([this.startEmployeeId()]));
   }
 
   protected actionLabel(status: string): string {
@@ -276,17 +257,6 @@ export class BulkAttendanceComponent implements OnInit {
 
   protected toggleDate(date: string): void {
     this.dates.set(this.toggled(this.dates(), date));
-  }
-
-  protected togglePerson(id: string): void {
-    this.people.set(this.toggled(this.people(), id));
-  }
-
-  protected toggleAllShown(): void {
-    const next = new Set(this.people());
-    const remove = this.allShownSelected();
-    for (const e of this.shown()) remove ? next.delete(e.id) : next.add(e.id);
-    this.people.set(next);
   }
 
   private toggled(set: ReadonlySet<string>, value: string): ReadonlySet<string> {
